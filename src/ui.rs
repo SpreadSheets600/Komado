@@ -491,7 +491,7 @@ pub fn relative_time(seconds: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{relative_time, upright};
 
     #[test]
     fn only_japanese_titles_stand_upright() {

@@ -368,14 +368,6 @@ struct Painted {
     selection: Option<PaintQuad>,
 }
 
-impl IntoElement for Line {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Line {
     type RequestLayoutState = ();
     type PrepaintState = Painted;

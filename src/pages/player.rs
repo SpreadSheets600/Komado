@@ -542,13 +542,7 @@ impl Player {
             .children(group("Speed", speeds.collect()))
     }
 
-    fn tracks(
-        &self,
-        kind: &'static str,
-        property: &'static str,
-        off: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<Stateful<Div>> {
+    fn tracks(&self, kind: &'static str, property: &'static str, off: bool, cx: &Context<Self>) -> Vec<Stateful<Div>> {
         let tracks: Vec<&Track> = self.state.tracks.iter().filter(|track| track.kind == kind).collect();
         let none = (off && !tracks.is_empty()).then(|| {
             chip((kind, 0usize), "Off", tracks.iter().all(|track| !track.selected), cx)
