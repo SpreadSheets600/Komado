@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Opens every screen of the real app under a virtual display and saves what it looks like.
+#   tests/screenshots.sh <komado binary> <folder for the pictures>
+set -uo pipefail
+app=$1
+out=$2
+mkdir -p "$out"
+
+shoot() { # name size screen seconds
+    local name=$1 size=$2 screen=$3 wait=$4
+    Xvfb :77 -screen 0 "${size}x24" -nolisten tcp >/dev/null 2>&1 &
+    local display=$!
+    sleep 1
+    DISPLAY=:77 WAYLAND_DISPLAY= KOMADO_SIZE=$size KOMADO_OPEN=$screen "$app" >"$out/$name.log" 2>&1 &
+    local komado=$!
+    sleep "$wait"
+    if kill -0 "$komado" 2>/dev/null; then
+        DISPLAY=:77 import -window root "$out/$name.png"
+    else
+        echo "::error::Komado closed on its own while showing $name"
+        cat "$out/$name.log"
+        failed=1
+    fi
+    kill "$komado" 2>/dev/null
+    wait "$komado" 2>/dev/null
+    kill "$display"
+    wait "$display" 2>/dev/null
+}
+
+failed=0
+manga=$(cat "$KOMADO_TEST_EXTENSIONS/Chapter.key")
+anime=$(cat "$KOMADO_TEST_EXTENSIONS/Episode.key")
+for view in "desktop 1440x900" "phone 390x844"; do
+    read -r kind size <<<"$view"
+    shoot "$kind-home" "$size" home 14
+    shoot "$kind-browse" "$size" browse 9
+    shoot "$kind-title" "$size" title:154587 12
+    shoot "$kind-library" "$size" library 6
+    shoot "$kind-extensions" "$size" extensions 5
+    shoot "$kind-settings" "$size" settings 5
+    shoot "$kind-reader" "$size" "resume:$manga" 14
+    shoot "$kind-player" "$size" "resume:$anime" 16
+done
+exit $failed

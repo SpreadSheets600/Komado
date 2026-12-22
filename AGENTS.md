@@ -1,0 +1,51 @@
+# Komado
+
+Anime player and manga reader in Rust and GPUI, for Linux, Windows, macOS and Android.
+
+## Builds run on GitHub, never on this machine
+
+Do not run `cargo build`, `cargo check`, `cargo test`, `cargo clippy`, `./gradlew` or any other
+compiler locally. Push a branch and let `.github/workflows/ci.yml` do it:
+
+```sh
+git push
+gh run watch --exit-status        # or: gh run view --log-failed
+gh run download -n screenshots    # what the UI looks like
+```
+
+Only `rustfmt` runs locally (`rustfmt --check src/main.rs src/lib.rs`): it formats, it does not build.
+
+CI builds every platform, runs the tests, and opens the real app under a virtual display to take the
+`screenshots` artifact. Look at those images after any UI change.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `src/app.rs` | Window, navigation, the colour the current title gives the app |
+| `src/theme.rs` | Every colour, derived from one accent. No other file names a colour |
+| `src/ui.rs` | Shared components (buttons, cards, shelves) |
+| `src/pages/` | One file per screen |
+| `src/art.rs` | Images: disk cache, decoding, memory budget |
+| `src/anilist.rs` | Discovery (AniList GraphQL) |
+| `src/host.rs` | Client for the extension host |
+| `src/extensions.rs` | Extension repositories, installing, title matching |
+| `src/store.rs` | SQLite: library, progress, settings |
+| `src/video.rs` | From an episode to an address a player can open |
+| `src/mpv.rs` | libmpv, loaded at run time (desktop) |
+| `src/android.rs` | Android's entry point, and the bridge to its player |
+| `src/end_to_end.rs` | Real extensions through the real host, against `tests/site` (CI only) |
+| `host/` | The Kotlin host that runs Mihon and Aniyomi extensions. From SCANCORE, see its README |
+| `android/` | The APK: manifest, icons, Media3 player. A module of the Gradle build in `host/` |
+| `vendor/gpui-mobile` | GPUI's Android backend, a pinned submodule |
+
+## Rules
+
+- Komado ships no sources and names none. People add their own extension repositories.
+- Network and file work goes through `blocking::unblock`, never on the UI thread. Single SQLite rows
+  are fine where they are needed.
+- Every screen has to work at 390 px and at 1440 px wide, and with a keyboard.
+- `KOMADO_OPEN=home|browse|library|extensions|settings|title:<anilist id>|resume:<work key>` opens a
+  screen directly and
+  `KOMADO_SIZE=390x844` sets the window size. CI uses both for screenshots.
+- GPL-3.0-or-later, because the host comes from SCANCORE.

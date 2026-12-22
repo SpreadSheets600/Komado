@@ -1,0 +1,18 @@
+# Extension host
+
+Runs Mihon (manga) and Aniyomi (anime) extensions for Komado. It is
+[SCANCORE](https://github.com/medium-gh/scancore)'s extension host, version 19
+(commit 413126a), without its CloudStream and Echo modules. The small
+`CloudStream.kt` and `Echo.kt` hooks in `core/` stay so the shared files keep
+matching upstream; nothing loads them here.
+
+| Module | What |
+| --- | --- |
+| `api` | The extension API that extensions are compiled against |
+| `compat` | Android API stand-ins for the JVM (Suwayomi's AndroidCompat) |
+| `core` | The protocol: one JSON object per line, answered in any order |
+| `desktop` | The helper process, bundled with a trimmed Java runtime (`:desktop:runtimeImage`) |
+| `android` | The same host inside the Android app, called over JNI |
+| `testext` | Test extensions that CI uses against `tests/site` |
+
+See `NOTICE.md` for the licences of the code inside.

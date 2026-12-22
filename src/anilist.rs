@@ -1,0 +1,352 @@
+//! Discovery: what is airing, trending and popular, from AniList's public API.
+
+use crate::core::Core;
+use crate::model::{Kind, Work};
+use crate::store::now;
+use anyhow::{Result, anyhow};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Value, json};
+
+const API: &str = "https://graphql.anilist.co";
+
+const CARD: &str = "fragment card on Media {
+    id type format status seasonYear startDate { year } episodes chapters averageScore genres
+    title { romaji english native } synonyms
+    coverImage { extraLarge color } bannerImage description(asHtml: false)
+}";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Media {
+    id: i64,
+    #[serde(rename = "type")]
+    kind: Kind,
+    format: Option<String>,
+    status: Option<String>,
+    season_year: Option<i64>,
+    start_date: Option<Date>,
+    episodes: Option<i64>,
+    chapters: Option<i64>,
+    average_score: Option<i64>,
+    #[serde(default, deserialize_with = "nullable")]
+    genres: Vec<String>,
+    title: Names,
+    #[serde(default, deserialize_with = "nullable")]
+    synonyms: Vec<String>,
+    cover_image: Option<Cover>,
+    banner_image: Option<String>,
+    description: Option<String>,
+    // Only the title page asks for these.
+    #[serde(default, deserialize_with = "nullable")]
+    streaming_episodes: Vec<Still>,
+    relations: Option<Relations>,
+    recommendations: Option<Recommendations>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Date {
+    year: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Names {
+    romaji: Option<String>,
+    english: Option<String>,
+    native: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Cover {
+    extra_large: Option<String>,
+    color: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Still {
+    title: Option<String>,
+    thumbnail: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Relations {
+    nodes: Vec<Media>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Recommendations {
+    nodes: Vec<Recommended>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Recommended {
+    media_recommendation: Option<Media>,
+}
+
+fn nullable<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(from: D) -> Result<T, D::Error> {
+    Ok(Option::deserialize(from)?.unwrap_or_default())
+}
+
+impl Media {
+    fn work(&self) -> Work {
+        let names = &self.title;
+        let title = names.english.as_ref().or(names.romaji.as_ref()).or(names.native.as_ref());
+        let title = title.cloned().unwrap_or_else(|| format!("#{}", self.id));
+        let mut aliases: Vec<String> = names.romaji.iter().chain(&self.synonyms).cloned().collect();
+        aliases.retain(|name| *name != title && name.is_ascii());
+
+        let year = self.season_year.or_else(|| self.start_date.as_ref()?.year);
+        let length = match self.kind {
+            Kind::Anime => self.episodes.filter(|n| *n > 1).map(|n| format!("{n} episodes")),
+            Kind::Manga => self.chapters.filter(|n| *n > 1).map(|n| format!("{n} chapters")),
+        };
+        let status = match self.status.as_deref() {
+            Some("RELEASING") => Some("Ongoing"),
+            Some("NOT_YET_RELEASED") => Some("Upcoming"),
+            Some("HIATUS") => Some("On hiatus"),
+            Some("CANCELLED") => Some("Cancelled"),
+            _ => None,
+        };
+        let cover = self.cover_image.as_ref();
+        Work {
+            key: format!("al:{}", self.id),
+            kind: self.kind,
+            title,
+            aliases,
+            native: names.native.clone(),
+            cover: cover.and_then(|c| c.extra_large.clone()),
+            banner: self.banner_image.clone(),
+            color: cover.and_then(|c| c.color.clone()),
+            blurb: self.description.as_deref().map(plain_text),
+            facts: [
+                self.format.as_deref().map(format_name),
+                year.map(|year| year.to_string()),
+                length,
+                status.map(str::to_owned),
+                self.average_score.map(|score| format!("{score}%")),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            genres: self.genres.clone(),
+            anilist: Some(self.id),
+            link: None,
+        }
+    }
+}
+
+fn format_name(format: &str) -> String {
+    match format {
+        "TV_SHORT" => "TV short".into(),
+        "ONE_SHOT" => "One shot".into(),
+        "MOVIE" => "Film".into(),
+        "SPECIAL" => "Special".into(),
+        "MUSIC" => "Music".into(),
+        "MANGA" => "Manga".into(),
+        "NOVEL" => "Novel".into(),
+        other => other.to_owned(),
+    }
+}
+
+/// AniList descriptions carry a little HTML.
+pub fn plain_text(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    let out = out
+        .replace("&quot;", "\"")
+        .replace("&#039;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    let lines: Vec<_> = out.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    lines.join("\n")
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Airing {
+    pub work: Work,
+    pub episode: i64,
+    pub at: i64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Discover {
+    pub airing: Vec<Airing>,
+    pub anime: Vec<Work>,
+    pub manga: Vec<Work>,
+    pub season: Vec<Work>,
+    pub loved: Vec<Work>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Details {
+    pub work: Option<Work>,
+    /// Stills by episode number.
+    pub stills: Vec<(f64, String)>,
+    pub related: Vec<Work>,
+    pub similar: Vec<Work>,
+}
+
+fn query(core: &Core, query: &str, variables: Value) -> Result<Value> {
+    let body = json!({ "query": format!("{query} {CARD}"), "variables": variables });
+    let mut answer: Value = core
+        .http
+        .post(API)
+        .send_json(&body)
+        .map_err(|error| match error {
+            ureq::Error::StatusCode(429) => anyhow!("AniList is busy. Try again in a minute."),
+            ureq::Error::StatusCode(code) => anyhow!("AniList answered with error {code}."),
+            _ => anyhow!("Could not reach AniList. Check your connection."),
+        })?
+        .body_mut()
+        .read_json()?;
+    Ok(answer["data"].take())
+}
+
+fn works(value: &Value) -> Vec<Work> {
+    let rows = value.as_array().into_iter().flatten();
+    rows.filter_map(|row| Some(Media::deserialize(row).ok()?.work())).collect()
+}
+
+/// The month decides the season, as AniList counts them.
+fn season(at: i64) -> (&'static str, i64) {
+    // Days since 1970 to a civil year and month (Howard Hinnant's algorithm).
+    let z = at.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let name = match month {
+        1..=3 => "WINTER",
+        4..=6 => "SPRING",
+        7..=9 => "SUMMER",
+        _ => "FALL",
+    };
+    (name, year)
+}
+
+pub fn discover(core: &Core) -> Result<Discover> {
+    let at = now();
+    let (season, year) = season(at);
+    let data = query(
+        core,
+        "query ($season: MediaSeason, $year: Int, $from: Int, $to: Int) {
+            airing: Page(perPage: 40) { airingSchedules(airingAt_greater: $from, airingAt_lesser: $to, sort: TIME) {
+                episode airingAt media { ...card isAdult countryOfOrigin } } }
+            anime: Page(perPage: 24) { media(type: ANIME, sort: TRENDING_DESC, isAdult: false) { ...card } }
+            manga: Page(perPage: 24) { media(type: MANGA, sort: TRENDING_DESC, isAdult: false, format_not: NOVEL) { ...card } }
+            season: Page(perPage: 24) { media(type: ANIME, sort: POPULARITY_DESC, isAdult: false, season: $season, seasonYear: $year) { ...card } }
+            loved: Page(perPage: 24) { media(type: MANGA, sort: SCORE_DESC, isAdult: false, format_not: NOVEL) { ...card } }
+        }",
+        json!({ "season": season, "year": year, "from": at - 3_600, "to": at + 86_400 }),
+    )?;
+    let airing = data["airing"]["airingSchedules"].as_array().into_iter().flatten();
+    Ok(Discover {
+        airing: airing
+            .filter(|row| row["media"]["isAdult"] != true)
+            .filter_map(|row| {
+                Some(Airing {
+                    work: Media::deserialize(&row["media"]).ok()?.work(),
+                    episode: row["episode"].as_i64()?,
+                    at: row["airingAt"].as_i64()?,
+                })
+            })
+            .take(24)
+            .collect(),
+        anime: works(&data["anime"]["media"]),
+        manga: works(&data["manga"]["media"]),
+        season: works(&data["season"]["media"]),
+        loved: works(&data["loved"]["media"]),
+    })
+}
+
+/// A page of results, and whether there are more. An empty search lists what is popular.
+pub fn search(core: &Core, kind: Kind, text: &str, page: usize) -> Result<(Vec<Work>, bool)> {
+    let text = text.trim();
+    let mut variables = json!({
+        "page": page,
+        "type": kind,
+        "sort": if text.is_empty() { "TRENDING_DESC" } else { "SEARCH_MATCH" },
+    });
+    // AniList treats an explicit null search as "matches nothing".
+    if !text.is_empty() {
+        variables["search"] = json!(text);
+    }
+    let data = query(
+        core,
+        "query ($page: Int, $type: MediaType, $search: String, $sort: [MediaSort]) {
+            Page(page: $page, perPage: 40) { pageInfo { hasNextPage }
+                media(type: $type, search: $search, sort: $sort, isAdult: false) { ...card } }
+        }",
+        variables,
+    )?;
+    Ok((works(&data["Page"]["media"]), data["Page"]["pageInfo"]["hasNextPage"] == true))
+}
+
+pub fn details(core: &Core, id: i64) -> Result<Details> {
+    let mut data = query(
+        core,
+        "query ($id: Int) { Media(id: $id) { ...card streamingEpisodes { title thumbnail }
+            relations { nodes { ...card } }
+            recommendations(perPage: 16, sort: RATING_DESC) { nodes { mediaRecommendation { ...card } } } } }",
+        json!({ "id": id }),
+    )?;
+    let media: Media = serde_json::from_value(data["Media"].take())?;
+    let stills = media.streaming_episodes.iter().filter_map(|still| {
+        // "Episode 12 - The Hero's Party"
+        let title = still.title.as_deref()?.strip_prefix("Episode ")?;
+        let number = title.split(|c: char| !c.is_ascii_digit() && c != '.').next()?.parse().ok()?;
+        Some((number, still.thumbnail.clone()?))
+    });
+    let similar = media.recommendations.iter().flat_map(|r| &r.nodes);
+    Ok(Details {
+        work: Some(media.work()),
+        stills: stills.collect(),
+        related: media
+            .relations
+            .iter()
+            .flat_map(|r| &r.nodes)
+            .filter(|m| !matches!(m.format.as_deref(), Some("NOVEL" | "MUSIC")))
+            .map(Media::work)
+            .collect(),
+        similar: similar.filter_map(|r| Some(r.media_recommendation.as_ref()?.work())).collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seasons() {
+        assert_eq!(season(1_798_000_000), ("FALL", 2026)); // 22 December 2026
+        assert_eq!(season(1_798_761_600), ("WINTER", 2027)); // 1 January 2027
+        assert_eq!(season(1_709_164_800), ("WINTER", 2024)); // 29 February 2024
+        assert_eq!(season(0), ("WINTER", 1970));
+    }
+
+    #[test]
+    fn descriptions_become_plain_text() {
+        assert_eq!(plain_text("A <i>hero</i>&#039;s end.<br><br>\n\n(Source: X)"), "A hero's end.\n(Source: X)");
+    }
+
+    #[test]
+    fn sparse_media_still_makes_a_card() {
+        let row = json!({ "id": 5, "type": "MANGA", "title": { "romaji": "Yotsuba to!" }, "genres": null });
+        let work = Media::deserialize(&row).unwrap().work();
+        assert_eq!((work.key.as_str(), work.title.as_str()), ("al:5", "Yotsuba to!"));
+        assert!(work.facts.is_empty() && work.aliases.is_empty());
+    }
+}

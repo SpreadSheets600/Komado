@@ -1,0 +1,54 @@
+[package]
+name = "komado"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-or-later"
+description = "Anime player and manga reader for desktop and Android"
+repository = "https://github.com/SpreadSheets600/komado"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+anyhow = "1"
+blocking = "1"
+futures = "0.3"
+gpui = { version = "=0.3.0", default-features = false }
+image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
+log = "0.4"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+smallvec = "1"
+unicode-segmentation = "1"
+ureq = { version = "3", features = ["json"] }
+url = "2"
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+directories = "6"
+env_logger = "0.11"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+libloading = "0.9"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6.1", features = ["native-activity"] }
+android_logger = "0.15"
+gpui-mobile = { path = "vendor/gpui-mobile", default-features = false, features = ["path_provider", "url_launcher"] }
+jni = "0.22"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+[profile.release]
+lto = "thin"
+strip = true

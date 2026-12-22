@@ -1,0 +1,193 @@
+//! What only Android needs: the way in, and its own video player (Media3, in `android/`).
+
+use crate::core::Core;
+use crate::model::{Entry, Progress, Work, neighbour};
+use crate::video::{Stream, Video, is_finished, preferred};
+use anyhow::{Result, anyhow};
+use futures::{StreamExt, channel::mpsc, executor::block_on, future::Either};
+use gpui::Application;
+use gpui_mobile::android::jni as mobile;
+use gpui_mobile::packages::path_provider;
+use jni::objects::JValue;
+use serde_json::json;
+use std::sync::{Arc, Mutex};
+
+const PLAYER: &str = "io.github.spreadsheets600.komado.PlayerActivity";
+
+#[unsafe(no_mangle)]
+fn android_main(app: android_activity::AndroidApp) {
+    android_logger::init_once(
+        android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("komado"),
+    );
+    mobile::install_panic_hook();
+    mobile::init_platform(&app);
+    let Some(platform) = mobile::shared_platform() else {
+        return log::error!("no Android platform to run on");
+    };
+    let folders = path_provider::support_directory().and_then(|data| Ok((data, path_provider::cache_directory()?)));
+    let core = folders.map_err(|error| anyhow!(error)).and_then(|(data, cache)| Core::open(data, cache));
+    let core = match core {
+        Ok(core) => core,
+        Err(error) => return log::error!("could not open storage: {error:#}"),
+    };
+    Application::with_platform(platform.into_rc())
+        .with_assets(crate::assets::Assets)
+        .run(move |cx| crate::start(core, cx));
+}
+
+enum Event {
+    At { position: f64, duration: f64 },
+    Failed(String),
+    Next,
+    Previous,
+    Closed,
+}
+
+/// Where the player on screen sends its events.
+static PLAYER_EVENTS: Mutex<Option<mpsc::UnboundedSender<Event>>> = Mutex::new(None);
+
+/// Opens the player over the app, and follows it until it closes.
+pub fn play(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize) {
+    let (tx, rx) = mpsc::unbounded();
+    *PLAYER_EVENTS.lock().unwrap() = Some(tx);
+    // Not GPUI's threads: those sleep while another activity is in front.
+    std::thread::spawn(move || {
+        if let Err(error) = tell("open", &json!({ "title": work.title }).to_string()) {
+            return log::error!("the player did not open: {error}");
+        }
+        block_on(follow(core, work, entries, ix, rx));
+    });
+}
+
+async fn follow(
+    core: Core,
+    work: Work,
+    entries: Arc<Vec<Entry>>,
+    mut ix: usize,
+    mut events: mpsc::UnboundedReceiver<Event>,
+) {
+    loop {
+        let entry = &entries[ix];
+        let progress = core.store.progress(&work.key).unwrap_or_default();
+        let start = progress.get(&entry.key()).filter(|p| !p.done).map_or(0., |p| p.position);
+        let about = json!({
+            "label": entry.label(work.kind),
+            "start": start,
+            "previous": neighbour(&entries, ix, false).is_some(),
+            "next": neighbour(&entries, ix, true).is_some(),
+        });
+        tell("prepare", &about.to_string()).ok();
+
+        let mut stream: Option<(Stream, Vec<Video>, usize)> = None;
+        let mut opening = Some(Box::pin(open(core.clone(), work.clone(), entry.clone())));
+        // Until another episode is asked for.
+        loop {
+            let event = match opening.take() {
+                Some(task) => match futures::future::select(task, events.next()).await {
+                    Either::Left((Ok((found, videos, at, video)), _)) => {
+                        stream = Some((found, videos, at));
+                        tell("play", &json!(video).to_string()).ok();
+                        continue;
+                    }
+                    Either::Left((Err(error), _)) => {
+                        tell("fail", &error.to_string()).ok();
+                        continue;
+                    }
+                    Either::Right((event, task)) => {
+                        opening = Some(task);
+                        event
+                    }
+                },
+                None => events.next().await,
+            };
+            match event {
+                Some(Event::At { position, duration }) if duration > 0. && position >= 1. => {
+                    let progress = Progress {
+                        entry: entry.key(),
+                        label: entry.label(work.kind),
+                        position,
+                        total: duration,
+                        done: is_finished(position, duration),
+                    };
+                    if let Err(error) = core.store.set_progress(&work, &progress) {
+                        log::error!("saving progress: {error}");
+                    }
+                }
+                Some(Event::At { .. }) => {}
+                // Sources often list several copies of an episode, not all of them alive.
+                Some(Event::Failed(error)) => match &mut stream {
+                    Some((stream, videos, at)) if *at + 1 < videos.len() => {
+                        *at += 1;
+                        match stream.resolve(&videos[*at]).await {
+                            Ok(video) => tell("play", &json!(video).to_string()).ok(),
+                            Err(error) => tell("fail", &error.to_string()).ok(),
+                        };
+                    }
+                    _ => {
+                        tell("fail", &error).ok();
+                    }
+                },
+                Some(direction @ (Event::Next | Event::Previous)) => {
+                    if let Some(other) = neighbour(&entries, ix, matches!(direction, Event::Next)) {
+                        ix = other;
+                        break;
+                    }
+                }
+                Some(Event::Closed) | None => return,
+            }
+        }
+    }
+}
+
+async fn open(core: Core, work: Work, entry: Entry) -> Result<(Stream, Vec<Video>, usize, Video)> {
+    let stream = Stream::open(core, &work, &entry).await?;
+    let (_, videos) = stream.first().await?;
+    let at = preferred(&videos);
+    let video = stream.resolve(&videos[at]).await?;
+    Ok((stream, videos, at, video))
+}
+
+/// Calls one of the player's static methods, which all take one string.
+fn tell(method: &'static str, message: &str) -> Result<()> {
+    mobile::with_env(|env| {
+        let player = mobile::find_app_class(env, PLAYER)?;
+        let context = mobile::activity(env)?;
+        let message = env.new_string(message).map_err(|e| e.to_string())?;
+        let method = env.new_string(method).map_err(|e| e.to_string())?;
+        env.call_static_method(
+            &player,
+            jni::jni_str!("tell"),
+            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)V"),
+            &[JValue::Object(&context), JValue::Object(&method), JValue::Object(&message)],
+        )
+        .map_err(|error| {
+            env.exception_describe();
+            env.exception_clear();
+            error.to_string()
+        })?;
+        Ok(())
+    })
+    .map_err(|error| anyhow!(error))
+}
+
+/// `PlayerActivity.event`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_spreadsheets600_komado_PlayerActivity_event<'a>(
+    _env: jni::EnvUnowned<'a>,
+    _class: jni::objects::JClass<'a>,
+    name: jni::objects::JString<'a>,
+    text: jni::objects::JString<'a>,
+    position: jni::sys::jdouble,
+    duration: jni::sys::jdouble,
+) {
+    let event = match name.to_string().as_str() {
+        "at" => Event::At { position, duration },
+        "failed" => Event::Failed(text.to_string()),
+        "next" => Event::Next,
+        "previous" => Event::Previous,
+        _ => Event::Closed,
+    };
+    if let Some(events) = PLAYER_EVENTS.lock().unwrap().as_ref() {
+        events.unbounded_send(event).ok();
+    }
+}

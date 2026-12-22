@@ -1,0 +1,94 @@
+//! Real extensions, through the real host, against the site in `tests/site`.
+//!
+//! Needs what CI builds first, so it does nothing without `KOMADO_TEST_EXTENSIONS`. It leaves the
+//! extensions installed and a chapter and an episode half finished in the app's own folders, for
+//! the screenshots taken after it.
+
+use crate::art::{ArtKey, Fit, Origin, load};
+use crate::core::Core;
+use crate::extensions::{Item, Items, Package, find, install, sources};
+use crate::model::{Entry, Kind, Progress, Work};
+use crate::video::Stream;
+use futures::executor::block_on;
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+
+fn package(root: &Path, folder: &str, apk: &str, pkg: &str, kind: Kind, core: &Core) -> Package {
+    let folder = root.join(folder);
+    let target = core.data.join("extensions");
+    std::fs::create_dir_all(&target).unwrap();
+    // Where a download would have gone.
+    std::fs::copy(folder.join(apk), target.join(format!("{pkg}-1.apk"))).unwrap();
+    Package {
+        pkg: pkg.into(),
+        name: pkg.rsplit('.').next().unwrap().into(),
+        version: "1.0".into(),
+        code: 1,
+        lang: "en".into(),
+        adult: false,
+        apk: String::new(),
+        icon: String::new(),
+        kind,
+        signer: Some(std::fs::read_to_string(folder.join("signer.txt")).unwrap()),
+    }
+}
+
+/// Searches for a title as its page does, and saves it half finished.
+async fn half_finish(core: &Core, kind: Kind, title: &str, method: &str) -> (Work, Entry) {
+    let (extension, source) = sources(core, kind).remove(0);
+    let wanted = Work { title: title.into(), kind, ..Work::unknown("al:1".into(), 1) };
+    let (score, link) = find(core, &wanted, &extension, &source).await.unwrap().expect("the title is found");
+    assert!(score > 0.95);
+    let found: Items = core.host.source(&extension, &source.id, "popular", json!({ "page": 1 })).await.unwrap();
+    let item: &Item = &found.items[0];
+    let work = extension.work(&source, item);
+    assert_eq!(work.link.as_ref(), Some(&link));
+    let params = json!({ "url": link.url, "title": link.title });
+    let entries: Vec<Entry> = core.host.source(&extension, &link.source, method, params).await.unwrap();
+    assert_eq!((entries.len(), entries[0].number), (12, 12.));
+    let entry = entries.into_iter().find(|entry| entry.number == 3.).unwrap();
+    let progress = Progress { entry: entry.key(), label: entry.label(kind), position: 4., total: 8., done: false };
+    core.store.set_progress(&work, &progress).unwrap();
+    // For KOMADO_OPEN=resume:<key>.
+    let keys = PathBuf::from(std::env::var_os("KOMADO_TEST_EXTENSIONS").unwrap());
+    std::fs::write(keys.join(format!("{}.key", kind.unit())), &work.key).unwrap();
+    (work, entry)
+}
+
+#[test]
+fn extensions_give_pages_and_video() {
+    let Some(root) = std::env::var_os("KOMADO_TEST_EXTENSIONS").map(PathBuf::from) else { return };
+    let folders = directories::ProjectDirs::from("", "", "komado").unwrap();
+    let core = Core::open(folders.data_dir().into(), folders.cache_dir().into()).unwrap();
+    block_on(async {
+        let manga = package(&root, "apk", "testext.apk", "com.mediumdev.scancore.testext", Kind::Manga, &core);
+        let forged = Package { signer: Some("ab".repeat(32)), ..manga.clone() };
+        assert!(install(core.clone(), forged).await.is_err(), "an extension signed by someone else is refused");
+        let manga = package(&root, "apk", "testext.apk", &manga.pkg, Kind::Manga, &core);
+        install(core.clone(), manga).await.unwrap();
+        let anime = package(&root, "animeapk", "testanime.apk", "com.mediumdev.scancore.testanime", Kind::Anime, &core);
+        install(core.clone(), anime).await.unwrap();
+
+        let (work, chapter) = half_finish(&core, Kind::Manga, "Fixture One", "chapters").await;
+        core.store.set_in_library(&work, true).unwrap();
+        let cover = load(core.clone(), ArtKey::cover(&work, Fit::Thumb).unwrap()).await.unwrap();
+        assert_eq!((cover.width, cover.height), (300, 430));
+        let link = work.link.unwrap();
+        let extension = core.store.extension(&link.pkg).unwrap();
+        let params = json!({ "url": chapter.url, "name": chapter.name });
+        let pages: Vec<Value> = core.host.source(&extension, &link.source, "pages", params).await.unwrap();
+        assert_eq!(pages.len(), 8);
+        let origin =
+            Origin::Source { pkg: link.pkg.into(), source: link.source.into(), page: pages[1].clone(), cover: false };
+        let page = load(core.clone(), ArtKey { origin, fit: Fit::Page }).await.unwrap();
+        assert_eq!((page.width, page.height), (600, 980));
+
+        let (work, episode) = half_finish(&core, Kind::Anime, "Fixture Anime", "episodes").await;
+        let stream = Stream::open(core.clone(), &work, &episode).await.unwrap();
+        let (_, videos) = stream.first().await.unwrap();
+        assert_eq!(videos.len(), 2);
+        let video = stream.resolve(videos.iter().find(|v| v.title == "Alpha 720p").unwrap()).await.unwrap();
+        assert!(video.url.ends_with("/video/index.m3u8"), "{}", video.url);
+        assert!(video.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("referer")), "{:?}", video.headers);
+    });
+}

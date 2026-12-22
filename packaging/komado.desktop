@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Komado
+Comment=Watch anime and read manga
+Exec=komado
+Icon=komado
+Categories=AudioVideo;Video;Graphics;Viewer;
+StartupWMClass=komado

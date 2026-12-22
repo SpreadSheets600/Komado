@@ -1,0 +1,317 @@
+//! Covers, banners and pages: fetched once, kept on disk, decoded at the size they are shown, and
+//! dropped from memory when there are too many.
+
+use crate::core::Core;
+use crate::model::Work;
+use anyhow::{Context as _, Result};
+use gpui::{App, Asset, Global, Hsla, RenderImage, Rgba, SharedString, Window};
+use image::{DynamicImage, Frame, ImageReader, RgbaImage, imageops::FilterType};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use smallvec::smallvec;
+use std::{
+    collections::HashMap,
+    future::Future,
+    hash::{Hash, Hasher},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+const MAX_DOWNLOAD: u64 = 48 << 20;
+const MEMORY_BUDGET: usize = if cfg!(target_os = "android") { 220 << 20 } else { 480 << 20 };
+const DISK_BUDGET: u64 = 1 << 30;
+/// GPUs refuse textures beyond a size, and strip chapters come as very tall images.
+const SLICE: u32 = 2048;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Fit {
+    /// Cards and rows.
+    Thumb,
+    /// Full-width artwork.
+    Wide,
+    /// A small cover blurred into a backdrop.
+    Haze,
+    /// A manga page, at its own size.
+    Page,
+}
+
+#[derive(Clone)]
+pub enum Origin {
+    Url(SharedString),
+    /// Through an extension's own client, for sites that check headers or scramble pages.
+    Source {
+        pkg: SharedString,
+        source: SharedString,
+        page: serde_json::Value,
+        cover: bool,
+    },
+}
+
+#[derive(Clone)]
+pub struct ArtKey {
+    pub origin: Origin,
+    pub fit: Fit,
+}
+
+impl ArtKey {
+    pub fn url(url: impl Into<SharedString>, fit: Fit) -> Self {
+        Self { origin: Origin::Url(url.into()), fit }
+    }
+
+    /// A title's cover. Those from a source are fetched the way that source does it.
+    pub fn cover(work: &Work, fit: Fit) -> Option<Self> {
+        let cover = work.cover.clone()?;
+        Some(match &work.link {
+            Some(link) if work.anilist.is_none() => Self {
+                origin: Origin::Source {
+                    pkg: link.pkg.clone().into(),
+                    source: link.source.clone().into(),
+                    page: json!({ "index": 0, "url": "", "imageUrl": cover }),
+                    cover: true,
+                },
+                fit,
+            },
+            _ => Self::url(cover, fit),
+        })
+    }
+
+    fn id(&self) -> String {
+        match &self.origin {
+            Origin::Url(url) => url.to_string(),
+            Origin::Source { source, page, .. } => format!("{source}|{page}"),
+        }
+    }
+}
+
+impl Hash for ArtKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.id().hash(state);
+        self.fit.hash(state);
+    }
+}
+
+pub struct Art {
+    /// Top to bottom. One, unless the image is very tall.
+    pub slices: Vec<Arc<RenderImage>>,
+    pub width: u32,
+    pub height: u32,
+    pub accent: Hsla,
+}
+
+impl Art {
+    fn bytes(&self) -> usize {
+        self.width as usize * self.height as usize * 4
+    }
+}
+
+pub type Loaded = Result<Arc<Art>, SharedString>;
+
+enum Loader {}
+
+impl Asset for Loader {
+    type Source = ArtKey;
+    type Output = Loaded;
+
+    fn load(key: ArtKey, cx: &mut App) -> impl Future<Output = Loaded> + Send + 'static {
+        let core = Core::get(cx);
+        async move { load(core, key).await.map(Arc::new).map_err(|error| error.to_string().into()) }
+    }
+}
+
+pub async fn load(core: Core, key: ArtKey) -> Result<Art> {
+    let name: String = Sha256::digest(key.id()).iter().take(16).map(|byte| format!("{byte:02x}")).collect();
+    let path = core.art.join(name);
+    if !path.exists() {
+        match &key.origin {
+            Origin::Url(url) => {
+                let (core, url, path) = (core.clone(), url.clone(), path.clone());
+                blocking::unblock(move || -> Result<()> {
+                    // Two sizes of one image can download at once.
+                    let part = path.with_extension(format!("{:?}.part", std::thread::current().id()));
+                    std::fs::write(&part, core.get(&url, MAX_DOWNLOAD)?)?;
+                    Ok(std::fs::rename(part, path)?)
+                })
+                .await?;
+            }
+            Origin::Source { pkg, source, page, cover } => {
+                let extension = core.store.extension(pkg)?;
+                let params = json!({ "page": page, "target": path, "cover": cover });
+                core.host.source::<serde_json::Value>(&extension, source, "fetchImage", params).await?;
+            }
+        }
+    }
+    let fit = key.fit;
+    blocking::unblock(move || {
+        decode(&path, fit).inspect_err(|_| {
+            std::fs::remove_file(&path).ok();
+        })
+    })
+    .await
+}
+
+fn decode(path: &Path, fit: Fit) -> Result<Art> {
+    let image = ImageReader::open(path)?.with_guessed_format()?.decode().context("This image could not be read.")?;
+    let image = match fit {
+        Fit::Thumb => shrink(image, 420),
+        Fit::Wide => shrink(image, 1920),
+        Fit::Haze => shrink(image, 48).resize_exact(480, 270, FilterType::CatmullRom).fast_blur(14.),
+        Fit::Page => shrink(image, 2000),
+    };
+    let accent = accent(&image);
+    Ok(render(image.into_rgba8(), accent))
+}
+
+fn shrink(image: DynamicImage, width: u32) -> DynamicImage {
+    if image.width() <= width {
+        return image;
+    }
+    let height = (image.height() as u64 * width as u64 / image.width() as u64).max(1) as u32;
+    image.resize_exact(width, height, FilterType::Triangle)
+}
+
+fn render(mut image: RgbaImage, accent: Hsla) -> Art {
+    let (width, height) = image.dimensions();
+    // GPUI wants blue first.
+    for pixel in image.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    let texture = |image| Arc::new(RenderImage::new(smallvec![Frame::new(image)]));
+    let slices = if height <= SLICE * 2 {
+        vec![texture(image)]
+    } else {
+        let rows = (0..height).step_by(SLICE as usize);
+        rows.map(|y| texture(image::imageops::crop_imm(&image, 0, y, width, SLICE.min(height - y)).to_image()))
+            .collect()
+    };
+    Art { slices, width, height, accent }
+}
+
+/// The hue covering most of the picture, weighted towards colourful pixels.
+fn accent(image: &DynamicImage) -> Hsla {
+    let small = image.thumbnail(48, 48).into_rgb8();
+    let mut bins = [(0f32, 0f32, 0f32, 0f32); 24];
+    for pixel in small.pixels() {
+        let [r, g, b] = pixel.0.map(|v| v as f32 / 255.);
+        let color = Hsla::from(Rgba { r, g, b, a: 1. });
+        let weight = color.s * (1. - (2. * color.l - 1.).abs());
+        if weight < 0.08 {
+            continue;
+        }
+        let bin = &mut bins[(color.h * 24.) as usize % 24];
+        bin.0 += weight;
+        bin.1 += color.h * weight;
+        bin.2 += color.s * weight;
+        bin.3 += color.l * weight;
+    }
+    match bins.iter().max_by(|a, b| a.0.total_cmp(&b.0)) {
+        Some((weight, h, s, l)) if *weight > 4. => gpui::hsla(h / weight, s / weight, l / weight, 1.),
+        _ => gpui::hsla(0., 0., 0.8, 1.),
+    }
+}
+
+/// Which images are in memory, and when each was last drawn.
+#[derive(Default)]
+struct Shown(HashMap<ArtKey, (Instant, usize)>);
+
+impl Global for Shown {}
+
+impl PartialEq for ArtKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.fit == other.fit && self.id() == other.id()
+    }
+}
+
+impl Eq for ArtKey {}
+
+/// The image if it is ready. The current view is drawn again once it is.
+pub fn art(key: &ArtKey, window: &mut Window, cx: &mut App) -> Option<Loaded> {
+    let loaded = window.use_asset::<Loader>(key, cx);
+    if let Some(Ok(art)) = &loaded {
+        let bytes = art.bytes();
+        let shown = cx.default_global::<Shown>();
+        let new = shown.0.insert(key.clone(), (Instant::now(), bytes)).is_none();
+        if new {
+            evict(window, cx);
+        }
+    }
+    loaded
+}
+
+/// Starts loading without drawing.
+pub fn preload(key: &ArtKey, cx: &mut App) {
+    cx.fetch_asset::<Loader>(key);
+}
+
+/// Forgets a failed image, so drawing it tries again.
+pub fn retry(key: &ArtKey, cx: &mut App) {
+    cx.remove_asset::<Loader>(key);
+}
+
+fn evict(window: &mut Window, cx: &mut App) {
+    let shown = cx.global_mut::<Shown>();
+    let mut total: usize = shown.0.values().map(|(_, bytes)| bytes).sum();
+    if total <= MEMORY_BUDGET {
+        return;
+    }
+    let mut oldest: Vec<_> = shown.0.iter().map(|(key, (at, bytes))| (*at, *bytes, key.clone())).collect();
+    oldest.sort_by_key(|(at, ..)| *at);
+    for (at, bytes, key) in oldest {
+        // Never what is on screen now.
+        if total <= MEMORY_BUDGET * 3 / 4 || at.elapsed() < Duration::from_secs(2) {
+            break;
+        }
+        total -= bytes;
+        cx.global_mut::<Shown>().0.remove(&key);
+        if let Some(Ok(art)) = cx.fetch_asset::<Loader>(&key) {
+            for slice in &art.slices {
+                cx.drop_image(slice.clone(), Some(window));
+            }
+        }
+        cx.remove_asset::<Loader>(&key);
+    }
+}
+
+/// Deletes the images used longest ago once the cache folder is too big. Blocks.
+pub fn trim_disk(dir: &Path) {
+    let Ok(files) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = files
+        .flatten()
+        .filter_map(|file| {
+            let metadata = file.metadata().ok()?;
+            Some((metadata.modified().ok()?, metadata.len(), file.path()))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
+    files.sort();
+    for (_, size, path) in files {
+        if total <= DISK_BUDGET {
+            break;
+        }
+        if std::fs::remove_file(path).is_ok() {
+            total -= size;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_dominant_hue() {
+        let picture = |f: fn(u32) -> [u8; 4]| DynamicImage::from(RgbaImage::from_fn(96, 96, |x, _| image::Rgba(f(x))));
+        let mostly_blue = accent(&picture(|x| if x < 70 { [30, 60, 220, 255] } else { [240, 240, 240, 255] }));
+        assert!((0.55..0.72).contains(&mostly_blue.h), "{mostly_blue:?}");
+        let grey = accent(&picture(|x| [x as u8, x as u8, x as u8, 255]));
+        assert_eq!(grey.s, 0.);
+    }
+
+    #[test]
+    fn tall_strips_are_sliced_without_losing_rows() {
+        let art = render(RgbaImage::new(8, SLICE * 2 + 700), gpui::black());
+        let heights: Vec<_> = art.slices.iter().map(|s| s.size(0).height.0 as u32).collect();
+        assert_eq!(heights, [SLICE, SLICE, 700]);
+        assert_eq!(render(RgbaImage::new(8, 900), gpui::black()).slices.len(), 1);
+    }
+}

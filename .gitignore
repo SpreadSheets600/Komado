@@ -1,0 +1,8 @@
+/target/
+/runtime/
+build/
+.gradle/
+.kotlin/
+local.properties
+/android/src/main/jniLibs/
+.claude/

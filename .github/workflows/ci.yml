@@ -1,0 +1,202 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  LINUX_PACKAGES: >-
+    clang libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev
+    libzstd-dev libvulkan1
+
+jobs:
+  check:
+    name: Format, lint, test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with: { submodules: true }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: "clippy, rustfmt" }
+      - run: rustfmt --check src/main.rs src/lib.rs
+      - run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES libmpv2
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+        env: { KOMADO_TEST_MPV: 1 }
+
+  # The Java side: the extension host with a trimmed Java runtime, one per system.
+  host:
+    name: Extension host (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          # 17 compiles the host, 21 is what it runs on.
+          java-version: |
+            17
+            21
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew --console=plain :desktop:runtimeImage
+        working-directory: host
+        shell: bash
+      # A tarball, because artifacts forget which files are programs.
+      - run: tar -czf runtime.tar.gz -C host/desktop/build/runtime/scancore-extensions-runtime .
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        with: { name: "runtime-${{ matrix.os }}", path: runtime.tar.gz, retention-days: 5 }
+      - if: runner.os == 'Linux'
+        run: ./gradlew --console=plain :testext:apk
+        working-directory: host
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-extensions
+          path: |
+            host/testext/build/apk/testext.apk
+            host/testext/build/apk/signer.txt
+            host/testext/build/animeapk/testanime.apk
+            host/testext/build/animeapk/signer.txt
+          retention-days: 5
+
+  desktop:
+    name: Desktop (${{ matrix.name }})
+    needs: host
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-24.04 }
+          - { name: windows-x64, os: windows-2025 }
+          - { name: macos-arm64, os: macos-15 }
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v7
+        with: { submodules: true }
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --release
+      - uses: actions/download-artifact@v8
+        with: { name: "runtime-${{ matrix.os }}" }
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist/komado/runtime
+          tar -xzf runtime.tar.gz -C dist/komado/runtime
+          cp target/release/komado LICENSE packaging/komado.desktop dist/komado/
+          cp assets/icon.svg dist/komado/komado.svg
+          tar -czf "komado-${{ matrix.name }}.tar.gz" -C dist komado
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p dist/komado/runtime mpv
+          tar -xzf runtime.tar.gz -C dist/komado/runtime
+          gh release download --repo shinchiro/mpv-winbuild-cmake --pattern 'mpv-dev-x86_64-2*.7z' --dir mpv
+          7z e mpv/*.7z -ompv libmpv-2.dll
+          cp target/release/komado.exe LICENSE mpv/libmpv-2.dll dist/komado/
+          (cd dist && 7z a "../komado-${{ matrix.name }}.zip" komado)
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          app=dist/Komado.app/Contents
+          mkdir -p $app/MacOS/runtime $app/Resources icon.iconset
+          tar -xzf runtime.tar.gz -C $app/MacOS/runtime
+          cp target/release/komado $app/MacOS/
+          cp packaging/Info.plist $app/
+          for size in 16 32 128 256; do sips -z $size $size assets/icon.png --out icon.iconset/icon_${size}x${size}.png; done
+          iconutil -c icns icon.iconset -o $app/Resources/komado.icns
+          codesign --force --deep --sign - dist/Komado.app
+          ditto -c -k --keepParent dist/Komado.app "komado-${{ matrix.name }}.zip"
+      - uses: actions/upload-artifact@v7
+        with: { name: "komado-${{ matrix.name }}", path: "komado-${{ matrix.name }}.*" }
+
+  # The packaged Linux app with real extensions, against the site in tests/site.
+  try:
+    name: End to end and screenshots
+    needs: [host, desktop]
+    if: ${{ !cancelled() && needs.host.result == 'success' }}
+    runs-on: ubuntu-24.04
+    env:
+      XDG_DATA_HOME: ${{ github.workspace }}/home/data
+      XDG_CACHE_HOME: ${{ github.workspace }}/home/cache
+      KOMADO_TEST_EXTENSIONS: ${{ github.workspace }}/extensions
+      KOMADO_RUNTIME: ${{ github.workspace }}/komado/runtime
+      KOMADO_JAVA_OPTS: -Dscancore.testext.base=http://fixture.test:8799
+      SCANCORE_HOST_TEST_LOOPBACK: 1
+    steps:
+      - uses: actions/checkout@v7
+        with: { submodules: true }
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_PACKAGES libmpv2 mesa-vulkan-drivers xvfb imagemagick ffmpeg pulseaudio fonts-noto-cjk
+          # mpv asks the site directly, unlike the host.
+          echo "127.0.0.1 fixture.test" | sudo tee -a /etc/hosts
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/download-artifact@v8
+        with: { name: komado-linux-x64 }
+      - uses: actions/download-artifact@v8
+        with: { name: test-extensions, path: extensions }
+      - run: tar -xzf komado-linux-x64.tar.gz
+      - name: Start the test site
+        run: |
+          mkdir video
+          ffmpeg -v error -f lavfi -i testsrc2=size=1280x720:rate=24:duration=60 -f lavfi -i sine=frequency=220:duration=60 \
+            -c:v libx264 -preset ultrafast -c:a aac -hls_time 4 -hls_list_size 0 video/index.m3u8
+          nohup python3 tests/site/serve.py 8799 video > site.log 2>&1 &
+          pulseaudio --start --exit-idle-time=-1 || true
+      - run: cargo test --locked end_to_end -- --nocapture
+        env: { RUST_LOG: "host=debug" }
+      - run: tests/screenshots.sh komado/komado screenshots
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with: { name: screenshots, path: screenshots }
+
+  android:
+    name: Android
+    runs-on: ubuntu-24.04
+    env:
+      RUST_FONTCONFIG_DLOPEN: "on"
+    steps:
+      - uses: actions/checkout@v7
+        with: { submodules: true }
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: aarch64-linux-android }
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v6
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.0" "build-tools;37.0.0" > /dev/null
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with: { tool: cargo-ndk }
+      - run: |
+          export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
+          cargo ndk -t arm64-v8a -P 31 -o android/src/main/jniLibs build --locked --release --lib
+      - run: ./gradlew --console=plain :app:assembleDebug
+        working-directory: host
+      - run: mv android/build/outputs/apk/debug/*.apk komado-android-arm64.apk
+      - uses: actions/upload-artifact@v7
+        with: { name: komado-android-arm64, path: komado-android-arm64.apk }

@@ -1,0 +1,124 @@
+//! Colour. Everything on screen comes from one accent, normally taken from the artwork of the
+//! title being shown, so each series tints the whole app.
+
+use gpui::{App, Global, Hsla, Rgba, hsla};
+use std::time::Instant;
+
+pub const SANS: &str = "Zen Kaku Gothic New";
+pub const MINCHO: &str = "Zen Old Mincho";
+
+/// Seal-stamp vermilion, used until artwork sets another colour.
+pub const VERMILION: Hsla = hsla(0.028, 0.78, 0.58, 1.);
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Palette {
+    pub accent: Hsla,
+    pub on_accent: Hsla,
+    pub bg: Hsla,
+    pub surface: Hsla,
+    pub raised: Hsla,
+    pub line: Hsla,
+    pub text: Hsla,
+    pub muted: Hsla,
+}
+
+impl Palette {
+    pub fn new(seed: Hsla) -> Self {
+        let hue = seed.h;
+        // Grey artwork keeps a grey app instead of an arbitrary hue.
+        let tint = (seed.s / 0.35).clamp(0., 1.);
+        let mut accent = hsla(hue, (seed.s * 1.1).min(0.86), seed.l.clamp(0.55, 0.78), 1.);
+        while luminance(accent) < 0.32 && accent.l < 0.9 {
+            accent.l += 0.02;
+        }
+        Self {
+            accent,
+            on_accent: hsla(hue, 0.5 * tint, 0.07, 1.),
+            bg: hsla(hue, 0.22 * tint, 0.045, 1.),
+            surface: hsla(hue, 0.16 * tint, 0.085, 1.),
+            raised: hsla(hue, 0.14 * tint, 0.14, 1.),
+            line: hsla(hue, 0.12 * tint, 0.92, 0.1),
+            text: hsla(hue, 0.18 * tint, 0.95, 1.),
+            muted: hsla(hue, 0.1 * tint, 0.68, 1.),
+        }
+    }
+}
+
+fn luminance(color: Hsla) -> f32 {
+    let c = Rgba::from(color);
+    let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+}
+
+pub fn parse_hex(hex: &str) -> Option<Hsla> {
+    let value = u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()?;
+    (hex.len() == 7).then(|| gpui::rgb(value).into())
+}
+
+/// The seed on screen now, on its way to the current page's.
+pub struct Theme {
+    seed: Hsla,
+    stepped: Instant,
+}
+
+impl Global for Theme {}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self { seed: VERMILION, stepped: Instant::now() }
+    }
+}
+
+impl Theme {
+    /// Moves one frame towards `target`. True while there is more to go.
+    pub fn step(&mut self, target: Hsla, instant: bool) -> bool {
+        let dt = self.stepped.elapsed().as_secs_f32().min(0.05);
+        self.stepped = Instant::now();
+        let mut hue = target.h - self.seed.h;
+        if hue.abs() > 0.5 {
+            hue -= hue.signum();
+        }
+        let distance = hue.abs() + (target.s - self.seed.s).abs() + (target.l - self.seed.l).abs();
+        if instant || distance < 0.004 {
+            self.seed = target;
+            return false;
+        }
+        let t = 1. - (-6. * dt).exp();
+        self.seed = hsla(
+            (self.seed.h + hue * t).rem_euclid(1.),
+            self.seed.s + (target.s - self.seed.s) * t,
+            self.seed.l + (target.l - self.seed.l) * t,
+            1.,
+        );
+        true
+    }
+}
+
+pub fn palette(cx: &App) -> Palette {
+    Palette::new(cx.global::<Theme>().seed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_accent_is_readable() {
+        for hue in 0..36 {
+            for l in [0.05, 0.3, 0.5, 0.95] {
+                let p = Palette::new(hsla(hue as f32 / 36., 0.9, l, 1.));
+                let ratio = |a, b| (luminance(a) + 0.05) / (luminance(b) + 0.05);
+                assert!(ratio(p.accent, p.bg) >= 4.5, "accent on bg at hue {hue}, l {l}");
+                assert!(ratio(p.accent, p.on_accent) >= 4.5, "label on accent at hue {hue}, l {l}");
+                assert!(ratio(p.muted, p.raised) >= 4.5, "muted text at hue {hue}, l {l}");
+            }
+        }
+    }
+
+    #[test]
+    fn hex_colours() {
+        assert!(parse_hex("#f1e4c9").is_some());
+        assert!(parse_hex("f1e4c9").is_none());
+        assert!(parse_hex("#fff").is_none());
+    }
+}

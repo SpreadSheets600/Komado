@@ -1,0 +1,69 @@
+#[cfg(target_os = "android")]
+mod android;
+mod anilist;
+mod app;
+mod art;
+mod assets;
+mod core;
+#[cfg(all(test, not(target_os = "android")))]
+mod end_to_end;
+mod extensions;
+mod host;
+mod input;
+mod model;
+#[cfg(not(target_os = "android"))]
+mod mpv;
+mod pages;
+mod store;
+mod theme;
+mod ui;
+mod video;
+
+use crate::core::Core;
+use gpui::{App, Bounds, Pixels, Size, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+
+/// Everything after the platform is there: fonts, keys and the window.
+fn start(core: Core, cx: &mut App) {
+    if let Err(error) = cx.text_system().add_fonts(assets::fonts()) {
+        log::error!("loading fonts: {error}");
+    }
+    let art = core.art.clone();
+    blocking::unblock(move || art::trim_disk(&art)).detach();
+    cx.set_global(core);
+    cx.set_global(theme::Theme::default());
+    input::bind_keys(cx);
+    app::bind_keys(cx);
+
+    let bounds =
+        (!cfg!(target_os = "android")).then(|| WindowBounds::Windowed(Bounds::centered(None, first_size(), cx)));
+    let options = WindowOptions {
+        window_bounds: bounds,
+        window_min_size: Some(size(px(360.), px(480.))),
+        titlebar: Some(TitlebarOptions { title: Some("Komado".into()), ..Default::default() }),
+        app_id: Some("komado".into()),
+        ..Default::default()
+    };
+    cx.open_window(options, |window, cx| cx.new(|cx| app::Root::new(window, cx))).detach_and_log_err(cx);
+    cx.activate(true);
+}
+
+/// `KOMADO_SIZE=390x844`, or a size that shows a whole hero and a shelf.
+fn first_size() -> Size<Pixels> {
+    let asked = std::env::var("KOMADO_SIZE").ok().and_then(|text| {
+        let (width, height) = text.split_once('x')?;
+        Some(size(px(width.parse().ok()?), px(height.parse().ok()?)))
+    });
+    asked.unwrap_or(size(px(1360.), px(860.)))
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn run() -> anyhow::Result<()> {
+    use anyhow::Context as _;
+
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,komado=info")).init();
+    let folders =
+        directories::ProjectDirs::from("", "", "komado").context("There is no home folder to keep data in.")?;
+    let core = Core::open(folders.data_dir().into(), folders.cache_dir().into())?;
+    gpui_platform::application().with_assets(assets::Assets).run(move |cx| start(core, cx));
+    Ok(())
+}
