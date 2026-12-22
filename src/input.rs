@@ -210,7 +210,7 @@ impl TextField {
         }
     }
 
-    fn from_utf16(&self, offset: usize) -> usize {
+    fn offset_from_utf16(&self, offset: usize) -> usize {
         let mut units = 0;
         let mut bytes = 0;
         for c in self.content.chars() {
@@ -223,16 +223,16 @@ impl TextField {
         bytes
     }
 
-    fn to_utf16(&self, offset: usize) -> usize {
+    fn offset_to_utf16(&self, offset: usize) -> usize {
         self.content.char_indices().take_while(|(ix, _)| *ix < offset).map(|(_, c)| c.len_utf16()).sum()
     }
 
     fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        self.from_utf16(range.start)..self.from_utf16(range.end)
+        self.offset_from_utf16(range.start)..self.offset_from_utf16(range.end)
     }
 
     fn range_to_utf16(&self, range: &Range<usize>) -> Range<usize> {
-        self.to_utf16(range.start)..self.to_utf16(range.end)
+        self.offset_to_utf16(range.start)..self.offset_to_utf16(range.end)
     }
 
     /// Puts `text` over the given range, else over the text being composed, else the selection.
@@ -310,7 +310,7 @@ impl EntityInputHandler for TextField {
     ) {
         let start = self.splice(range, text);
         self.marked = (!text.is_empty()).then(|| start..start + text.len());
-        let start_utf16 = self.to_utf16(start);
+        let start_utf16 = self.offset_to_utf16(start);
         let length = text.encode_utf16().count();
         self.selection = match selected {
             Some(range) => {
@@ -356,7 +356,7 @@ impl EntityInputHandler for TextField {
     ) -> Option<usize> {
         let at = self.bounds?.localize(&point)?;
         let line = self.line.as_ref().filter(|line| line.text == self.content)?;
-        Some(self.to_utf16(line.closest_index_for_x(at.x)))
+        Some(self.offset_to_utf16(line.closest_index_for_x(at.x)))
     }
 }
 

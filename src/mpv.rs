@@ -413,7 +413,7 @@ impl Shared {
             return None;
         }
         // The fourth byte is padding to mpv and opacity to GPUI.
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel[3] = 255;
         }
         let image = RgbaImage::from_raw(width, height, pixels)?;
@@ -502,7 +502,8 @@ mod tests {
         let bright = || {
             let frame = mpv.frame()?;
             let bytes = frame.as_bytes(0)?;
-            (frame.size(0).width.0 == 320).then_some(bytes.chunks_exact(4).filter(|p| p[0] > 100 || p[1] > 100).count())
+            (frame.size(0).width.0 == 320)
+                .then_some(bytes.as_chunks::<4>().0.iter().filter(|p| p[0] > 100 || p[1] > 100).count())
         };
         while bright().unwrap_or(0) < 1000 || mpv.state().position < 0.3 {
             assert!(start.elapsed() < Duration::from_secs(20), "no picture: {:?}", mpv.state());

@@ -28,7 +28,7 @@ pub struct Extensions {
 enum Row {
     Top,
     Heading(String),
-    Installed(Installed, Option<Package>),
+    Installed(Box<Installed>, Option<Package>),
     Available(Package),
     Bottom,
 }
@@ -79,7 +79,7 @@ impl Extensions {
         }
         for extension in &installed {
             let newer = offered().find(|p| p.pkg == extension.package.pkg && p.code > extension.package.code);
-            rows.push(Row::Installed((*extension).clone(), newer.cloned()));
+            rows.push(Row::Installed(Box::new((*extension).clone()), newer.cloned()));
         }
         let mut available: Vec<_> = offered()
             .filter(|p| p.kind == self.kind && (adult || !p.adult))
@@ -182,7 +182,7 @@ impl Extensions {
         let row = match self.rows[ix].clone() {
             Row::Top => self.top(window, cx),
             Row::Heading(text) => heading(text, cx).pt(px(30.)).pb(px(8.)),
-            Row::Installed(extension, newer) => self.installed(extension, newer, window, cx),
+            Row::Installed(extension, newer) => self.installed(*extension, newer, window, cx),
             Row::Available(package) => self.available(package, window, cx),
             Row::Bottom => div().h(safe_bottom(window)),
         };
