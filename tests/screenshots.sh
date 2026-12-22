@@ -6,8 +6,8 @@ app=$1
 out=$2
 mkdir -p "$out"
 
-shoot() { # name size screen seconds
-    local name=$1 size=$2 screen=$3 wait=$4
+shoot() { # name size screen seconds [what the pointer does]
+    local name=$1 size=$2 screen=$3 wait=$4 pointer=${5:-}
     Xvfb :77 -screen 0 "${size}x24" -nolisten tcp >/dev/null 2>&1 &
     local display=$!
     sleep 1
@@ -15,6 +15,11 @@ shoot() { # name size screen seconds
     local komado=$!
     sleep "$wait"
     if kill -0 "$komado" 2>/dev/null; then
+        if [ -n "$pointer" ]; then
+            # shellcheck disable=SC2086
+            DISPLAY=:77 xdotool $pointer
+            sleep 1
+        fi
         DISPLAY=:77 import -window root "$out/$name.png"
     else
         echo "::error::Komado closed on its own while showing $name"
@@ -38,7 +43,7 @@ for view in "desktop 1440x900" "phone 390x844"; do
     shoot "$kind-library" "$size" library 6
     shoot "$kind-extensions" "$size" extensions 5
     shoot "$kind-settings" "$size" settings 5
-    shoot "$kind-reader" "$size" "resume:$manga" 14
-    shoot "$kind-player" "$size" "resume:$anime" 16
+    shoot "$kind-reader" "$size" "resume:$manga" 14 "click 1"
+    shoot "$kind-player" "$size" "resume:$anime" 16 "mousemove_relative 20 90"
 done
 exit $failed

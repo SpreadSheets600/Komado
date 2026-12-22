@@ -450,6 +450,8 @@ impl TitlePage {
         let (save_label, save_icon) = if self.saved { ("In library", "check") } else { ("Add to library", "plus") };
         let save = button("save", save_label, Some(save_icon), Tone::Quiet, cx)
             .on_click(cx.listener(|page, _, _, cx| page.toggle_saved(cx)));
+        let (size, room) = if narrow { (20., height * 0.45) } else { (34., height * 0.74) };
+        let mut spine = vertical(self.work.native.as_deref(), size, room, colors.text);
         div()
             .relative()
             .w_full()
@@ -457,6 +459,7 @@ impl TitlePage {
             .child(div().absolute().inset_0().child(backdrop(&self.work, window, cx)))
             .child(scrim(0., colors.bg, 1.).top(relative(0.2)))
             .when(!narrow, |el| el.child(scrim(90., colors.bg, 0.8).right(relative(0.35))))
+            .when(spine.is_some(), |el| el.child(scrim(270., colors.bg, 0.66).left(relative(0.72))))
             .child(
                 div()
                     .absolute()
@@ -492,16 +495,9 @@ impl TitlePage {
                             )
                             .child(div().flex().flex_wrap().gap(px(10.)).pt(px(6.)).children(start).child(save)),
                     )
-                    .when(!narrow, |el| {
-                        el.children(vertical(self.work.native.as_deref(), 34., height * 0.74, colors.text))
-                    }),
+                    .when(!narrow, |el| el.children(spine.take())),
             )
-            .when(narrow, |el| {
-                el.children(
-                    vertical(self.work.native.as_deref(), 20., height * 0.45, colors.text)
-                        .map(|title| title.absolute().right(px(18.)).top(safe_top(window) + px(22.))),
-                )
-            })
+            .children(spine.map(|title| title.absolute().right(px(18.)).top(safe_top(window) + px(22.))))
             .child(
                 icon_button("back", "arrow-left", "Back", cx)
                     .absolute()
@@ -524,7 +520,7 @@ impl TitlePage {
                 .text_size(px(16.))
                 .line_height(px(26.))
                 .text_color(colors.text.opacity(0.86))
-                .when(!whole, |el| el.line_clamp(4))
+                .when(!whole, |el| el.line_clamp(4).text_ellipsis())
                 .child(if whole { blurb } else { blurb.replace('\n', " ") })
                 .on_click(cx.listener(|page, _, _, cx| {
                     page.whole_blurb = !page.whole_blurb;
@@ -672,6 +668,7 @@ impl TitlePage {
                                     .line_height(px(22.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .line_clamp(2)
+                                    .text_ellipsis()
                                     .text_color(if done { colors.muted } else { colors.text })
                                     .child(name),
                             )

@@ -229,7 +229,7 @@ impl Extensions {
             })
             .collect();
         let kinds = [("Anime", Kind::Anime), ("Manga", Kind::Manga)];
-        let has_repos = !repos.is_empty();
+        let any = !repos.is_empty() || !self.installed.is_empty();
         div()
             .flex()
             .flex_col()
@@ -252,7 +252,7 @@ impl Extensions {
                     .child(icon("triangle-alert", 18., colors.accent))
                     .child(div().flex_1().min_w_0().child(error))
             }))
-            .when(has_repos, |el| {
+            .when(any, |el| {
                 el.child(div().flex().flex_col().gap(px(6.)).children(repos)).child(
                     div()
                         .flex()

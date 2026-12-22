@@ -131,7 +131,7 @@ impl Browse {
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (left, right) = gutters(window);
         if ix == 0 {
-            return self.header(window, cx).pl(left).into_any_element();
+            return self.header(window, cx).w_full().pl(left).into_any_element();
         }
         let (count, width, gap) = columns(window);
         let start = (ix - 1) * count;

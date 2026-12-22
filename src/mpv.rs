@@ -277,6 +277,12 @@ impl Mpv {
         Ok(mpv)
     }
 
+    pub fn open(&self, url: &str) {
+        // Otherwise the last file's failure reads as this one's until mpv gets to it.
+        self.shared.state.lock().unwrap().error = None;
+        self.command(&["loadfile", url, "replace"]);
+    }
+
     pub fn command(&self, args: &[&str]) {
         let Ok(args) = args.iter().map(|arg| CString::new(*arg)).collect::<Result<Vec<_>, _>>() else {
             return log::warn!("a command to mpv had a zero byte in it");
@@ -497,8 +503,14 @@ mod tests {
         let mpv = Mpv::start(|| {}).unwrap();
         mpv.resize(320, 180);
         mpv.set("ao", "null");
-        mpv.command(&["loadfile", "av://lavfi:testsrc=duration=5:size=640x360:rate=30"]);
         let start = Instant::now();
+        mpv.open("/no/such/video");
+        while mpv.state().error.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(20), "a missing file is an error");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        mpv.open("av://lavfi:testsrc=duration=5:size=640x360:rate=30");
+        assert_eq!(mpv.state().error, None);
         let bright = || {
             let frame = mpv.frame()?;
             let bytes = frame.as_bytes(0)?;

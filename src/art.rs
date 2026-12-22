@@ -154,12 +154,20 @@ fn decode(path: &Path, fit: Fit) -> Result<Art> {
     let image = ImageReader::open(path)?.with_guessed_format()?.decode().context("This image could not be read.")?;
     let image = match fit {
         Fit::Thumb => shrink(image, 420),
-        Fit::Wide => shrink(image, 1920),
+        Fit::Wide => smooth(shrink(image, 1920)),
         Fit::Haze => shrink(image, 48).resize_exact(480, 270, FilterType::CatmullRom).fast_blur(14.),
         Fit::Page => shrink(image, 2000),
     };
     let accent = accent(&image);
     Ok(render(image.into_rgba8(), accent))
+}
+
+/// Banners come 400 pixels tall and are shown at twice that, which makes stairs of every outline.
+fn smooth(image: DynamicImage) -> DynamicImage {
+    if image.height() > 450 {
+        return image;
+    }
+    image.resize_exact(image.width() * 2, image.height() * 2, FilterType::CatmullRom).fast_blur(1.2)
 }
 
 fn shrink(image: DynamicImage, width: u32) -> DynamicImage {

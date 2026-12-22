@@ -170,6 +170,9 @@ pub fn series_title(title: &str, window: &Window, cx: &App) -> Div {
         .text_size(px(size))
         .line_height(relative(1.12))
         .line_clamp(3)
+        .text_ellipsis()
+        // The clamp cuts at the box, and the tails of letters hang below the last line.
+        .pb(px(size * 0.14))
         .text_color(palette(cx).text)
         .child(title.to_owned())
 }
@@ -222,7 +225,8 @@ pub fn tint(work: &Work) -> Option<Hsla> {
 }
 
 fn fill(art: &Arc<Art>, fit: ObjectFit, radius: Pixels) -> Img {
-    img(art.slices[0].clone()).size_full().object_fit(fit).rounded(radius)
+    // Absolute, because in the flow an image is never shorter than its own proportions.
+    img(art.slices[0].clone()).absolute().inset_0().size_full().object_fit(fit).rounded(radius)
 }
 
 /// An image filling its parent, fading in over a plain colour.
@@ -310,6 +314,11 @@ pub fn slider(
         })
 }
 
+/// The outline of a card under the pointer.
+pub fn ring(accent: Hsla) -> BoxShadow {
+    BoxShadow::new(px(0.), px(0.), accent).spread_radius(px(2.))
+}
+
 /// A cover with its title. `note` replaces the facts underneath.
 pub fn card(
     id: impl Into<ElementId>,
@@ -322,8 +331,7 @@ pub fn card(
     let colors = palette(cx);
     let own = tint(work).map_or(colors, Palette::new);
     let key = ArtKey::cover(work, Fit::Thumb);
-    let ring =
-        move |s: StyleRefinement| s.shadow(vec![BoxShadow::new(px(0.), px(0.), own.accent).spread_radius(px(2.))]);
+    let ring = move |s: StyleRefinement| s.shadow(vec![ring(own.accent)]);
     let note = note.or_else(|| Some(work.facts.iter().take(2).cloned().collect::<Vec<_>>().join(" · ")));
     div()
         .id(id)
@@ -353,6 +361,7 @@ pub fn card(
                 .line_height(px(19.))
                 .font_weight(FontWeight::MEDIUM)
                 .line_clamp(2)
+                .text_ellipsis()
                 .text_color(colors.text)
                 .group_hover("card", move |s| s.text_color(own.accent))
                 .child(work.title.clone()),

@@ -152,7 +152,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: |
           sudo apt-get update
-          sudo apt-get install -y $LINUX_PACKAGES libmpv2 mesa-vulkan-drivers xvfb imagemagick ffmpeg pulseaudio fonts-noto-cjk
+          sudo apt-get install -y $LINUX_PACKAGES libmpv2 mesa-vulkan-drivers xvfb imagemagick ffmpeg pulseaudio xdotool fonts-noto-cjk fonts-noto-core
           # mpv asks the site directly, unlike the host.
           echo "127.0.0.1 fixture.test" | sudo tee -a /etc/hosts
       - uses: Swatinem/rust-cache@v2

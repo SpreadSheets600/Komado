@@ -202,11 +202,14 @@ impl Home {
                 }))
         }));
 
+        let (size, room) = if narrow { (21., height * 0.5) } else { (38., height * 0.7) };
+        let mut spine = vertical(work.native.as_deref(), size, room, colors.text);
         frame
             .child(div().absolute().inset_0().children(under))
             .child(over)
             .child(scrim(0., colors.bg, 1.).top(relative(0.28)))
             .when(!narrow, |el| el.child(scrim(90., colors.bg, 0.86).right(relative(0.3))))
+            .when(spine.is_some(), |el| el.child(scrim(270., colors.bg, 0.66).left(relative(0.72))))
             .child(
                 div()
                     .absolute()
@@ -234,6 +237,7 @@ impl Home {
                                         .text_size(px(16.))
                                         .line_height(px(26.))
                                         .line_clamp(3)
+                                        .text_ellipsis()
                                         .text_color(colors.text.opacity(0.86))
                                         .child(blurb.replace('\n', " "))
                                 }))
@@ -253,18 +257,9 @@ impl Home {
                                     .child(ticks),
                             ),
                     )
-                    .when(!narrow, |el| {
-                        el.children(
-                            vertical(work.native.as_deref(), 38., height * 0.7, colors.text).map(|el| el.pb(px(4.))),
-                        )
-                    }),
+                    .when(!narrow, |el| el.children(spine.take().map(|el| el.pb(px(4.))))),
             )
-            .when(narrow, |el| {
-                el.children(
-                    vertical(work.native.as_deref(), 21., height * 0.5, colors.text)
-                        .map(|title| title.absolute().right(px(18.)).top(safe_top(window) + px(22.))),
-                )
-            })
+            .children(spine.map(|title| title.absolute().right(px(18.)).top(safe_top(window) + px(22.))))
             .into_any_element()
     }
 
@@ -358,10 +353,10 @@ fn resume_card(
         .flex_none()
         .w(width)
         .h(width * 0.5625)
-        .rounded(px(8.))
+        .rounded(RADIUS)
         .bg(own.surface)
         .active(|s| s.opacity(0.8))
-        .hover(move |s| s.border_color(own.accent))
+        .hover(move |s| s.shadow(vec![ring(own.accent)]))
         .child(picture(art.as_ref(), RADIUS, own.raised, window, cx))
         .child(scrim(0., own.bg, 0.96).rounded(RADIUS))
         .child(

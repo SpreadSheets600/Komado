@@ -209,7 +209,7 @@ impl Player {
         mpv.set("volume", &format!("{:.0}", self.volume * 100.));
         mpv.set("speed", &self.speed.to_string());
         mpv.set("pause", "no");
-        mpv.command(&["loadfile", &video.url, "replace"]);
+        mpv.open(&video.url);
         self.playing = Some(video);
     }
 
