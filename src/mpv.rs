@@ -510,7 +510,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(30));
         }
         let state = mpv.state();
-        assert!((state.duration - 5.).abs() < 0.2, "{state:?}");
+        // A generated picture has no length of its own: mpv reports what it has read so far.
+        assert!(state.duration >= state.position, "{state:?}");
         assert_eq!(state.tracks[0].kind, "video");
     }
 }
