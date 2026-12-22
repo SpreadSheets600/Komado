@@ -1,6 +1,7 @@
 //! The window: navigation, and the colour the page on screen gives everything.
 
 use crate::core::Core;
+use crate::input::command;
 use crate::model::{Entry, Kind, Work};
 #[cfg(not(target_os = "android"))]
 use crate::pages::player::Player;
@@ -24,7 +25,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", NextControl, Some(CONTEXT)),
         KeyBinding::new("shift-tab", PreviousControl, Some(CONTEXT)),
         KeyBinding::new("/", Search, Some("Komado && !TextField")),
-        KeyBinding::new("secondary-f", Search, Some(CONTEXT)),
+        KeyBinding::new(command!("f"), Search, Some(CONTEXT)),
     ]);
 }
 

@@ -15,6 +15,14 @@ actions!(
     [Backspace, Delete, Left, Right, SelectLeft, SelectRight, SelectAll, Home, End, Paste, Cut, Copy, Submit]
 );
 
+/// Cmd on a Mac, Ctrl elsewhere. `KeyBinding::new` panics on GPUI's own `secondary-`.
+macro_rules! command {
+    ($key:literal) => {
+        if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
+    };
+}
+pub(crate) use command;
+
 pub fn bind_keys(cx: &mut App) {
     let field = Some("TextField");
     cx.bind_keys([
@@ -24,10 +32,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("right", Right, field),
         KeyBinding::new("shift-left", SelectLeft, field),
         KeyBinding::new("shift-right", SelectRight, field),
-        KeyBinding::new("secondary-a", SelectAll, field),
-        KeyBinding::new("secondary-v", Paste, field),
-        KeyBinding::new("secondary-c", Copy, field),
-        KeyBinding::new("secondary-x", Cut, field),
+        KeyBinding::new(command!("a"), SelectAll, field),
+        KeyBinding::new(command!("v"), Paste, field),
+        KeyBinding::new(command!("c"), Copy, field),
+        KeyBinding::new(command!("x"), Cut, field),
         KeyBinding::new("home", Home, field),
         KeyBinding::new("end", End, field),
         KeyBinding::new("enter", Submit, field),
