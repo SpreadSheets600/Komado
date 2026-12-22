@@ -122,8 +122,8 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           app=dist/Komado.app/Contents
-          mkdir -p $app/MacOS/runtime $app/Resources icon.iconset
-          tar -xzf runtime.tar.gz -C $app/MacOS/runtime
+          mkdir -p $app/MacOS $app/Resources/runtime icon.iconset
+          tar -xzf runtime.tar.gz -C $app/Resources/runtime
           cp target/release/komado $app/MacOS/
           cp packaging/Info.plist $app/
           for size in 16 32 128 256; do sips -z $size $size assets/icon.png --out icon.iconset/icon_${size}x${size}.png; done

@@ -184,10 +184,12 @@ impl Drop for Link {
     }
 }
 
-/// `runtime/` beside the executable, where the downloads put it.
+/// `runtime/` beside the executable, where the downloads put it. A Mac app may only hold code there, so
+/// its runtime is with the resources.
 #[cfg(not(target_os = "android"))]
 fn runtime_dir() -> Option<PathBuf> {
-    let beside = || Some(std::env::current_exe().ok()?.parent()?.join("runtime"));
+    let place = if cfg!(target_os = "macos") { "../Resources/runtime" } else { "runtime" };
+    let beside = || Some(std::env::current_exe().ok()?.parent()?.join(place));
     std::env::var_os("KOMADO_RUNTIME").map(PathBuf::from).or_else(beside).filter(|dir| dir.join("bin").is_dir())
 }
 
