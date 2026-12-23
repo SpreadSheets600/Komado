@@ -1,5 +1,3 @@
-// What extensions see of the app (SCANCORE fills it in at start-up). Called
-// as AppInfo.INSTANCE.getVersionCode(), as in Mihon.
 package eu.kanade.tachiyomi
 
 @Suppress("UNUSED")

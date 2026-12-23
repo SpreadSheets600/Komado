@@ -9,16 +9,6 @@ import com.googlecode.d2j.visitors.DexCodeVisitor
 import com.googlecode.d2j.visitors.DexFileVisitor
 import com.googlecode.d2j.visitors.DexMethodVisitor
 
-// R8 (Keiyoushi's builds since August 2026) drops constructors that only
-// call their superclass's and has `new T` call the superclass's constructor
-// itself: new-instance Ld0; invoke-direct Ljava/lang/Enum;-><init>. Android
-// runs that; Java's verifier does not, and dex2jar folds the pair into
-// `new Enum`, losing T. So before dex2jar reads the dex, such calls go back
-// to T.<init>, and T (with any class between it and the superclass called)
-// gets the constructor R8 removed: one that calls its superclass's.
-// Constructors get the same treatment: R8 also has `T.<init>` call a
-// grandparent's constructor on `this` (Komga's `a extends d` calls
-// Object.<init>), so such calls go to T's superclass instead.
 object InlinedConstructors {
     fun fix(reader: BaseDexFileReader): BaseDexFileReader {
         val supers = HashMap<String, String>()
@@ -53,13 +43,10 @@ object InlinedConstructors {
             },
         )
 
-        // For each class, the constructors to add: (parameter types, the superclass that gets the call).
         val added = HashMap<String, MutableMap<String, Pair<Array<String>, String>>>()
-        val redirected = HashSet<Pair<String, String>>() // (type, desc)
-        val selfRedirected = HashSet<Pair<String, String>>() // (class whose constructor calls, desc)
+        val redirected = HashSet<Pair<String, String>>()
+        val selfRedirected = HashSet<Pair<String, String>>()
 
-        // Gives the classes from `from` up to (not including) init.owner the
-        // constructor init's caller expects; false if init.owner is not above.
         fun bridge(
             from: String,
             init: Method,
@@ -101,8 +88,6 @@ object InlinedConstructors {
         }
     }
 
-    // A constructor's own class and where `this` arrives (p0: after the
-    // other registers, before the parameters).
     private class Self(
         val type: String,
         val parameterWords: Int,
@@ -115,15 +100,11 @@ object InlinedConstructors {
         }
     }
 
-    // Reports, or rewrites, `new T` whose constructor call names another
-    // class, and (with self) a constructor's call on `this` that skips its
-    // superclass.
     private class Calls(
         visitor: DexCodeVisitor?,
         private val self: Self?,
         private val found: ((type: String, init: Method, self: Boolean) -> Method?),
     ) : DexCodeVisitor(visitor) {
-        // Registers holding an object not yet constructed, and its class.
         private val fresh = HashMap<Int, String>()
         private var thisRegister = -1
 
@@ -207,7 +188,6 @@ object InlinedConstructors {
                             ) ?: continue
                         val code = mv.visitCode()
                         if (code != null) {
-                            // this in v0, then the parameters (none of them wide).
                             code.visitRegister(params.size + 1)
                             code.visitMethodStmt(Op.INVOKE_DIRECT, IntArray(params.size + 1) { it }, Method(parent, "<init>", params, "V"))
                             code.visitStmt0R(Op.RETURN_VOID)

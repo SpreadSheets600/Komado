@@ -1,9 +1,3 @@
-//! Real extensions, through the real host, against the site in `tests/site`.
-//!
-//! Needs what CI builds first, so it does nothing without `KOMADO_TEST_EXTENSIONS`. It leaves the
-//! extensions installed and a chapter and an episode half finished in the app's own folders, for
-//! the screenshots taken after it.
-
 use crate::anilist::{self, listings};
 use crate::art::{ArtKey, Fit, Origin, load};
 use crate::core::Core;
@@ -24,7 +18,6 @@ fn package(root: &Path, folder: &str, apk: &str, pkg: &str, kind: Kind, core: &C
     let folder = root.join(folder);
     let target = core.data.join("extensions");
     std::fs::create_dir_all(&target).unwrap();
-    // Where a download would have gone.
     std::fs::copy(folder.join(apk), target.join(format!("{pkg}-1.apk"))).unwrap();
     Package {
         pkg: pkg.into(),
@@ -41,7 +34,6 @@ fn package(root: &Path, folder: &str, apk: &str, pkg: &str, kind: Kind, core: &C
     }
 }
 
-/// A script saved as a download would have been, below its entry in an index.
 fn scripted(pkg: String, name: &str, kind: Kind, entry: Value, code: &str, core: &Core) -> Package {
     std::fs::write(core.data.join(format!("extensions/{pkg}-1.js")), format!("//{entry}\n{code}")).unwrap();
     Package {
@@ -59,7 +51,6 @@ fn scripted(pkg: String, name: &str, kind: Kind, entry: Value, code: &str, core:
     }
 }
 
-/// tests/site/mangayomi.js.
 fn script(kind: Kind, core: &Core) -> Package {
     let entry = json!({
         "name": "Script", "id": 7, "lang": "en", "baseUrl": "http://fixture.test:8799",
@@ -69,13 +60,11 @@ fn script(kind: Kind, core: &Core) -> Package {
     scripted(format!("mangayomi.{}", kind.unit()), "Script", kind, entry, code, core)
 }
 
-/// For KOMADO_OPEN=resume:<key>.
 fn leave_key(work: &Work) {
     let keys = PathBuf::from(std::env::var_os("KOMADO_TEST_EXTENSIONS").unwrap());
     std::fs::write(keys.join(format!("{}.key", work.kind.shelf())), &work.key).unwrap();
 }
 
-/// Reads a novel through an LNReader plugin, and leaves it in the middle of a chapter.
 async fn novel(core: &Core) {
     let entry = json!({ "id": "fixture.novels", "name": "Pages", "lang": "en", "site": "http://fixture.test:8799/" });
     let code = include_str!("../tests/site/lnreader.js");
@@ -115,7 +104,6 @@ async fn novel(core: &Core) {
     leave_key(&work);
 }
 
-/// A title found through a Mangayomi script, with its third chapter or episode.
 async fn through_script(core: &Core, kind: Kind, title: &str) -> (Installed, Work, Entry) {
     let extension = install(core.clone(), script(kind, core)).await.unwrap();
     let source = extension.sources[0].clone();
@@ -128,7 +116,6 @@ async fn through_script(core: &Core, kind: Kind, title: &str) -> (Installed, Wor
     (extension, Work { link: Some(link), ..wanted }, entry)
 }
 
-/// Searches for a title as its page does, and saves it half finished.
 async fn half_finish(core: &Core, kind: Kind, title: &str, method: &str) -> (Work, Entry) {
     let (extension, source) = sources(core, kind).remove(0);
     let wanted = Work { title: title.into(), kind, ..Work::unknown("al:1".into(), 1) };
@@ -148,7 +135,6 @@ async fn half_finish(core: &Core, kind: Kind, title: &str, method: &str) -> (Wor
     (work, entry)
 }
 
-/// Downloads an episode or a chapter, and reads it from the device.
 async fn download(core: &Core, work: &Work, entry: &Entry) {
     downloads::add(core, work, &[entry]).unwrap();
     let kept = (0..240).find_map(|_| {
@@ -182,7 +168,6 @@ async fn download(core: &Core, work: &Work, entry: &Entry) {
     }
 }
 
-/// More titles for the pictures, when AniList answers.
 fn fill_library(core: &Core) {
     let list = core.store.add_category("Weekend").unwrap();
     core.store.add_category("Read next").unwrap();
@@ -254,7 +239,6 @@ fn extensions_give_pages_and_video() {
         assert!(video.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("referer")), "{:?}", video.headers);
 
         let (extension, work, chapter) = through_script(&core, Kind::Manga, "Fixture One").await;
-        // Gone from the first source, it is read from the second.
         core.store.save_link(&work.key, work.link.as_ref().unwrap()).unwrap();
         let elsewhere = Work { link: Some(first), ..work.clone() };
         let gone = Entry { url: "/chapter/gone".into(), ..chapter.clone() };
@@ -267,7 +251,6 @@ fn extensions_give_pages_and_video() {
         };
         let found = from_any(&core, &elsewhere, &gone, ask).await.unwrap();
         assert_eq!(found, (extension.package.pkg.clone(), 8));
-        // Nor is a source waited for that says nothing.
         let ask = async |work: &Work, _: &Entry| {
             let own = work.link == elsewhere.link;
             if own { std::future::pending().await } else { anyhow::Ok(work.link.clone()) }
@@ -286,17 +269,14 @@ fn extensions_give_pages_and_video() {
         };
         let page = load(core.clone(), ArtKey { origin, fit: Fit::Page }).await.unwrap();
         assert_eq!((page.width, page.height), (600, 980));
-        // The host going down is not noticed, neither between questions nor during one.
         core.host.crash();
         let again = entries(&core, Kind::Manga, &link).await.unwrap();
         assert_eq!(again.len(), 12);
         let (during, ()) = futures::join!(entries(&core, Kind::Manga, &link), async { core.host.crash() });
         assert_eq!(during.unwrap().len(), 12);
-        // Nor does a question stay behind once nobody asks it.
         drop(futures::poll!(Box::pin(entries(&core, Kind::Manga, &link))));
         assert_eq!(core.host.waiting(), 0);
 
-        // For the pictures: a title with two sources.
         core.store.save_link(&saved, &link).unwrap();
 
         let (extension, work, episode) = through_script(&core, Kind::Anime, "Fixture Anime").await;
@@ -307,7 +287,6 @@ fn extensions_give_pages_and_video() {
         assert!(video.url.ends_with("/video/index.m3u8"), "{}", video.url);
         uninstall(core.clone(), extension).await.unwrap();
 
-        // The chapters that came since the library last looked.
         let work = core.store.work(&saved).unwrap().unwrap();
         let mut known = entries(&core, Kind::Manga, work.link.as_ref().unwrap()).await.unwrap();
         known.drain(..2);

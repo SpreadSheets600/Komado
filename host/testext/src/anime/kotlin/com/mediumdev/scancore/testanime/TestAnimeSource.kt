@@ -1,8 +1,3 @@
-// A tiny Aniyomi extension for SCANCORE's tests, written against the same
-// API real anime extensions use: hosters (lib 16), one of them lazy and one
-// with its videos already listed, a video that needs resolving, an anime
-// with seasons, filters, and a setting. It reads the fixture site on
-// fixture.test that the tests serve (tests/fixtures/host/anime).
 package com.mediumdev.scancore.testanime
 
 import android.app.Application
@@ -42,7 +37,6 @@ import uy.kohesive.injekt.injectLazy
 import java.text.SimpleDateFormat
 import java.util.Locale
 
-// Shared by both test sources.
 abstract class FixtureAnimeSource : AnimeHttpSource() {
     override val lang = "en"
     override val supportsLatest = true
@@ -51,8 +45,6 @@ abstract class FixtureAnimeSource : AnimeHttpSource() {
     protected val json: Json by injectLazy()
     private val dates = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
-    // Every request of these sources carries a header the fixture site
-    // checks, so the tests see the source's own client was used.
     override val client: OkHttpClient =
         network.client
             .newBuilder()
@@ -175,7 +167,6 @@ class TestAnimeSource :
 
     private fun video(o: JsonObject): Video {
         val path = o["url"]!!.jsonPrimitive.content
-        // Served from this device by the extension's own server.
         val local = o["local"]?.jsonPrimitive?.boolean == true
         return Video(
             videoUrl = if (local) HttpServer.PLACEHOLDER_URL + path else if (path.isEmpty()) "" else baseUrl + path,
@@ -197,22 +188,18 @@ class TestAnimeSource :
         listOf("https://fixture.test/tiles.jpg"),
     )
 
-    // The address of a video listed without one comes from another page.
     override suspend fun resolveVideo(video: Video): Video? {
         if (video.videoUrl.isNotEmpty()) return video
         val target = client.newCall(GET("$baseUrl/resolve", headers)).execute().use { it.obj()["url"]!!.jsonPrimitive.content }
         return video.copy(videoUrl = baseUrl + target)
     }
 
-    // Aniyomi's local video server: some extensions serve a video they
-    // put together (or decrypt) themselves.
     override fun createHttpServer(): HttpServer =
         object : HttpServer() {
             override fun serve(session: fi.iki.elonen.NanoHTTPD.IHTTPSession): fi.iki.elonen.NanoHTTPD.Response =
                 newFixedLengthResponse(fi.iki.elonen.NanoHTTPD.Response.Status.OK, "video/mp4", "served by the extension at ${session.uri}")
         }
 
-    // Higher resolutions first.
     override fun List<Video>.sortVideos(): List<Video> = sortedByDescending { it.resolution ?: 0 }
 
     override fun setupPreferenceScreen(screen: androidx.preference.PreferenceScreen) {
@@ -226,8 +213,6 @@ class TestAnimeSource :
     }
 }
 
-// Written as extensions were before hosters (lib 14): videos straight from
-// the episode, each with the page its address is on.
 class TestClassicAnimeSource : FixtureAnimeSource() {
     override val name = "Test Anime Classic"
 
@@ -238,7 +223,6 @@ class TestClassicAnimeSource : FixtureAnimeSource() {
     override fun videoListParse(response: Response): List<Video> =
         response.obj()["videos"]!!.jsonArray.map {
             val o = it.jsonObject
-            // The lib 14 constructor (subtitleTracks names that one).
             Video(url = baseUrl + o["page"]!!.jsonPrimitive.content, quality = o["title"]!!.jsonPrimitive.content, videoUrl = null, subtitleTracks = emptyList())
         }
 

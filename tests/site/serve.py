@@ -1,11 +1,3 @@
-"""The website behind host/testext, for the tests and screenshots CI takes.
-
-    python3 tests/site/serve.py <port> <folder with video files>
-
-It answers what the test extensions ask for. Pictures are only given to requests with the header
-the extensions add, which shows they went through the extension's own client.
-"""
-
 import json
 import re
 import struct
@@ -49,13 +41,11 @@ STORY = (
 
 def numbered(kind: str, name: str) -> list[dict]:
     return [
-        {"url": f"/{kind}/{n}", "name": f"{name} {n}", "number": n, "date": f"2026-01-{n:02}"}
-        for n in range(12, 0, -1)
+        {"url": f"/{kind}/{n}", "name": f"{name} {n}", "number": n, "date": f"2026-01-{n:02}"} for n in range(12, 0, -1)
     ]
 
 
 def web_page(path: str):
-    """The site as people see it, for host scripts that read HTML (tests/site/mangayomi.js)."""
     kind, _, rest = path.removeprefix("/web/").partition("/")
     if match := re.fullmatch(r"chapter/(\d+)", rest):
         body = "".join(f"<p>{text}</p>" for text in STORY * 12)
@@ -117,7 +107,6 @@ def picture(name: str) -> bytes:
         tint = ((40, 120, 200), (200, 70, 110), (60, 150, 90))[number - 1]
         return png(300, 430, lambda x, y: [min(255, c * (200 + (x + y) % 90) // 220) for c in tint])
 
-    # A page of panels: white gutters, a black outline, a grey inside that differs by page.
     def panel(x: int, y: int):
         across, down = (x - 20) % 285, (y - 20) % 320
         if x < 20 or y < 20 or across > 265 or down > 300:

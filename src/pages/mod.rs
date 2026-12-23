@@ -23,7 +23,6 @@ pub mod welcome;
 
 use gpui::{App, AppContext, Task};
 
-/// Where pictures saved from a page or a video go.
 #[cfg(not(target_os = "android"))]
 pub fn pictures() -> anyhow::Result<std::path::PathBuf> {
     let folders = directories::UserDirs::new();
@@ -35,7 +34,6 @@ pub fn pictures() -> anyhow::Result<std::path::PathBuf> {
     Ok(folder)
 }
 
-/// Keeps the screen on for as long as the task is held.
 pub fn stay_awake(reason: &str, cx: &App) -> Task<()> {
     #[cfg(target_os = "android")]
     {

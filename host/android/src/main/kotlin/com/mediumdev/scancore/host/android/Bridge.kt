@@ -26,9 +26,6 @@ import uy.kohesive.injekt.api.addSingleton
 import uy.kohesive.injekt.api.addSingletonFactory
 import java.io.File
 
-// The extension host inside the Android app, spoken to by SCANCORE's C++
-// over JNI with the same protocol as the desktop helper: send() takes a
-// request line, and the answer comes back through the native reply().
 object Bridge {
     private var server: RpcServer? = null
 
@@ -61,9 +58,6 @@ object Bridge {
             }
         }
         Injekt.addSingletonFactory<ProtoBuf> { ProtoBuf }
-        // CloudStream's and Echo's runtimes, which SCANCORE downloads beside
-        // the host's folder (extensions/<name>-runtime) with the first
-        // extension of theirs; their classes load once they are there.
         CloudStream.runtimeClasses = pluginClasses(app, File(cloudStreamJar))
         Echo.runtimeClasses = pluginClasses(app, File(echoJar))
         val host = ExtensionHost(AndroidLoader(app), MemoStore(File(folder, "memos.json")), HOST_VERSION, AndroidSettings(app))
@@ -87,7 +81,6 @@ object Bridge {
         }
     }
 
-    // One request line; answered later through reply().
     @JvmStatic
     fun send(line: String) {
         val running = server ?: return reply("""{"error":{"message":"The extension host is not started.","status":503}}""")
@@ -97,22 +90,15 @@ object Bridge {
     @JvmStatic
     external fun reply(line: String)
 
-    // The user agent extensions send, for SCANCORE's browser check window.
     @JvmStatic
     fun userAgent(): String = HostNetwork.userAgent
 
-    // Chrome's own (reduced) user agent at the phone's web view version, as
-    // Mihon sends: the hidden check and the check window are that web view,
-    // and Cloudflare only lets a browser through without a click when the
-    // user agent matches what it shows of itself (Android, its version).
     private fun webViewUserAgent(context: Context): String? =
         runCatching {
             val major = Regex("""Chrome/(\d+)""").find(android.webkit.WebSettings.getDefaultUserAgent(context))?.groupValues?.get(1)
             major?.let { "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$it.0.0.0 Mobile Safari/537.36" }
         }.getOrNull()
 
-    // On a phone the browser check runs in a web view; its cookies reach
-    // extensions from Android's own cookie store.
     private suspend fun handle(
         host: ExtensionHost,
         method: String,

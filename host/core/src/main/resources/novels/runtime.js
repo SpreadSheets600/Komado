@@ -1,12 +1,6 @@
-// What LNReader gives its plugins: the modules they `require` and the web
-// APIs their compiled bundles use. From SCANCORE (resources/plugins/runtime.js),
-// where it runs in Qt's engine. `__native` is in bridge.js, and `__vendor`
-// holds the bundled libraries (vendor.js: cheerio, htmlparser2, dayjs, ...).
-
 (function (global) {
     "use strict";
 
-    // ------------------------------------------------------------ timers
     var timers = {};
     global.setTimeout = function (fn, ms) {
         var args = Array.prototype.slice.call(arguments, 2);
@@ -30,7 +24,6 @@
         if (fn) fn();
     };
 
-    // ------------------------------------------------------------ URLSearchParams
     function decodePart(s) {
         try { return decodeURIComponent(s.replace(/\+/g, " ")); } catch (e) { return s; }
     }
@@ -98,9 +91,6 @@
     URLSearchParams.prototype._changed = function () { if (this._url) this._url._search = this.toString(); };
     global.URLSearchParams = URLSearchParams;
 
-    // ------------------------------------------------------------ URL
-    // Parsed by the host: {protocol, username, password, hostname,
-    // port, pathname, search, hash} or null.
     function URL(input, base) {
         var parts = __native.parseUrl(String(input), base === undefined ? "" : String(base));
         if (!parts) throw new TypeError("Invalid URL: " + input);
@@ -140,7 +130,6 @@
     URL.prototype.toJSON = function () { return this.href; };
     global.URL = URL;
 
-    // ------------------------------------------------------------ abort, forms, headers
     function AbortSignal() { this.aborted = false; this.reason = undefined; this._listeners = []; this.onabort = null; }
     AbortSignal.prototype.addEventListener = function (type, fn) { if (type === "abort") this._listeners.push(fn); };
     AbortSignal.prototype.removeEventListener = function (type, fn) {
@@ -204,7 +193,6 @@
     };
     global.Headers = Headers;
 
-    // ------------------------------------------------------------ text
     function TextEncoder() { this.encoding = "utf-8"; }
     TextEncoder.prototype.encode = function (s) { return new Uint8Array(__native.utf8Encode(String(s === undefined ? "" : s))); };
     function TextDecoder(label) { this.encoding = label || "utf-8"; }
@@ -218,7 +206,6 @@
     global.atob = function (s) { return __native.atob(String(s)); };
     global.btoa = function (s) { return __native.btoa(String(s)); };
 
-    // A little of Intl, for plugins that format dates or numbers with it.
     if (typeof global.Intl === "undefined") {
         global.Intl = {
             DateTimeFormat: function () { this.format = function (d) { return new Date(d).toLocaleString(); }; },
@@ -230,7 +217,6 @@
     global.self = global;
     global.globalThis = global;
 
-    // ------------------------------------------------------------ fetch
     var requests = {};
     function Response(r) {
         this.status = r.status;
@@ -240,7 +226,6 @@
         this.redirected = !!r.redirected;
         this.headers = new Headers(r.headers);
         this._body = r.body;
-        // Only fetched from the host when asked for: most are text.
         Object.defineProperty(this, "_bytes", { get: function () { return __native.bytes(r.id); } });
     }
     Response.prototype.text = function () { return Promise.resolve(this._body); };
@@ -261,8 +246,6 @@
         if (body.buffer instanceof ArrayBuffer) return { kind: "bytes", data: body.buffer };
         return { kind: "text", data: String(body) };
     }
-    // fetch(url, {method, headers, body, signal}) through the host's network
-    // (its cookies, so a browser check passed in the app counts).
     function hostFetch(input, init, encoding) {
         init = init || {};
         var url = typeof input === "string" ? input : String(input.href || input.url || input);
@@ -290,9 +273,6 @@
     };
     global.fetch = function (input, init) { return hostFetch(input, init); };
 
-    // ------------------------------------------------------------ storage
-    // Kept per plugin by the host; values are JSON, with an
-    // optional expiry (ms since 1970).
     function Storage() {}
     Storage.prototype.set = function (key, value, expires) {
         var record = { value: value };
@@ -310,12 +290,9 @@
     Storage.prototype["delete"] = function (key) { __native.storageSet(String(key), ""); };
     Storage.prototype.getAllKeys = function () { return __native.storageKeys(); };
     Storage.prototype.clearAll = function () { __native.storageClear(); };
-    // The site's own localStorage and sessionStorage (from a web view);
-    // Komado has none to give.
     function WebStorage() {}
     WebStorage.prototype.get = function () { return {}; };
 
-    // ------------------------------------------------------------ modules
     var NovelStatus = {
         Unknown: "Unknown",
         Ongoing: "Ongoing",
@@ -333,7 +310,6 @@
         ExcludableCheckboxGroup: "XCheckbox",
         MultiText: "MultiText"
     };
-    // @libs/pluginError: LNReader's shared error codes and helpers.
     var PluginError = {
         Captcha: "Captcha error, please open in webview",
         Cloudflare: "Cloudflare is blocking requests. Try again later.",
@@ -420,8 +396,6 @@
                 return hostFetch(url, init).then(function (r) { return __native.btoaBytes(r._bytes || __native.utf8Encode(r._body)); });
             },
             fetchProto: function () { return Promise.reject(new Error("This plugin needs protobuf requests, which Komado does not support.")); },
-            // No page rendering here: a plain request, ok when it is not a
-            // challenge page, so the plugin's own fallback still runs.
             fetchViaWebview: function (url) {
                 return hostFetch(url, {}).then(function (r) {
                     var html = r._body || "";

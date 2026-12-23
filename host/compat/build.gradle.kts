@@ -1,5 +1,3 @@
-// Android API stand-ins for the desktop JVM: Suwayomi's AndroidCompat
-// (MPL-2.0, see NOTICE.md) over AOSP's android.jar stubs.
 import java.net.URI
 import java.security.MessageDigest
 import java.util.Base64
@@ -13,9 +11,6 @@ plugins {
     `java-library`
 }
 
-// AOSP's public API 30 android.jar (Apache-2.0), the same file Suwayomi's
-// getAndroid.sh uses, without the classes this module implements (and the
-// java.*, org.json and similar copies the JVM or this module provide).
 val androidJarUrl =
     "https://android.googlesource.com/platform/prebuilts/sdk/+/6cd31be5e4e25901aadf838120d71a79b46d9add/30/public/android.jar?format=TEXT"
 val androidJarSha256 = "2f0e6e4ec44e95beefe0c041541afcec4f55f8b964b33599a987efb6e972f990"
@@ -37,7 +32,6 @@ val androidStubs by tasks.registering {
         val bytes = raw.readBytes()
         check(sha256(bytes) == androidJarSha256) { "android.jar does not match its checksum" }
         val root = sources.asFile
-        // Zip entries use "/" on every system (Windows paths do not).
         val implemented = root.walkTopDown().filter { it.isFile }.map { it.relativeTo(root).invariantSeparatorsPath.substringBeforeLast('.') }.toSet()
         val dropped = listOf("org/json/", "org/apache/", "org/w3c/", "org/xml/", "org/xmlpull/", "junit/", "javax/", "java/")
         ZipFile(raw).use { zip ->

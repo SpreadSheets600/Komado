@@ -1,5 +1,3 @@
-//! What appears over the pages: menus, small forms, and a line that says something happened.
-
 use crate::app;
 use crate::input::{FieldEvent, TextField};
 use crate::pages::browse::field;
@@ -13,12 +11,10 @@ type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 type Items = Rc<dyn Fn(&App) -> Vec<Item>>;
 type Submit = Rc<dyn Fn(Vec<String>, &mut Window, &mut App)>;
 
-/// A line of a menu.
 pub struct Item {
     label: SharedString,
     icon: &'static str,
     on: bool,
-    /// The menu stays open, for choosing several.
     stays: bool,
     act: Act,
 }
@@ -32,12 +28,10 @@ impl Item {
         Self { label: label.into(), icon, on: false, stays: false, act: Rc::new(act) }
     }
 
-    /// One of several choices.
     pub fn choice(label: impl Into<SharedString>, on: bool, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         Self { on, ..Self::new(label, "", act) }
     }
 
-    /// Something that is on or off.
     pub fn toggle(label: impl Into<SharedString>, on: bool, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         Self { stays: true, ..Self::choice(label, on, act) }
     }
@@ -61,21 +55,17 @@ struct Form {
 enum Layer {
     Menu(Menu),
     Form(Form),
-    /// A view of its own, in the middle of a window and along the bottom of a phone.
     Dialog(AnyView),
 }
 
 pub struct Overlay {
     focus: FocusHandle,
     layer: Option<Layer>,
-    /// Counts what was opened, so each plays its entrance.
     visit: usize,
     said: Option<SharedString>,
     silence: Task<()>,
 }
 
-/// Opens a menu beside the pointer, or along the bottom of a phone. `items` is asked again whenever it
-/// is drawn, so what is on stays right.
 pub fn menu(
     title: impl Into<SharedString>,
     at: Point<Pixels>,
@@ -87,7 +77,6 @@ pub fn menu(
     app::with_overlay(window, cx, move |overlay, window, cx| overlay.open(layer, window, cx));
 }
 
-/// Opens a view over the page.
 pub fn dialog(view: impl Into<AnyView>, window: &Window, cx: &mut App) {
     let layer = Layer::Dialog(view.into());
     app::with_overlay(window, cx, move |overlay, window, cx| overlay.open(layer, window, cx));
@@ -99,7 +88,6 @@ pub fn close(window: &Window, cx: &mut App) {
     });
 }
 
-/// A box to type into: its placeholder, what it starts with, and whether to hide it.
 pub struct Ask {
     pub hint: &'static str,
     pub text: String,
@@ -112,7 +100,6 @@ impl Ask {
     }
 }
 
-/// Asks for a few lines of text.
 pub fn form(
     title: impl Into<SharedString>,
     about: impl Into<SharedString>,
@@ -151,7 +138,6 @@ pub fn form(
     });
 }
 
-/// Says something at the foot of the window for a moment.
 pub fn say(text: impl Into<SharedString>, cx: &mut App) {
     let text = text.into();
     app::with_overlay_later(cx, move |overlay, cx| {
@@ -180,7 +166,6 @@ impl Overlay {
         cx.notify();
     }
 
-    /// True when there was something to close.
     pub fn close(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         if self.layer.take().is_none() {
             return false;
@@ -195,7 +180,6 @@ impl Overlay {
         let texts = form.fields.iter().map(|field| field.read(cx).text().trim().to_owned()).collect();
         let submit = form.submit.clone();
         self.close(window, cx);
-        // Deferred: it may open another.
         window.defer(cx, move |window, cx| submit(texts, window, cx));
     }
 
@@ -365,7 +349,6 @@ impl Render for Overlay {
                 .absolute()
                 .left_0()
                 .right_0()
-                // Over the bar for choosing and the controls of what is read or watched.
                 .bottom(safe_bottom(window) + px(56.))
                 .flex()
                 .justify_center()

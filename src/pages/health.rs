@@ -1,6 +1,3 @@
-//! What needs a look in the library: titles nobody answers for, those whose extension is gone, and
-//! those that are in it twice.
-
 use crate::app::{Route, go, refresh};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
@@ -13,18 +10,15 @@ use crate::ui::*;
 use gpui::{prelude::*, *};
 use std::collections::HashMap;
 
-/// A name without what people leave out or write differently.
 pub fn fold(text: &str) -> String {
     text.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
-/// Titles that are one and the same: the place of one from a source, and of the one to keep.
 fn twins(library: &[Saved]) -> Vec<(usize, usize)> {
     let names =
         |work: &Work| std::iter::once(&work.title).chain(&work.aliases).map(|name| fold(name)).collect::<Vec<_>>();
     let mut known: HashMap<_, usize> = HashMap::new();
     let mut order: Vec<usize> = (0..library.len()).collect();
-    // The one AniList knows is kept, or else the one read further.
     order.sort_by_key(|ix| (library[*ix].work.anilist.is_none(), std::cmp::Reverse(library[*ix].done)));
     let mut out = Vec::new();
     for ix in order {
@@ -32,7 +26,6 @@ fn twins(library: &[Saved]) -> Vec<(usize, usize)> {
         let names = names(work);
         let same = names.iter().find_map(|name| known.get(&(work.kind, name.clone())).copied());
         match same {
-            // Two that AniList tells apart are two.
             Some(other) if work.anilist.is_none() => out.push((ix, other)),
             _ => {
                 for name in names.into_iter().filter(|name| !name.is_empty()) {
@@ -47,7 +40,6 @@ fn twins(library: &[Saved]) -> Vec<(usize, usize)> {
 pub struct Health {
     silent: Vec<(Work, String)>,
     twins: Vec<(Work, Work)>,
-    /// How many have never been looked for in a source.
     unlinked: usize,
 }
 

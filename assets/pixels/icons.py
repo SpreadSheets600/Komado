@@ -1,5 +1,3 @@
-"""Draws the icons that pixelarticons lacks, on the same grid of twelve: python3 assets/pixels/icons.py"""
-
 from pathlib import Path
 
 ICONS = {
@@ -321,7 +319,6 @@ HEAD = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="curren
 
 
 def path(drawing: str) -> str:
-    """The outline, for squares side by side would show seams between them."""
     on = {(x, y) for y, row in enumerate(drawing.split()) for x, cell in enumerate(row) if cell == "#"}
     edges: dict[tuple[int, int], list[tuple[int, int]]] = {}
     for x, y in on:

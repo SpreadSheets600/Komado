@@ -1,10 +1,3 @@
-// SCANCORE's NetworkHelper, with the members Mihon's has (client,
-// cloudflareClient, defaultUserAgentProvider) so extensions work unchanged.
-// The default client is built as Mihon's (0.20.1 and later): exactly
-// UncaughtException, UserAgent and Cloudflare interceptors, no Brotli or
-// IgnoreGzip, because Keiyoushi's extensions check it by class name before
-// they make a request ("CloudflareInterceptor must be present in default
-// client") and add their own decompression (Brotli, Gzip and Zstd).
 package eu.kanade.tachiyomi.network
 
 import android.content.Context
@@ -23,8 +16,6 @@ class NetworkHelper(
 ) {
     val cookieJar get() = HostNetwork.cookieJar
 
-    // The extension asking (NetworkUse) gets its own copy, which counts
-    // the sites it contacts; it shares the connections, cache and cookies.
     val client: OkHttpClient
         get() {
             val pkg = NetworkUse.current.get() ?: return base
@@ -57,10 +48,6 @@ class NetworkHelper(
     fun defaultUserAgentProvider() = HostNetwork.userAgent
 }
 
-// SCANCORE shows images with Qt, which reads JPEG, PNG, GIF and WebP but not
-// AVIF, JPEG XL or HEIF. Image servers that pick the format from the Accept
-// header (many CDNs and image proxies do) then send one SCANCORE can show.
-// A network interceptor, so it also sees headers extensions add.
 class ReadableImagesInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()

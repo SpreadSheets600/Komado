@@ -1,5 +1,3 @@
-//! Signing in to a site that wants an app or a token made there first, step by step.
-
 use crate::app::refresh;
 use crate::core::Core;
 use crate::input::TextField;
@@ -12,7 +10,6 @@ use crate::ui::*;
 use anyhow::Result;
 use gpui::{prelude::*, *};
 
-/// Opens it for a site whose way in is the browser or a token.
 pub fn open(service: Service, window: &Window, cx: &mut App) {
     let view = cx.new(|cx| {
         let blank = |hint: &'static str, secret: bool, cx: &mut Context<Connect>| {
@@ -34,12 +31,10 @@ pub fn open(service: Service, window: &Window, cx: &mut App) {
     dialog(view, window, cx);
 }
 
-/// The setting with the number of the app someone registered.
 fn client(service: Service) -> String {
     format!("client.{}", service.name())
 }
 
-/// Goes to the site in the browser, and waits for the answer it sends back.
 pub fn visit(service: Service, client: String, secret: String, cx: &App) -> Task<Result<Account>> {
     let core = Core::get(cx);
     cx.spawn(async move |cx| {
@@ -51,14 +46,12 @@ pub fn visit(service: Service, client: String, secret: String, cx: &App) -> Task
 
 enum State {
     Asks,
-    /// Someone is in their browser, or the site is.
     Waits(&'static str),
     Failed(String),
 }
 
 struct Connect {
     service: Service,
-    /// The number given the last time.
     known: Option<String>,
     id: Entity<TextField>,
     secret: Entity<TextField>,
@@ -72,7 +65,6 @@ impl Connect {
         cx.notify();
     }
 
-    /// Waits for the account, whether or not this is still open by then.
     fn follow(&mut self, text: &'static str, window: &Window, cx: &mut Context<Self>, account: Task<Result<Account>>) {
         self.state = State::Waits(text);
         cx.notify();
@@ -100,7 +92,6 @@ impl Connect {
         .detach();
     }
 
-    /// Goes to the browser with the number of the app made there.
     fn browse(&mut self, window: &Window, cx: &mut Context<Self>) {
         let typed = |field: &Entity<TextField>, cx: &App| field.read(cx).text().trim().to_owned();
         let id = Some(typed(&self.id, cx)).filter(|id| !id.is_empty()).or_else(|| self.known.clone());
@@ -125,7 +116,6 @@ impl Connect {
         self.follow("Asking whose it is.", window, cx, account);
     }
 
-    /// The address the site sends people back to, ready to be copied.
     fn address(&self, cx: &App) -> Div {
         let colors = palette(cx);
         let copy = chip("copy", "Copy", false, cx).on_click(|_, _, cx| {
@@ -147,7 +137,6 @@ impl Connect {
     }
 }
 
-/// One thing to do, with its number.
 fn step(number: usize, title: &'static str, text: &'static str, what: Option<AnyElement>, cx: &App) -> Div {
     let colors = palette(cx);
     let number = div()
@@ -223,7 +212,6 @@ impl Render for Connect {
             }
         };
         let by_token = matches!(service.way(), Way::Token(_));
-        // AniList takes one in the place of all this.
         let or = (service == Service::AniList).then(|| {
             div()
                 .flex()

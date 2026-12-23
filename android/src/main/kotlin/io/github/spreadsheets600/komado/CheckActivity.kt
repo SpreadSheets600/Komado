@@ -9,7 +9,6 @@ import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 
-/** Shows a site until its check is passed. The extensions use the same cookies. */
 class CheckActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private lateinit var web: WebView
@@ -24,7 +23,6 @@ class CheckActivity : Activity() {
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.userAgentString = intent.getStringExtra("agent")
-        // Links stay in here.
         web.webViewClient = WebViewClient()
         web.setOnApplyWindowInsetsListener { view, insets ->
             view.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)

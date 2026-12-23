@@ -1,9 +1,3 @@
-// A tiny Mihon extension for SCANCORE's tests, written against the same API
-// real extensions use (lib 1.4 style: request/parse overrides). It reads a
-// fixture site on fixture.test that the tests serve, and touches what real
-// extensions lean on: Injekt's Json, SimpleDateFormat, JavaScript, filters,
-// settings, an interceptor on its own client, pages that need a second
-// request for their image, and the app's main thread.
 package com.mediumdev.scancore.testext
 
 import android.content.SharedPreferences
@@ -52,11 +46,8 @@ class TestSource :
     private val preferences: SharedPreferences by lazy { getSourcePreferences() }
     private val dates = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
-    // Made with the source, as Komga's is: needs the app's main thread (#20).
     private val main = Handler(Looper.getMainLooper())
 
-    // Every request of this source carries a header the fixture site checks,
-    // images included, so the tests see the source's own client was used.
     override val client: OkHttpClient =
         network.client
             .newBuilder()
@@ -65,8 +56,6 @@ class TestSource :
 
     private fun Response.obj(): JsonObject = json.parseToJsonElement(body.string()).jsonObject
 
-    // As Keiyoushi's sources (KeiSource) do: one update per series at a
-    // time. The series page asks for details and chapters together.
     private val updating = ConcurrentHashMap<String, Boolean>()
 
     override suspend fun getMangaUpdate(
@@ -77,7 +66,6 @@ class TestSource :
     ): SMangaUpdate {
         check(updating.putIfAbsent(manga.url, true) == null) { "getMangaUpdate must not be called concurrently for same manga" }
         try {
-            // A slow site: a second call would arrive while this one runs.
             Thread.sleep(300)
             return super.getMangaUpdate(manga, chapters, fetchDetails, fetchChapters)
         } finally {
@@ -104,8 +92,6 @@ class TestSource :
 
     override fun latestUpdatesRequest(page: Int) = GET("$baseUrl/popular?page=$page&latest=1", headers)
 
-    // Hands work to the main thread and waits for it, as extensions do for
-    // toasts and web views.
     override fun latestUpdatesParse(response: Response): MangasPage {
         val ran = CountDownLatch(1)
         main.post { if (Looper.myLooper() == Looper.getMainLooper()) ran.countDown() }
@@ -140,20 +126,14 @@ class TestSource :
             author = o["author"]?.jsonPrimitive?.content
             genre = o["genres"]?.jsonArray?.joinToString(", ") { it.jsonPrimitive.content }
             status = SManga.ONGOING
-            // JavaScript, as some extensions run to unpack data.
             description =
                 o["description"]!!.jsonPrimitive.content + " " +
                 quickJs().use { it.evaluate("['js', 6 * 7].join('-')") as String }
         }
     }
 
-    // The static method extensions are compiled against. Kotlin would call the
-    // desktop class's companion instead, which Android's class does not have.
     private fun quickJs() = QuickJs::class.java.getMethod("create").invoke(null) as QuickJs
 
-    // Reads the title, as MangaDex's extension does: the host must set it
-    // (Mihon always has one), or this throws "lateinit property title has
-    // not been initialized".
     override fun chapterListRequest(manga: SManga) = GET("$baseUrl${manga.url}/chapters", headers).also { manga.title.length }
 
     override fun chapterListParse(response: Response): List<SChapter> =
@@ -181,7 +161,6 @@ class TestSource :
     override fun imageUrlParse(response: Response) = baseUrl + response.obj()["image"]!!.jsonPrimitive.content
 
     override fun imageRequest(page: Page): Request {
-        // Some sources need a chapter-specific address alongside the image URL.
         check(page.url.isNotEmpty()) { "The page has no chapter image address." }
         return super.imageRequest(page)
     }
@@ -203,7 +182,6 @@ class TestSource :
                 summary = "%s"
             },
         )
-        // No default, so the stored value starts as null (#21).
         screen.addPreference(
             MultiSelectListPreference(screen.context).apply {
                 key = "blocked"

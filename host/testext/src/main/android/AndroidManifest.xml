@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The manifest of SCANCORE's test extension, shaped like a Mihon extension's. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.mediumdev.scancore.testext"
     android:versionCode="3"

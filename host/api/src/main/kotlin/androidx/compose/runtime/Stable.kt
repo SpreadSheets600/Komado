@@ -1,5 +1,3 @@
-// The one Compose annotation Mihon's source models carry; the host has no
-// Compose. (SCANCORE)
 package androidx.compose.runtime
 
 @MustBeDocumented

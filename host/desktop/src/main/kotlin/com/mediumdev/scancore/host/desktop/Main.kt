@@ -1,8 +1,3 @@
-// SCANCORE's extension host for Windows, macOS and Linux: started by the app
-// on first use, it runs Mihon extensions and answers over stdin/stdout (one
-// JSON object per line, see core/Rpc.kt).
-//
-//   scancore-host --root <folder> [--user-agent <ua>] [--app-version <v>]
 package com.mediumdev.scancore.host.desktop
 
 import android.app.Application
@@ -38,7 +33,6 @@ fun main(args: Array<String>) {
     val root = File(options["root"] ?: run { System.err.println("--root is required"); exitProcess(2) })
     root.mkdirs()
 
-    // The protocol owns stdout; anything an extension prints goes to stderr.
     val protocol = OutputStreamWriter(System.out, Charsets.UTF_8)
     System.setOut(PrintStream(System.err, true, "UTF-8"))
 
@@ -51,9 +45,6 @@ fun main(args: Array<String>) {
     exitProcess(0)
 }
 
-// Everything an extension expects of the app: Android stand-ins, Injekt's
-// objects, the network with SCANCORE's identity and cookies. Once per
-// process.
 fun setUp(
     root: File,
     userAgent: String?,
@@ -63,13 +54,11 @@ fun setUp(
     userAgent?.let { HostNetwork.userAgent = it }
     HostNetwork.cookieJar = PersistentCookieJar(File(root, "cookies.json"))
     HostNetwork.cacheDir = File(root, "cache")
-    // Offline tests: fixture sites on *.test are served from this machine.
     if (System.getenv("SCANCORE_HOST_TEST_LOOPBACK") == "1") HostNetwork.dns = HostNetwork.loopbackForTestDomains
     AppInfo.set(versionCode = 1, versionName = appVersion ?: "SCANCORE")
     startMainThread()
 
     AndroidCompatInitializer().init(HostNetwork.userAgent)
-    // Web views run in Chromium (downloaded on first use).
     android.webkit.WebView.setProviderFactory { view -> CefRuntime.providerFor(view) }
     val app = Application()
     AndroidCompat().startApp(app)
@@ -86,8 +75,6 @@ fun setUp(
     }
     Injekt.addSingletonFactory<ProtoBuf> { ProtoBuf }
 
-    // CloudStream's runtime: lib/cloudstream beside the host's own jars
-    // (lib/host) in the Extensions runtime.
     CloudStream.runtimeClasses = pluginClasses("cloudstream")
     Echo.runtimeClasses = pluginClasses("echo")
 
@@ -97,10 +84,6 @@ fun setUp(
     return host to memos
 }
 
-// Android's main thread: extensions make Handlers on Looper.getMainLooper()
-// (Komga at construction) and post toasts or web-view work to it (#20).
-// Calls still run on the RPC workers, so myLooper() stays null there, as on
-// a background thread on Android.
 private fun startMainThread() {
     if (Looper.getMainLooper() != null) return
     val ready = CountDownLatch(1)
@@ -115,9 +98,6 @@ private fun startMainThread() {
     ready.await()
 }
 
-// The class loader of a plugin runtime's jars (lib/cloudstream, lib/echo
-// beside lib/host), made once; null when they are not there.
-// scancore.<name>.lib names the folder in tests.
 private fun pluginClasses(name: String): () -> ClassLoader? {
     val loader by lazy {
         val dir =

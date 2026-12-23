@@ -1,5 +1,3 @@
-//! Everything that can be chosen, a part at a time, or found by its name.
-
 use crate::anilist_sync;
 use crate::app::refresh;
 use crate::art;
@@ -52,7 +50,6 @@ enum Part {
     About,
 }
 
-/// Each with its name, its icon, and what `KOMADO_OPEN` calls it.
 const PARTS: [(Part, &str, &str, &str); 8] = [
     (Part::Look, "Look", "palette", "look"),
     (Part::Reading, "Reading", "book-open", "reading"),
@@ -68,7 +65,6 @@ pub struct Settings {
     part: Part,
     scroll: ScrollHandle,
     wanted: Entity<TextField>,
-    /// All that the last syncs did, and not only the end of it.
     all_events: bool,
     _typed: Subscription,
 }
@@ -94,7 +90,6 @@ impl Settings {
         cx.notify();
     }
 
-    /// Opens on the part of this name.
     pub fn show_named(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((part, ..)) = PARTS.into_iter().find(|(.., own)| *own == name) {
             self.show(part, window, cx);
@@ -107,14 +102,10 @@ impl Settings {
     }
 }
 
-// What a part is made of
-
-/// One setting: what it is, and what changes it.
 pub struct Row {
     title: SharedString,
     text: SharedString,
     control: Option<AnyElement>,
-    /// Too wide to stand beside the words on a phone.
     wide: bool,
     below: Option<AnyElement>,
 }
@@ -213,7 +204,6 @@ impl Group {
     }
 }
 
-/// Settings in a box, with a line between them.
 pub fn listed(rows: Vec<Row>, narrow: bool, cx: &App) -> Div {
     let rows = rows.into_iter().enumerate().map(|(ix, row)| row.draw(ix == 0, narrow, cx));
     panel(cx).py(px(4.)).children(rows)
@@ -237,7 +227,6 @@ fn save(key: &str, value: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Something to pick from: side by side when there is room for that, or in a menu.
 fn picker(
     id: &'static str,
     title: &'static str,
@@ -247,7 +236,6 @@ fn picker(
     on_pick: impl Fn(&'static str, &mut App) + 'static,
 ) -> AnyElement {
     let longest = choices.iter().map(|(_, label)| label.chars().count()).max().unwrap_or(0);
-    // What fits on a phone.
     if choices.len() as f32 * (longest as f32 * 7.8 + 36.) < 310. {
         let chosen = choices.iter().find(|(value, _)| *value == now).map_or("", |(value, _)| *value);
         return segmented(id, choices, chosen, cx, move |value, _, cx| on_pick(value, cx)).into_any_element();
@@ -284,7 +272,6 @@ fn kept(key: &str, fallback: &str, cx: &App) -> String {
     Core::get(cx).store.setting(key).unwrap_or_else(|| fallback.to_owned())
 }
 
-/// A setting with a few values.
 pub fn pick(
     key: &'static str,
     title: &'static str,
@@ -296,14 +283,12 @@ pub fn pick(
     Row::new(title, text).wide(picker(key, title, choices, kept(key, fallback, cx), cx, move |v, cx| save(key, v, cx)))
 }
 
-/// A setting that is on or off.
 fn toggle(key: &'static str, title: &'static str, text: &'static str, usual: bool, cx: &App) -> Row {
     let on = kept(key, if usual { "1" } else { "0" }, cx) == "1";
     let switch = switch(key, title, on, cx).on_click(move |_, _, cx| save(key, if on { "0" } else { "1" }, cx));
     Row::new(title, text).control(switch)
 }
 
-// How pages look is one setting, which the reader reads and writes too.
 const PAPER: &str = "reader.look";
 
 fn paper(cx: &App) -> Map<String, Value> {
@@ -322,7 +307,6 @@ fn paper_toggle(name: &'static str, title: &'static str, text: &'static str, cx:
     Row::new(title, text).control(switch)
 }
 
-/// Has what comes with Komado here, in the language chosen.
 pub fn keep_own(cx: &mut App) {
     let core = Core::get(cx);
     cx.spawn(async move |cx| {
@@ -345,7 +329,6 @@ pub fn language(cx: &App) -> Row {
     )
 }
 
-/// How light the app is, and its colour.
 pub fn look(cx: &App) -> Vec<Row> {
     let colors = palette(cx);
     let store = &Core::get(cx).store;
@@ -406,7 +389,6 @@ pub fn look(cx: &App) -> Vec<Row> {
     ]
 }
 
-/// The app this light, in small.
 fn sketch(base: Base, on: bool, cx: &App) -> Div {
     let own = palette_in(base, cx);
     let covers = (0..4).map(|ix| {
@@ -429,7 +411,6 @@ fn sketch(base: Base, on: bool, cx: &App) -> Div {
         .child(div().flex().gap(px(6.)).pt(px(4.)).children(covers))
 }
 
-/// What the keyboard does where.
 fn keys(cx: &App) -> Div {
     let colors = palette(cx);
     let search = if cfg!(target_os = "macos") { "⌘F or /" } else { "Ctrl F or /" };
@@ -506,7 +487,6 @@ fn keys(cx: &App) -> Div {
     }))
 }
 
-/// Where downloads go.
 fn folder(cx: &mut Context<Settings>) -> Row {
     let now = downloads::root(&Core::get(cx)).display().to_string();
     let choose = cx.listener(|_, _, _, cx| {
@@ -539,8 +519,6 @@ fn folder(cx: &mut Context<Settings>) -> Row {
     Row::new("Folder", format!("{now}. What is downloaded already stays where it is."))
         .wide(button("folder", "Choose", Some("folder-open"), Tone::Quiet, cx).on_click(choose))
 }
-
-// The parts
 
 fn looks(cx: &App) -> Vec<Group> {
     vec![
@@ -889,7 +867,6 @@ fn about(cx: &App) -> Vec<Group> {
         "Free software under the GPL, version 3 or later. Titles and artwork come from AniList. The extension host comes from SCANCORE.",
     );
     let mut groups = vec![Group::new("About", vec![komado.wide(code)])];
-    // Phones can have keyboards too, but few do.
     if !cfg!(target_os = "android") {
         groups.push(Group::new("Keyboard", vec![Row::bare(keys(cx))]));
     }
@@ -910,7 +887,6 @@ impl Settings {
         }
     }
 
-    /// What is shown: a part, or what was looked for in all of them.
     fn shown(&self, narrow: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let wanted = self.wanted.read(cx).text().trim().to_lowercase();
         let page = div().flex().flex_col().gap(px(30.));
@@ -934,7 +910,6 @@ impl Settings {
         page.children(found)
     }
 
-    /// The parts beside each other on a phone, and under each other elsewhere.
     fn part(
         &self,
         (part, label, name, _): (Part, &'static str, &'static str, &str),

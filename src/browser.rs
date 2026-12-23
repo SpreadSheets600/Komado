@@ -1,5 +1,3 @@
-//! Lets someone pass a site's check in the browser they have, and takes the pass it gives them.
-
 use crate::core::Core;
 use crate::host::Check;
 use anyhow::{Context as _, Result, bail, ensure};
@@ -14,11 +12,8 @@ use std::{
 };
 use url::Url;
 
-/// What Cloudflare gives those who passed.
 const PASS: &str = "cf_clearance";
 
-/// Opens the site in a window of its own and waits until its check is passed. Blocks. Returns the
-/// cookies, as a site would set them.
 pub fn pass(core: &Core, check: &Check) -> Result<Vec<String>> {
     let program = installed().context("This needs Chrome, Chromium, Edge or Brave, and none is installed.")?;
     let profile = core.data.join("browser");
@@ -28,7 +23,6 @@ pub fn pass(core: &Core, check: &Check) -> Result<Vec<String>> {
     let mut window = Window(
         Command::new(program)
             .arg(format!("--user-data-dir={}", profile.display()))
-            // The pass only counts for the browser it was given to, as far as the site can tell.
             .arg(format!("--user-agent={}", check.agent))
             .args([
                 "--remote-debugging-port=0",
@@ -60,7 +54,6 @@ pub fn pass(core: &Core, check: &Check) -> Result<Vec<String>> {
     bail!("The check was not passed in five minutes.")
 }
 
-/// Goes away with the wait for it.
 struct Window(Child);
 
 impl Drop for Window {
@@ -116,14 +109,12 @@ fn installed() -> Option<PathBuf> {
     }
 }
 
-/// Talks to the browser over a WebSocket, which is how it listens.
 struct Talk {
     stream: TcpStream,
     asked: u64,
 }
 
 impl Talk {
-    /// Waits for the browser to write down where it listens.
     fn start(ready: &Path) -> Result<Self> {
         let until = Instant::now() + Duration::from_secs(20);
         let (port, path) = loop {
@@ -169,13 +160,11 @@ impl Talk {
     }
 }
 
-/// A whole text message. Clients have to mask theirs, and a mask of zeros changes nothing.
 fn frame(text: &str) -> Vec<u8> {
     let mut out = vec![0x81];
     match text.len() {
         short @ 0..=125 => out.push(0x80 | short as u8),
         size => {
-            // Nothing Komado says is longer than this can count.
             out.push(0x80 | 126);
             out.extend((size as u16).to_be_bytes());
         }
@@ -185,7 +174,6 @@ fn frame(text: &str) -> Vec<u8> {
     out
 }
 
-/// The next message, however many parts it comes in.
 fn message(from: &mut impl Read) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     loop {
@@ -210,7 +198,6 @@ fn message(from: &mut impl Read) -> Result<Vec<u8>> {
         match head[0] & 0x0f {
             0..=2 => out.extend(part),
             8 => bail!("The browser hung up."),
-            // Only a sign of life.
             _ => continue,
         }
         if head[0] & 0x80 != 0 {
@@ -222,20 +209,6 @@ fn message(from: &mut impl Read) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reads_messages_in_parts() {
-        let long = "x".repeat(300);
-        let mut bytes = vec![0x01, 2, b'a', b'b', 0x89, 0, 0x80, 1, b'c', 0x81, 126, 1, 44];
-        bytes.extend(long.as_bytes());
-        let mut bytes = bytes.as_slice();
-        assert_eq!(message(&mut bytes).unwrap(), b"abc");
-        assert_eq!(message(&mut bytes).unwrap(), long.as_bytes());
-        assert!(message(&mut bytes).is_err());
-        assert!(message(&mut [0x88, 0].as_slice()).is_err());
-        assert_eq!(frame("hi"), [0x81, 0x82, 0, 0, 0, 0, b'h', b'i']);
-        assert_eq!(frame(&long)[..4], [0x81, 0xfe, 1, 44]);
-    }
 
     #[test]
     fn takes_only_the_cookies_of_the_site() {

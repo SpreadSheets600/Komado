@@ -1,5 +1,3 @@
-//! Lists on other sites: signing in, and where a title is on each.
-
 use crate::anilist_sync;
 use crate::app::refresh;
 use crate::core::Core;
@@ -16,7 +14,6 @@ use crate::ui::*;
 use anyhow::Result;
 use gpui::{prelude::*, *};
 
-/// Does something that takes a while, and says why if it does not work.
 fn later<T: Send + 'static>(
     cx: &mut App,
     work: impl FnOnce(&Core) -> Result<T> + Send + 'static,
@@ -37,9 +34,6 @@ fn later<T: Send + 'static>(
     .detach();
 }
 
-// The accounts in the settings
-
-/// What there is to say of the library and someone's AniList list.
 fn anilist(all: bool, window: &Window, cx: &mut Context<Settings>) -> Vec<Row> {
     let colors = palette(cx);
     let core = Core::get(cx);
@@ -150,7 +144,6 @@ fn anilist(all: bool, window: &Window, cx: &mut Context<Settings>) -> Vec<Row> {
     rows
 }
 
-/// What the last syncs did.
 fn lately(all: bool, core: &Core, cx: &mut Context<Settings>) -> Option<Row> {
     const FEW: usize = 5;
     let colors = palette(cx);
@@ -188,7 +181,6 @@ fn lately(all: bool, core: &Core, cx: &mut Context<Settings>) -> Option<Row> {
     (!lines.is_empty()).then(|| row.below(div().flex().flex_col().children(lines)))
 }
 
-/// The sites besides AniList.
 fn others(cx: &mut Context<Settings>) -> Vec<Row> {
     let core = Core::get(cx);
     let all = Service::ALL.into_iter().filter(|service| *service != Service::AniList);
@@ -216,7 +208,6 @@ fn others(cx: &mut Context<Settings>) -> Vec<Row> {
     rows.collect()
 }
 
-/// The part of the settings about accounts. `all` shows everything the last syncs did.
 pub fn accounts(all: bool, window: &Window, cx: &mut Context<Settings>) -> Vec<Group> {
     vec![
         Group::new("AniList", anilist(all, window, cx)),
@@ -225,7 +216,6 @@ pub fn accounts(all: bool, window: &Window, cx: &mut Context<Settings>) -> Vec<G
     ]
 }
 
-/// When the last sync with AniList was.
 fn synced(core: &Core) -> Option<String> {
     let at: i64 = core.store.setting(anilist_sync::AT)?.parse().ok()?;
     Some(relative_time(at - now()))
@@ -255,7 +245,6 @@ pub fn connect(service: Service, window: &Window, cx: &mut App) {
             later(cx, move |core| trackers::sign_in(core, service, &texts[0], &texts[1]), welcome(service));
         });
     }
-    // Builds without a registration of their own use someone's.
     let Some(client) = service.built_in() else { return connect::open(service, window, cx) };
     let account = connect::visit(service, client.into(), String::new(), cx);
     say("Agree in your browser, then come back here.", cx);
@@ -272,8 +261,6 @@ pub fn connect(service: Service, window: &Window, cx: &mut App) {
     .detach();
 }
 
-// A title
-
 fn on(core: &Core, work: &Work, service: Service) -> Option<Track> {
     let tracks = core.store.tracks(&work.key).unwrap_or_default();
     tracks.into_iter().find(|track| track.service == service)
@@ -284,7 +271,6 @@ fn unit(work: &Work, mark: &Mark) -> String {
     if mark.total > 0 { format!("{done} of {}", mark.total) } else { done }
 }
 
-/// Reads again where a title is on a site. AniList's marks come with every sync.
 fn look(work: Work, service: Service, cx: &mut App) {
     later(
         cx,
@@ -302,7 +288,6 @@ fn look(work: Work, service: Service, cx: &mut App) {
     );
 }
 
-/// Where a title is on every site connected.
 pub fn tracking_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
     let services = trackers::connected(&Core::get(cx), work.kind);
     for service in &services {
@@ -362,7 +347,6 @@ fn service_menu(work: Work, service: Service, at: Point<Pixels>, window: &Window
     });
 }
 
-/// Looks for a title on a site by a name someone types.
 fn find(work: Work, service: Service, at: Point<Pixels>, window: &Window, cx: &mut App) {
     let ask = vec![Ask { text: work.title.clone(), ..Ask::new("Its name there") }];
     let handle = window.window_handle();

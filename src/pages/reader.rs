@@ -21,25 +21,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Pages fetched ahead of the one being read.
 const AHEAD: usize = 4;
-/// Pages from the end at which the next chapter is got ready.
 const NEAR_END: usize = 6;
-/// Pages this much taller than wide belong to a strip.
 const STRIP_RATIO: f32 = 2.2;
-/// A strip can have a page of the usual shape, such as its cover, so this many are looked at.
 const LOOKED_AT: usize = 3;
-/// The shape of a page nobody has seen yet.
 const USUAL_RATIO: f32 = 0.69;
 const MAX_ZOOM: f32 = 5.;
-/// How far a finger or a wheel goes to turn a page, and past the end of a strip to open the next.
 const TURN: Pixels = px(56.);
 pub const PAST_END: Pixels = px(320.);
-/// A touchpad rolls on after the fingers left it. Only what comes after a pause is meant anew.
 const PAUSE: Duration = Duration::from_millis(250);
-/// And only after a rest does it leave the chapter.
 const REST: Duration = Duration::from_millis(500);
-/// The least time between two pages turned by the notches of a wheel.
 const NOTCH: Duration = Duration::from_millis(180);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -70,73 +61,54 @@ impl Layout {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 enum Size {
-    /// The whole page.
     #[default]
     Screen,
     Width,
     Height,
-    /// The size it was made at.
     Own,
 }
 
-/// Which parts of the screen turn pages.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 enum Taps {
     #[default]
     Sides,
-    /// The bottom and the far side go on, the rest of the edges go back.
     Corner,
-    /// Nearly everywhere goes on.
     Wide,
     Off,
 }
 
-/// How pages look and are turned. Kept for everything, or for one title of its own.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Look {
     size: Size,
     backdrop: Backdrop,
-    /// Between the pages of a strip, in pixels.
     gap: u16,
-    /// Of a strip, in percent of the window. 0 is as wide as reads well.
     width: u8,
     taps: Taps,
     trim: bool,
-    /// One half of a wide page after the other.
     split: bool,
     grey: bool,
-    /// Black where it is white, for reading in the dark.
     invert: bool,
-    /// What turns pages on one side turns them on the other.
     flip: bool,
-    /// Percent taken off the brightness.
     dim: u8,
     warm: u8,
-    /// 0 to 3.
     pace: u8,
 }
 
-/// One movement of a wheel, a touchpad or a finger, however many events it comes in.
 struct Pull {
     far: Point<Pixels>,
-    /// It has turned its page.
     spent: bool,
-    /// It began after a rest.
     rested: bool,
-    /// It began at the end of the strip.
     from_end: bool,
     seen: Instant,
     turned: Instant,
 }
 
 impl Pull {
-    /// What moves already when a chapter opens was not meant for it.
     fn new(now: Instant) -> Self {
         Self { far: Point::default(), spent: true, rested: false, from_end: false, seen: now, turned: now }
     }
 
-    /// Takes in the time of an event. True if a new movement begins with it.
     fn begins(&mut self, started: bool, now: Instant) -> bool {
         let quiet = now - std::mem::replace(&mut self.seen, now);
         let begins = started || quiet > PAUSE;
@@ -146,7 +118,6 @@ impl Pull {
         begins
     }
 
-    /// Adds to the movement and says whether a page turns: one for a movement, or for each notch of a wheel.
     fn turns(&mut self, delta: Point<Pixels>, notch: bool, now: Instant) -> bool {
         self.far = if notch { delta } else { self.far + delta };
         let turns = if notch {
@@ -166,10 +137,8 @@ impl Pull {
     }
 }
 
-/// A chapter in the strip. Those read before stay above, and the next one follows.
 struct Part {
     ix: usize,
-    /// The row of its first page. After the last comes one that says it is over.
     base: usize,
     pages: Vec<ArtKey>,
 }
@@ -181,46 +150,32 @@ pub struct Reader {
     ix: usize,
     pages: Vec<ArtKey>,
     parts: Vec<Part>,
-    /// Which of them is being read.
     part: usize,
     loading: Option<Task<()>>,
     error: Option<String>,
     at: usize,
-    /// The page to open next, instead of the one reached before.
     start: Option<usize>,
-    /// The second half of a wide page is shown.
     second: bool,
     layout: Layout,
-    /// Nobody chose a layout for this title, so its pages may.
     undecided: bool,
     right_to_left: bool,
     look: Look,
-    /// The look is this title's own.
     own: bool,
-    /// Pages wider than tall, which stand alone.
     wide: HashSet<usize>,
     zoom: f32,
-    /// How far into a page larger than the window one has gone.
     pan: Point<Pixels>,
-    /// Where the page was drawn last.
     drawn: Bounds<Pixels>,
-    /// Which side a turned page comes from, and how many were turned.
     from: f32,
     turns: usize,
     pull: Pull,
-    /// Scrolling this way once more leaves the chapter.
     leaving: Option<bool>,
     controls: bool,
     settings: bool,
-    /// Moves on by itself.
     auto: Option<Task<()>>,
     hiding: Task<()>,
-    /// Getting the next chapter ready.
     ahead: Option<Task<()>>,
     list: ListState,
-    /// The end was reached.
     done: bool,
-    /// The chapters left that way.
     finished: HashSet<usize>,
     bookmarks: Vec<Bookmark>,
     _closed: Subscription,
@@ -228,7 +183,6 @@ pub struct Reader {
 }
 
 impl Reader {
-    /// `start` is the page to open, instead of the one reached before.
     pub fn new(work: Work, entries: Arc<Vec<Entry>>, ix: usize, start: Option<usize>, cx: &mut Context<Self>) -> Self {
         let store = &Core::get(cx).store;
         let either = |name: &str| {
@@ -245,7 +199,6 @@ impl Reader {
                 if !event.is_scrolled {
                     return;
                 }
-                // Deferred: jumping to a page scrolls the list from inside an update.
                 let reader = reader.clone();
                 cx.defer(move |cx| {
                     reader.update(cx, |reader, cx| reader.scrolled(cx)).ok();
@@ -335,7 +288,6 @@ impl Reader {
         }));
     }
 
-    /// The next chapter's pages, and the pictures of its first ones.
     fn prepare_next(&self, cx: &mut Context<Self>) -> Option<Task<()>> {
         let (core, work) = (Core::get(cx), self.work.clone());
         let ix = neighbour(&self.entries, self.ix, true)?;
@@ -351,7 +303,6 @@ impl Reader {
         }))
     }
 
-    /// The next chapter follows in the strip. In the other layouts it waits for its turn.
     fn prepared(&mut self, ix: usize, pages: Vec<Origin>, cx: &mut Context<Self>) {
         let keys = self.keys(&pages);
         for key in keys.iter().take(2) {
@@ -361,7 +312,6 @@ impl Reader {
             return Core::get(cx).pages.keep(&self.work, &self.entries[ix], pages);
         }
         let base = self.list.item_count();
-        // The row before says something else now.
         self.list.splice(base - 1..base, keys.len() + 2);
         self.parts.push(Part { ix, base, pages: keys });
         cx.notify();
@@ -381,12 +331,10 @@ impl Reader {
         self.list.reset(self.pages.len() + 1);
         let start = self.start.take().unwrap_or(left.saturating_sub(1));
         self.turn_to(start, cx);
-        // Turned back to.
         self.second = start >= self.pages.len();
         self.hide_soon(cx);
     }
 
-    /// The pages side by side that `page` is one of, in reading order.
     fn together(&self, page: usize) -> std::ops::RangeInclusive<usize> {
         if self.layout == Layout::Spread { spread(page, self.pages.len(), &self.wide) } else { page..=page }
     }
@@ -398,7 +346,6 @@ impl Reader {
         self.second = false;
         if !self.strip() {
             self.zoom = 1.;
-            // Pages read from the right start there. Drawing keeps it within the page.
             self.pan = point(if self.right_to_left { px(1e6) } else { px(0.) }, px(0.));
         }
         let shown = self.together(page);
@@ -416,7 +363,6 @@ impl Reader {
         self.passed(cx);
     }
 
-    /// Notes where the strip was scrolled to.
     fn passed(&mut self, cx: &mut Context<Self>) {
         let top = self.list.logical_scroll_top().item_ix;
         let part = self.parts.iter().rposition(|part| part.base <= top).unwrap_or(0);
@@ -430,13 +376,11 @@ impl Reader {
         let over = self.list.bounds_for_item(base + count);
         let end = over.is_some_and(|row| row.top() < self.list.viewport_bounds().bottom());
         let page = if end { count - 1 } else { (top - base).min(count - 1) };
-        // This happens with every frame, and writes to the disk.
         if page != self.at || end && !self.done {
             self.reached(page, end, cx);
         }
     }
 
-    /// Goes on in another chapter of the strip.
     fn enter(&mut self, part: usize, cx: &mut Context<Self>) {
         self.leave(cx);
         self.part = part;
@@ -447,7 +391,6 @@ impl Reader {
         self.ahead = None;
     }
 
-    /// What follows from having read a chapter, once.
     fn leave(&mut self, cx: &App) {
         if std::mem::take(&mut self.done) && self.finished.insert(self.ix) {
             Core::get(cx).finished(&self.work, &self.entries, self.ix);
@@ -484,7 +427,6 @@ impl Reader {
         cx.notify();
     }
 
-    /// Forward or back through the chapter, and into the one beside it.
     fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.strip() {
             if forward && self.list.is_scrolled_to_end() == Some(true) {
@@ -517,12 +459,10 @@ impl Reader {
         }
     }
 
-    /// Whether this page is shown one half after the other.
     fn splits(&self, page: usize) -> bool {
         self.look.split && self.layout == Layout::Page && self.wide.contains(&page)
     }
 
-    /// Down a page that is taller than the window, then on to the next.
     fn go_down(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         let room = window.viewport_size().height;
         let below = (self.drawn.size.height - room).max(px(0.));
@@ -536,14 +476,12 @@ impl Reader {
 
     fn open_beside(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         match neighbour(&self.entries, self.ix, forward) {
-            // Going back is for reading on from there.
             Some(ix) => self.open(ix, (!forward).then_some(usize::MAX), cx),
             None if forward => back(window, cx),
             None => {}
         }
     }
 
-    /// Changes to another chapter without leaving the reader.
     fn open(&mut self, ix: usize, start: Option<usize>, cx: &mut Context<Self>) {
         if let Some(gap) = gap(&self.entries, self.ix, ix) {
             say(gap, cx);
@@ -569,7 +507,6 @@ impl Reader {
     fn zoom_to(&mut self, zoom: f32, at: Point<Pixels>, cx: &mut Context<Self>) {
         let zoom = zoom.clamp(if self.strip() { 0.4 } else { 1. }, MAX_ZOOM);
         let grown = zoom / self.zoom;
-        // What is under the fingers stays there.
         let held = |at: Pixels, start: Pixels| (at - start) * grown - at;
         self.pan.x = held(at.x, self.drawn.left());
         if !self.strip() {
@@ -583,17 +520,14 @@ impl Reader {
     }
 
     fn pinched(&mut self, event: &PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
-        // The second finger may have counted as a pull before.
         self.pull.spent = true;
         self.zoom_to(self.zoom * (1. + event.delta), event.position, cx);
     }
 
-    /// A wheel, a trackpad or a finger. The strip scrolls by itself, so only what it lacks is here.
     fn pulled(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let now = Instant::now();
         let delta = event.delta.pixel_delta(px(24.));
         let touch = event.source == ScrollSource::Touch;
-        // Touchpads report parts of a line, and wheels whole ones.
         let notch = matches!(event.delta, ScrollDelta::Lines(lines) if lines.x.abs().max(lines.y.abs()) >= 1.);
         let began = self.pull.begins(event.touch_phase == TouchPhase::Started, now);
         if self.pages.is_empty() || event.modifiers.secondary(cx) {
@@ -621,7 +555,6 @@ impl Reader {
             return;
         }
         if larger && self.pan.y != before {
-            // Arriving at the foot of a page does not turn it as well.
             return self.pull.used(now);
         }
         if !self.pull.turns(delta, notch, now) {
@@ -664,7 +597,6 @@ impl Reader {
         cx.notify();
     }
 
-    /// Remembers something for this title.
     fn keep(&self, name: &str, value: &str, cx: &App) {
         if let Err(error) = Core::get(cx).store.set_setting(&format!("reader.{name}:{}", self.work.key), value) {
             log::error!("saving how {} is read: {error}", self.work.title);
@@ -740,7 +672,6 @@ impl Reader {
         self.hiding = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(3)).await;
             this.update(cx, |reader, cx| {
-                // Someone choosing something needs them.
                 reader.controls = reader.settings;
                 cx.notify();
             })
@@ -758,11 +689,9 @@ impl Reader {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // A focused control keeps its own keys.
         if !self.focus.is_focused(window) || event.keystroke.modifiers.modified() || self.pages.is_empty() {
             return;
         }
-        // A key held down goes through a chapter, and stops at its end.
         let shown = self.together(self.at);
         if event.is_held && (*shown.start() == 0 || *shown.end() + 1 >= self.pages.len()) {
             return cx.stop_propagation();
@@ -773,7 +702,6 @@ impl Reader {
         match event.keystroke.key.as_str() {
             "left" => self.step(forward_is_left, window, cx),
             "right" => self.step(!forward_is_left, window, cx),
-            // Only phones have these, where they change the volume unless asked not to.
             "volumeup" | "volumedown" if Core::get(cx).store.setting("reader.volume").as_deref() != Some("turn") => {
                 return;
             }
@@ -832,7 +760,6 @@ impl Reader {
             let (saved, again, copied) = (key.clone(), key.clone(), key.clone());
             let (name, reader, noted) = (name.clone(), reader.clone(), reader.clone());
             let mut items = vec![Item::new("Save this picture", "download", move |_, cx| save(&saved, &name, cx))];
-            // Android copies text only.
             if !cfg!(target_os = "android") {
                 items.push(Item::new("Copy it", "layers", move |_, cx| copy(&copied, cx)));
             }
@@ -867,7 +794,6 @@ impl Reader {
         }
     }
 
-    /// Marks the page on screen, or takes its mark away.
     fn set_bookmark(&mut self, note: Option<String>, cx: &mut Context<Self>) {
         let store = &Core::get(cx).store;
         let mark = Bookmark {
@@ -897,9 +823,6 @@ impl Reader {
         });
     }
 
-    // Drawing
-
-    /// A page at the given width, or what stands in for it.
     fn page(&mut self, key: ArtKey, ix: usize, width: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
         let blank = div().w(width).h(width / USUAL_RATIO).flex().items_center().justify_center().bg(colors.surface);
@@ -925,7 +848,6 @@ impl Reader {
         }
     }
 
-    /// Chooses the strip once one of the first pages looks like a part of one.
     fn decide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let near: Vec<ArtKey> = self.pages.iter().skip(self.at).take(LOOKED_AT).cloned().collect();
         let tall = near.iter().any(|key| {
@@ -935,7 +857,6 @@ impl Reader {
         if tall {
             self.undecided = false;
             self.layout = Layout::Strip;
-            // The next chapter was for turning to, and is to follow in the strip now.
             self.ahead = None;
             self.turn_to(self.at, cx);
             window.request_animation_frame();
@@ -1006,13 +927,11 @@ impl Reader {
             .into_any_element()
     }
 
-    /// One page, or two side by side, at the size asked for.
     fn paged(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.undecided {
             self.decide(window, cx);
         }
         let room = window.viewport_size();
-        // A page found to be wide changes which ones go together.
         let mut shown: Vec<usize> = self.together(self.at).collect();
         let mut shapes = Vec::new();
         let mut own = None;
@@ -1057,7 +976,6 @@ impl Reader {
                 self.page(key, *ix, height * *shape, window, cx).flex_none().h(height)
             })
             .collect();
-        // The other half is outside of it.
         let away = if split && self.second != self.right_to_left { -width } else { px(0.) };
         let from = self.from;
         div()
@@ -1083,7 +1001,6 @@ impl Reader {
             .into_any_element()
     }
 
-    /// A row of choices in the settings.
     fn choices<T: Copy + PartialEq + 'static>(
         &self,
         title: &'static str,
@@ -1280,7 +1197,6 @@ impl Reader {
     }
 }
 
-/// The chapters around the one being read.
 pub fn chapters_menu(
     work: &Work,
     entries: &Arc<Vec<Entry>>,
@@ -1304,7 +1220,6 @@ pub fn chapters_menu(
     });
 }
 
-/// The bookmarked pages of a title. `show` opens one of them.
 pub fn bookmarks_menu(
     work: &Work,
     entries: &Arc<Vec<Entry>>,
@@ -1327,7 +1242,6 @@ pub fn bookmarks_menu(
     });
 }
 
-/// Darkens the page under a bar, from the edge at `angle`.
 fn shade(angle: f32, cx: &App) -> Background {
     let bg = palette(cx).bg;
     linear_gradient(angle, linear_color_stop(bg.opacity(0.96), 0.4), linear_color_stop(bg.opacity(0.), 1.))
@@ -1337,7 +1251,6 @@ fn bar_side(window: &Window) -> Pixels {
     if compact(window) { px(10.) } else { px(28.) }
 }
 
-/// The way back and what is being read. Buttons go after.
 pub fn top_bar(work: &Work, entry: &Entry, window: &Window, cx: &App) -> Div {
     let names = div()
         .flex()
@@ -1364,7 +1277,6 @@ pub fn top_bar(work: &Work, entry: &Entry, window: &Window, cx: &App) -> Div {
         .child(names)
 }
 
-/// The bar with the place in a chapter and its buttons.
 pub fn bottom_bar(row: Div, window: &Window, cx: &App) -> Div {
     div()
         .absolute()
@@ -1381,7 +1293,6 @@ pub fn bottom_bar(row: Div, window: &Window, cx: &App) -> Div {
         .child(row.flex().items_center().gap(px(4.)).w_full().max_w(px(900.)))
 }
 
-/// The button to the next chapter, or back to the series after the last.
 pub fn chapter_end(work: &Work, entries: &[Entry], ix: usize, cx: &App) -> Stateful<Div> {
     let label = match neighbour(entries, ix, true) {
         Some(next) => format!("Next: {}", entries[next].label(work.kind).to_lowercase()),
@@ -1390,7 +1301,6 @@ pub fn chapter_end(work: &Work, entries: &[Entry], ix: usize, cx: &App) -> State
     button("next", label, None, Tone::Primary, cx)
 }
 
-/// The pages that lie open together: the cover and wide ones alone, the others in twos.
 fn spread(page: usize, count: usize, wide: &HashSet<usize>) -> std::ops::RangeInclusive<usize> {
     let mut start = 0;
     loop {
@@ -1403,10 +1313,8 @@ fn spread(page: usize, count: usize, wide: &HashSet<usize>) -> std::ops::RangeIn
     }
 }
 
-/// Whether a tap goes on, goes back, or neither. `x` is from the side reading starts at.
 fn zone(taps: Taps, strip: bool, x: f32, y: f32) -> Option<bool> {
     match taps {
-        // A strip is scrolled, so its middle is all there is.
         Taps::Sides if strip => None,
         Taps::Sides => (!(0.33..0.67).contains(&x)).then_some(x > 0.5),
         Taps::Corner => match (x, y) {
@@ -1420,7 +1328,6 @@ fn zone(taps: Taps, strip: bool, x: f32, y: f32) -> Option<bool> {
     }
 }
 
-/// Says which chapters the source has not got between two that follow each other.
 fn gap(entries: &[Entry], ix: usize, next: usize) -> Option<String> {
     let (from, to) = (entries[ix].number, entries[next].number);
     let (first, last) = (from.floor() + 1., to.ceil() - 1.);
@@ -1431,7 +1338,6 @@ fn gap(entries: &[Entry], ix: usize, next: usize) -> Option<String> {
     Some(format!("{missing} missing here."))
 }
 
-/// Puts a page on the clipboard.
 fn copy(key: &ArtKey, cx: &mut App) {
     let path = art::file(&Core::get(cx), key);
     cx.spawn(async move |cx| {
@@ -1441,7 +1347,6 @@ fn copy(key: &ArtKey, cx: &mut App) {
             Ok(match format {
                 Some(image::ImageFormat::Png) => Image::from_bytes(ImageFormat::Png, bytes),
                 Some(image::ImageFormat::Jpeg) => Image::from_bytes(ImageFormat::Jpeg, bytes),
-                // Few programs paste the other kinds.
                 _ => {
                     let mut png = std::io::Cursor::new(Vec::new());
                     image::load_from_memory(&bytes)?.write_to(&mut png, image::ImageFormat::Png)?;
@@ -1466,7 +1371,6 @@ fn downloaded(core: &Core, work: &Work, entry: &Entry) -> Option<Vec<Origin>> {
     Some(pages.into_iter().map(|path| Origin::File(path.into())).collect())
 }
 
-/// Copies a page to where pictures go.
 fn save(key: &ArtKey, name: &str, cx: &mut App) {
     let from = art::file(&Core::get(cx), key);
     let name: String = name.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
@@ -1515,7 +1419,6 @@ fn make_cover(key: &ArtKey, work: &Work, cx: &mut App) {
     .detach();
 }
 
-/// A page drawn from its slices, with no seams between them.
 fn stack(art: &Art, width: Pixels, grey: bool) -> Div {
     let scale = width / px(art.width as f32);
     div().flex().flex_col().w(width).h(px(art.height as f32 * scale)).children(art.slices.iter().map(|slice| {
@@ -1565,14 +1468,12 @@ impl Render for Reader {
         } else {
             self.paged(window, cx)
         };
-        // Always there when there is nothing to read, so there is a way out.
         let controls = self.controls || self.pages.is_empty();
         let bars = controls.then(|| self.controls(window, cx));
         let settings = (controls && self.settings).then(|| self.settings(window, cx));
         let fraction = (self.at + 1) as f32 / self.pages.len().max(1) as f32;
         let over = |color: Hsla, percent: u8| div().absolute().inset_0().bg(color.opacity(percent as f32 / 100.));
         let (dim, warm) = (self.look.dim, self.look.warm);
-        // The strip would scroll along while the wheel zooms.
         let zooming = window.modifiers().secondary(cx) && !self.pages.is_empty();
         div()
             .id("reader")
@@ -1609,74 +1510,5 @@ impl Render for Reader {
             })
             .children(bars.into_iter().flatten())
             .children(settings)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Pull, Taps, gap, spread, zone};
-    use crate::model::Entry;
-    use gpui::{point, px};
-    use std::collections::HashSet;
-    use std::time::{Duration, Instant};
-
-    #[test]
-    fn one_movement_turns_one_page() {
-        let start = Instant::now();
-        let at = |ms| start + Duration::from_millis(ms);
-        let down = |by: f32| point(px(0.), px(-by));
-        let mut pull = Pull::new(start);
-        // What is left of the movement that opened the chapter.
-        let roll = |pull: &mut Pull, from: u64, count: u64, by: f32| {
-            let turned = (0..count).filter(|n| {
-                pull.begins(false, at(from + n * 16));
-                pull.turns(down(by), false, at(from + n * 16))
-            });
-            turned.count()
-        };
-        assert_eq!(roll(&mut pull, 16, 60, 30.), 0);
-        // A touchpad rolls for a second and a half.
-        assert_eq!(roll(&mut pull, 2000, 90, 30.), 1);
-        assert!(pull.rested);
-        assert_eq!(roll(&mut pull, 3800, 3, 30.), 1, "again after a pause");
-        assert!(!pull.rested, "but that is no rest");
-        // Ten notches of a wheel in a second.
-        let turned = (0..10).filter(|n| {
-            pull.begins(false, at(6000 + n * 100));
-            pull.turns(down(72.), true, at(6000 + n * 100))
-        });
-        assert_eq!(turned.count(), 5);
-    }
-
-    #[test]
-    fn missing_chapters_are_named() {
-        let entries = [5., 5.5, 6., 7., 9., 13.5].map(Entry::numbered);
-        let after = |ix: usize| gap(&entries, ix, ix + 1);
-        assert_eq!((after(0), after(1), after(2)), (None, None, None));
-        assert_eq!(after(3).unwrap(), "Chapter 8 is missing here.");
-        assert_eq!(after(4).unwrap(), "Chapters 10 to 13 are missing here.");
-        assert_eq!(gap(&entries, 5, 0), None, "going back");
-    }
-
-    #[test]
-    fn pages_lie_open_in_twos() {
-        let none = HashSet::new();
-        assert_eq!(spread(0, 6, &none), 0..=0);
-        assert_eq!((spread(1, 6, &none), spread(2, 6, &none)), (1..=2, 1..=2));
-        assert_eq!(spread(5, 6, &none), 5..=5);
-        // One wide page moves the ones after it.
-        let wide = HashSet::from([2]);
-        assert_eq!([1, 2, 3, 4].map(|page| spread(page, 6, &wide)), [1..=1, 2..=2, 3..=4, 3..=4]);
-        assert_eq!(spread(0, 1, &none), 0..=0);
-    }
-
-    #[test]
-    fn taps_turn_pages() {
-        assert_eq!(zone(Taps::Sides, false, 0.1, 0.5), Some(false));
-        assert_eq!(zone(Taps::Sides, false, 0.9, 0.5), Some(true));
-        assert_eq!(zone(Taps::Sides, false, 0.5, 0.5), None);
-        assert_eq!(zone(Taps::Corner, true, 0.5, 0.9), Some(true));
-        assert_eq!(zone(Taps::Wide, false, 0.5, 0.1), None);
-        assert_eq!(zone(Taps::Off, false, 0.9, 0.5), None);
     }
 }

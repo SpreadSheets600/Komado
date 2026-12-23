@@ -23,7 +23,6 @@ import kotlinx.serialization.json.put
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-// Aniyomi's models as the JSON SCANCORE reads (see src/extensions/AnimeSource.h).
 object AnimeCodec {
     private fun link(
         url: String?,
@@ -47,7 +46,6 @@ object AnimeCodec {
         }
     }
 
-    // A listing item, or a season of an anime.
     private fun item(
         anime: SAnime,
         base: String?,
@@ -114,9 +112,6 @@ object AnimeCodec {
             }
         }
 
-    // A video as mpv needs it: its address, the headers to send (the
-    // video's own, else its source's) and its tracks. `id` names it in
-    // later calls (resolveVideo).
     fun video(
         id: String,
         video: Video,
@@ -166,9 +161,6 @@ object AnimeCodec {
                 )
             }
         }
-
-    // ---------------------------------------------------------------- filters
-    // The same JSON as Mihon's filters (Codec), from Aniyomi's classes.
 
     fun filters(list: AnimeFilterList): JsonArray = buildJsonArray { list.forEach { add(filter(it)) } }
 

@@ -22,8 +22,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-// Settings screens with androidx.preference, saved in the source's own
-// SharedPreferences as in Mihon.
 class AndroidSettings(
     private val context: Context,
 ) : SettingsBridge {

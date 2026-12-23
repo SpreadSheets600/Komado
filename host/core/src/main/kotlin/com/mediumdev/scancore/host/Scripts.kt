@@ -15,23 +15,17 @@ import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 import java.io.File
 
-// Extensions of other apps that are one JavaScript file each. The app saves the
-// script below a line with its entry in its repository's index ("//{…}").
 object Scripts {
     fun load(file: File): LoadedExtension {
         val (first, code) = file.readText().split('\n', limit = 2)
         val entry = Json.parseToJsonElement(first.removePrefix("//")) as JsonObject
-        // Only LNReader's index calls it that.
         return if ("site" in entry) Novels.load(entry, code) else Mangayomi.load(entry, code)
     }
 }
 
-// A source written in JavaScript: its filters and settings are described in
-// the app's own form (Codec, SettingsBridge) and not with Mihon's classes.
 interface ScriptSource {
     suspend fun filters(): JsonArray
 
-    // A MangasPage or an AnimesPage.
     suspend fun search(
         page: Int,
         query: String,
@@ -46,13 +40,10 @@ interface ScriptSource {
     )
 }
 
-// A source of novels: its chapters are text.
 interface TextSource {
     suspend fun text(chapter: SChapter): JsonArray
 }
 
-// A chapter's HTML as the blocks a reader shows, in order:
-//   [{kind: text|heading|quote|break|image, runs: [{text, bold, italic}], url}]
 object ChapterText {
     fun blocks(
         html: String,
@@ -88,7 +79,6 @@ object ChapterText {
         ) {
             if (node is TextNode) return add(node.wholeText.replace(Regex("""[\s\u00a0]+"""), " "), style)
             if (node !is Element || node.normalName() in skipped) return
-            // Lines sites hide from people, for those who copy them.
             if (node.hasAttr("hidden") || node.attr("style").replace(" ", "").contains("display:none", ignoreCase = true)) return
             when (val name = node.normalName()) {
                 "br" -> add("\n", style)
@@ -127,14 +117,12 @@ object ChapterText {
             style: Style,
         ) {
             val last = runs.lastOrNull()
-            // One space between words, whichever elements they are in.
             val ends = last?.first?.lastOrNull()
             val fits = if (ends == null || ends == ' ' || ends == '\n') text.trimStart(' ') else text
             if (fits.isEmpty()) return
             if (last?.second == style) last.first.append(fits) else runs.add(StringBuilder(fits) to style)
         }
 
-        // Ends a block. An empty line inside it (two <br>) is where a paragraph ends too.
         fun flush(kind: String) {
             val whole = runs
             runs = ArrayList()
@@ -145,7 +133,6 @@ object ChapterText {
                         paragraph(kind, part)
                         part = ArrayList()
                     }
-                    // The empty line may be in two elements.
                     val before = part.lastOrNull()?.first
                     if (piece.startsWith("\n") && before != null && before.endsWith("\n")) {
                         paragraph(kind, part)

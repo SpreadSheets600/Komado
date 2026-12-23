@@ -57,8 +57,6 @@ import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-// Mangayomi's extensions: one JavaScript file each, with a class that gives
-// what a Mihon or Aniyomi source does.
 internal object Mangayomi {
     fun load(
         entry: JsonObject,
@@ -83,7 +81,6 @@ private class MangayomiScript(
     val baseUrl = entry.string("baseUrl")
     val anime = entry.text("itemType") == "1" || entry.text("isManga") == "false"
 
-    // What the site wants with every request. Many extensions do not say: the function throws then.
     val headers: Map<String, String> by lazy {
         runCatching { runBlocking { call("getHeaders", baseUrl) }.strings() }.getOrDefault(emptyMap())
     }
@@ -101,7 +98,6 @@ private class MangayomiScript(
         value: JsonElement,
     ) = saved.edit().putString("setting.$key", value.toString()).apply()
 
-    // As in Mangayomi, every call starts the script anew.
     suspend fun call(
         method: String,
         vararg arguments: Any,
@@ -111,7 +107,6 @@ private class MangayomiScript(
         var failure: IOException? = null
         val engine = QuickJs.create(Dispatchers.IO)
         try {
-            // Under the stack of the threads it runs on, so runaway recursion is an error and not a crash.
             engine.maxStackSize = 512 * 1024
             engine.function("__host") { page.answer(Json.parseToJsonElement(it[0] as String).jsonArray).toString() }
             engine.asyncFunction("__wait") { delay((it[0] as Number).toLong()) }
@@ -152,7 +147,6 @@ private class MangayomiScript(
         val builder = Request.Builder().url(url.jsonPrimitive.content)
         for (header in headers.jsonArray) {
             val (name, value) = header.jsonArray.map { it.jsonPrimitive.content }
-            // OkHttp only undoes the compression it asked for itself.
             if (!name.equals("Accept-Encoding", ignoreCase = true)) builder.header(name, value)
         }
         val verb = method.jsonPrimitive.content
@@ -170,11 +164,9 @@ private class MangayomiScript(
     }
 }
 
-// What one call of a script asks of the app without waiting: parsed pages, saved values, ciphers.
 private class ScriptPage(
     private val saved: android.content.SharedPreferences,
 ) {
-    // Scripts name elements by their place here.
     private val elements = ArrayList<Element>()
 
     fun answer(request: JsonArray): JsonElement {
@@ -208,7 +200,6 @@ private class ScriptPage(
         what: String,
     ): List<Element> =
         when (how) {
-            // A selector scripts got wrong finds nothing in Mangayomi either.
             "select" -> runCatching { element.select(what).filter { it !== element } }.getOrDefault(emptyList())
             "children" -> element.children()
             "getElementsByTagName" -> element.getElementsByTag(what)
@@ -225,7 +216,6 @@ private class ScriptPage(
         what: String,
     ): String =
         when (what) {
-            // As browsers have it: the text as written, scripts' too.
             "text" ->
                 buildString {
                     element.traverse { node, _ ->
@@ -243,7 +233,6 @@ private class ScriptPage(
             else -> throw IllegalArgumentException(what)
         }
 
-    // Mangayomi takes the first of these in the element's HTML, so data-src counts as src.
     private fun first(
         element: Element,
         name: String,
@@ -256,7 +245,6 @@ private class ScriptPage(
 private object ScriptCipher {
     private const val SALTED = "Salted__"
 
-    // Like Mangayomi's, the text itself when it cannot be done.
     fun aes(
         text: String,
         iv: String,
@@ -264,7 +252,6 @@ private object ScriptCipher {
         encrypt: Boolean,
     ): String = runCatching { run(text, key.toByteArray(), iv.toByteArray(), encrypt) }.getOrDefault(text)
 
-    // CryptoJS.AES with a passphrase: OpenSSL's salted format.
     fun cryptoJs(
         text: String,
         passphrase: String,
@@ -347,7 +334,6 @@ private class MangayomiManga(
         value: JsonElement,
     ) = script.save(key, value)
 
-    // A novel's chapter.
     override suspend fun text(chapter: SChapter): JsonArray {
         val html = (script.call("getHtmlContent", chapter.name, chapter.url) as? JsonPrimitive)?.contentOrNull.orEmpty()
         return ChapterText.blocks(html, baseUrl)
@@ -391,7 +377,6 @@ private class MangayomiManga(
         return SMangaUpdate(details, list)
     }
 
-    // A page's own headers travel in its address, which the image needs no other way.
     override suspend fun getPageList(chapter: SChapter) =
         (script.call("getPageList", chapter.url) as? JsonArray).orEmpty().map { page ->
             if (page is JsonPrimitive) {
@@ -496,7 +481,6 @@ private class MangayomiAnime(
             )
         }
 
-    // Some subtitles are the text itself instead of a link, which no player here takes.
     private fun tracks(rows: List<JsonElement>) =
         rows.mapNotNull { row -> row.text("file")?.takeIf { it.startsWith("http") }?.let { Track(it, row.text("label").orEmpty()) } }
 }
@@ -509,5 +493,4 @@ internal fun JsonElement.rows(key: String): List<JsonElement> = (field(key) as? 
 
 private fun JsonElement.strings() = (this as? JsonObject).orEmpty().mapValues { (_, value) -> (value as? JsonPrimitive)?.content.orEmpty() }
 
-// Mihon's and Aniyomi's numbers for Mangayomi's: ongoing, completed, hiatus, cancelled, finished publishing.
 private fun status(answer: JsonElement) = listOf(1, 2, 6, 5, 4).getOrElse(answer.text("status")?.toIntOrNull() ?: -1) { 0 }

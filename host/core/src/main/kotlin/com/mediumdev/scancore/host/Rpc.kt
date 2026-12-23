@@ -28,14 +28,6 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import javax.net.ssl.SSLException
 
-// What SCANCORE and the host say to each other: one JSON object per line.
-//   -> {"id": 1, "method": "search", "params": {...}}
-//   <- {"id": 1, "result": ...}  or  {"id": 1, "error": {"message", "status", "verifyUrl", "verifyAgent"}}
-// The host can ask SCANCORE too (a browser check to pass, see ask()):
-//   <- {"ask": 7, "method": "solveBrowserCheck", "params": {...}}
-//   -> {"id": 0, "method": "answer", "params": {"ask": 7, "result": ...}}
-// Calls run concurrently and answer in any order, so a slow site never
-// holds up another source.
 class RpcServer(
     private val handler: suspend (method: String, params: JsonObject) -> JsonElement,
     private val callTimeoutMs: Long = 120_000,
@@ -44,18 +36,14 @@ class RpcServer(
     private val supervisor = SupervisorJob()
     private val scope = CoroutineScope(supervisor + Dispatchers.IO)
 
-    // Calls running, by id, so SCANCORE can cancel one it no longer needs.
     private val running = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
-    // Questions to SCANCORE waiting for their answer, and where lines to it go.
     private val asks = java.util.concurrent.ConcurrentHashMap<Long, java.util.concurrent.CompletableFuture<JsonElement>>()
     private val nextAsk = java.util.concurrent.atomic.AtomicLong(1)
 
     @Volatile
     private var outbound: ((String) -> Unit)? = null
 
-    // Asks SCANCORE something and blocks until it answers; null when it does
-    // not within `timeoutMs` or nothing has been said to the host yet.
     fun ask(
         method: String,
         params: JsonObject,
@@ -81,7 +69,6 @@ class RpcServer(
         }
     }
 
-    // Over a pipe (desktop helper process).
     fun serve(
         input: BufferedReader,
         output: Writer,
@@ -99,9 +86,6 @@ class RpcServer(
         }
     }
 
-    // One request line; its answer goes to `reply` (on another thread).
-    // Returns false after a shutdown request. The Android app calls this
-    // over JNI.
     fun submit(
         line: String,
         reply: (String) -> Unit,
@@ -122,12 +106,10 @@ class RpcServer(
                 reply(buildJsonObject { put("id", id); put("result", JsonNull) }.toString())
                 return false
             }
-            // SCANCORE's answer to an ask(); not answered itself.
             "answer" -> {
                 params["ask"]?.jsonPrimitive?.content?.toLongOrNull()?.let { asks[it]?.complete(params["result"] ?: JsonNull) }
                 return true
             }
-            // Not answered: the caller stopped waiting already.
             "cancel" -> {
                 params["id"]?.jsonPrimitive?.content?.let { running.remove(it)?.cancel() }
                 return true
@@ -157,8 +139,6 @@ class RpcServer(
         return true
     }
 
-    // Lets calls in flight answer (a few seconds at most) before the host
-    // stops, at a shutdown or when SCANCORE closes the pipe.
     private fun finish() {
         runBlocking {
             withTimeoutOrNull(5_000) { supervisor.children.toList().joinAll() }
@@ -184,13 +164,10 @@ class RpcServer(
         )
     }
 
-    // Errors in words the user can act on; never a stack trace.
     private fun failure(
         id: JsonElement,
         e: Throwable,
     ): JsonObject {
-        // The first cause of a kind anywhere in the chain: on Android a
-        // failed lookup is a GaiException under the UnknownHostException.
         val chain = generateSequence(e) { it.cause }.toList()
         val root = chain.last()
         val browserCheck = chain.firstNotNullOfOrNull { it as? BrowserCheckException }
@@ -207,27 +184,20 @@ class RpcServer(
             io != null -> error(id, "Could not reach the site (${io.message ?: io.javaClass.simpleName}).", 502)
             root is UnsupportedOperationException -> error(id, root.message ?: "The extension cannot do that.", 501)
             else -> {
-                // Not something the reader can act on: the trace goes to the log.
                 e.printStackTrace()
                 error(id, "The extension failed: ${root.message ?: root.javaClass.simpleName}", 500)
             }
         }
     }
 
-    // "fixture.test: Name or service not known" (Java) or 'Unable to resolve
-    // host "fixture.test": …' (Android).
     private fun hostName(message: String?): String =
         message?.let { Regex("\"([^\"]+)\"").find(it)?.groupValues?.get(1) ?: it.substringBefore(':').trim() }
             ?.ifEmpty { null } ?: "the site"
 }
 
-// Calls about one series, which may take minutes from sources that page
-// through the site in a web view (Comix: 23 rounds for 471 chapters); the
-// app waits a little longer than this (LineHost.cpp).
 private val slowCalls = setOf("details", "chapters", "pages", "episodes", "seasons", "hosters", "hosterVideos")
 private const val SLOW_CALL_MS = 300_000L
 
-// A failure with a message for the user.
 class HostError(
     override val message: String,
     val status: Int = 500,

@@ -1,11 +1,4 @@
 #!/usr/bin/env python3
-"""As much of AniList as keeping a list alike needs, with one account and nothing kept.
-
-    python3 tests/site/anilist.py [port]        prints the port it is on
-    KOMADO_ANILIST=http://127.0.0.1:<port>/ komado
-
-Any token is Mika's. `POST /edit` does what Mika would do on the site: {"id": 1, "status": "PAUSED",
-"progress": 5}, or {"id": 1, "status": null} to take it off. `GET /list` is the list as it is now."""
 
 import json
 import re
@@ -26,7 +19,6 @@ clock = int(time.time()) - 1000
 
 
 def edit(media, **changes):
-    """AniList's own rules: every change has a time, and what is completed has been seen to the end."""
     global clock
     clock += 1
     entry = entries.setdefault(media, {"id": 900 + media, "status": "CURRENT", "progress": 0, "score": 0})
@@ -68,13 +60,19 @@ def answer(query, variables):
         return {"DeleteMediaListEntry": {"deleted": True}}
     if "SaveMediaListEntry" in query and "$id" in query:
         score = variables["score"] / 10
-        return {"SaveMediaListEntry": edit(variables["id"], status=variables.get("status"), score=score, progress=variables["progress"])}
+        return {
+            "SaveMediaListEntry": edit(
+                variables["id"], status=variables.get("status"), score=score, progress=variables["progress"]
+            )
+        }
     if "SaveMediaListEntry" in query:
         saved = {}
         for name, text in re.findall(r"(m\d+): SaveMediaListEntry\(([^)]*)\)", query):
             asked = dict(re.findall(r"(\w+): (\w+)", text))
             number = int(asked["mediaId"])
-            saved[name] = edit(number, status=asked.get("status"), progress=int(asked["progress"])) if number in TITLES else None
+            saved[name] = (
+                edit(number, status=asked.get("status"), progress=int(asked["progress"])) if number in TITLES else None
+            )
         return saved
     if "Media(id" in query:
         return {"Media": media(variables["id"])}
@@ -104,7 +102,6 @@ class Site(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        # Nobody else is here to share it with.
         self.send_header("X-RateLimit-Limit", "9000")
         self.send_header("X-RateLimit-Remaining", "8999")
         self.end_headers()

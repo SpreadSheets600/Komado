@@ -6,7 +6,6 @@ import kotlinx.serialization.json.JsonObject
 import java.io.Serializable
 
 interface SAnime : Serializable {
-
     var url: String
 
     var title: String
@@ -33,17 +32,6 @@ interface SAnime : Serializable {
 
     var initialized: Boolean
 
-    /**
-     * Extra metadata associated with the anime.
-     *
-     * The JSON object is not visible to users and intended for internal or source-specific
-     * purposes. Apps may define their own namespaced keys (e.g., `"aniyomi.*"`) for sources to populate.
-     *
-     * This allows apps to attach and ask for custom information without affecting the visible
-     * anime data.
-     *
-     * @since extensions-lib 17
-     */
     var memo: JsonObject
 
     fun getGenres(): List<String>? {

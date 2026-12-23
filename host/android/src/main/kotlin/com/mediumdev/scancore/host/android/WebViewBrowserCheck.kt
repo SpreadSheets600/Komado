@@ -20,18 +20,12 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-// Passes a Cloudflare check in a web view nobody sees, as Mihon does: the
-// page loads with the extension's user agent and headers, and once the site
-// sets a new cf_clearance the request goes again (CloudflareInterceptor).
-// A challenge that wants a tap ("interactiveBegin") or a failed one stops at
-// once, and the reader gets the browser check button instead.
 class WebViewBrowserCheck(
     context: Context,
 ) : BrowserCheckSolver {
     private val context = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
 
-    // Cloudflare's challenge page posts its progress to the window.
     private val listener =
         """
         addEventListener("message", ({data}) => {
@@ -56,7 +50,6 @@ class WebViewBrowserCheck(
         var challenged = false
         main.post {
             try {
-                // Its own clearance would only be refused again.
                 cookies.setCookie(target, "cf_clearance=; Max-Age=0")
                 web =
                     WebView(context).apply {
@@ -86,7 +79,6 @@ class WebViewBrowserCheck(
                                         passed = true
                                         latch.countDown()
                                     } else if (!challenged) {
-                                        // The page came without a check: nothing to pass here.
                                         latch.countDown()
                                     } else {
                                         view.evaluateJavascript(listener, null)
@@ -110,7 +102,6 @@ class WebViewBrowserCheck(
                                     view: WebView,
                                     detail: RenderProcessGoneDetail,
                                 ): Boolean {
-                                    // Not handling it kills the app; failing the check is enough.
                                     gone = true
                                     latch.countDown()
                                     return true
@@ -118,10 +109,6 @@ class WebViewBrowserCheck(
                             }
                         loadUrl(target, headers.toMap())
                     }
-                // The clearance arrives well before the site behind the
-                // check finishes loading (every cover on its home page):
-                // look for it four times a second rather than waiting for
-                // the page.
                 val poll =
                     object : Runnable {
                         override fun run() {
@@ -137,7 +124,6 @@ class WebViewBrowserCheck(
                     }
                 main.postDelayed(poll, 250)
             } catch (_: Throwable) {
-                // No web view on this device (being updated, or disabled).
                 latch.countDown()
             }
         }
@@ -164,7 +150,6 @@ class WebViewBrowserCheck(
             ?.firstOrNull { it.startsWith("cf_clearance=") }
             ?.substringAfter('=')
 
-    // The headers the extension sent, but not the ones the web view sets itself.
     private fun Headers.toMap(): Map<String, String> =
         names()
             .filter { it.lowercase() !in skipped }
@@ -173,10 +158,6 @@ class WebViewBrowserCheck(
     private val skipped = setOf("cookie", "host", "content-length", "accept-encoding", "connection", "user-agent")
 }
 
-// Extensions and Android's web views see the same cookies, as in Mihon: what
-// the reader passes in the browser check (or the hidden check sets) reaches
-// every extension at once, whatever site it was for. The host's own file
-// keeps what extensions set, as before.
 class WebViewCookieJar(
     file: File,
 ) : PersistentCookieJar(file) {
@@ -196,7 +177,6 @@ class WebViewCookieJar(
                 manager.getCookie(url.toString()).orEmpty().split(';').mapNotNull { Cookie.parse(url, it.trim()) }
             }.getOrDefault(emptyList())
         if (web.isEmpty()) return own
-        // The web view's value wins: it is the newer clearance.
         val names = web.map { it.name }.toSet()
         return own.filter { it.name !in names } + web
     }

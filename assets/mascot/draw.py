@@ -1,8 +1,3 @@
-# /// script
-# dependencies = ["resvg-py", "pillow", "numpy"]
-# ///
-"""Draws the cat at the keyboard, in squares. `uv run assets/mascot/draw.py` writes a strip of frames per pose."""
-
 import io
 import math
 import sys
@@ -13,7 +8,6 @@ import resvg_py
 from PIL import Image
 
 SIZE = 400
-# Squares along each side, and how many dots of the drawing decide the colour of one.
 SQUARES = 64
 DOTS = 8
 
@@ -31,7 +25,6 @@ COLORS = (
     *(INK, FUR, STRIPE, FUR_LIGHT, CREAM, CREAM_DARK, SHIRT, SHIRT_DARK, COLLAR, CASE, CASE_DARK, CASE_LIGHT),
     *(KEY, KEY_DOWN, PINK, PINK_DARK, EYE, TEAL, WHITE, DROP, SPRING),
 )
-# As thick as a square.
 LINE = 6
 
 
@@ -52,8 +45,7 @@ def ellipse(x, y, rx, ry, fill, width=LINE):
 
 def box(x, y, w, h, r, fill, width=LINE):
     return (
-        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" '
-        f'stroke="{INK}" stroke-width="{width}"/>'
+        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" stroke="{INK}" stroke-width="{width}"/>'
     )
 
 
@@ -72,11 +64,7 @@ def wave(at, times=1, shift=0.0):
     return math.sin((at * times + shift) * 2 * math.pi)
 
 
-# --- The cat, facing us. The head is drawn around its middle.
-
-
 def ear(flat_down):
-    """The left one. It lies down when `flat_down` goes to 1."""
     tilt = -34 * flat_down
     return group(
         path("M-34 20 C-40 -14 -34 -44 -24 -58 C-4 -48 16 -30 26 -8 Z", FUR)
@@ -88,7 +76,6 @@ def ear(flat_down):
 
 
 def eye(lid, wide):
-    """The right one. `lid` is how far it is shut, from 0 to 1."""
     x, y, rx, ry = 36, -2, 17, 18
     if lid >= 1:
         return path(f"M{x - 16} {y + 2} Q{x} {y + 13} {x + 16} {y + 2}", width=6)
@@ -140,7 +127,6 @@ def head(lid=0.42, mouth="calm", ears=0.0, wide=False):
 
 
 def body(breath=0.0):
-    """In a shirt, as one dresses for a concert."""
     shirt = path(
         f"M146 {214 - breath} C112 226 96 262 92 330 H308 C304 262 288 226 254 {214 - breath} Z", SHIRT
     ) + flat("M146 222 C120 236 104 270 100 326 H126 C126 280 136 246 158 224 Z", SHIRT_DARK)
@@ -164,7 +150,6 @@ def key_x(ix):
 
 
 def keyboard(down=(), loose=None):
-    """Seen a little from above. `down` are the keys being held, and `loose` is one that jumped out."""
     out = box(26, 292, 348, 74, 16, CASE_DARK) + box(26, 286, 348, 66, 16, CASE)
     out += f'<rect x="38" y="292" width="324" height="5" rx="2.5" fill="{CASE_LIGHT}"/>'
     each = WIDTH / KEYS
@@ -185,7 +170,6 @@ def keyboard(down=(), loose=None):
 
 
 def arm(side, x, y):
-    """From the shoulder to a paw at a place on the keys. `side` is -1 for the left one."""
     shoulder = 200 + side * 78, 250
     elbow = 200 + side * 116, 292 + (y - 300) * 0.35
     d = f"M{shoulder[0]} {shoulder[1]} Q{elbow[0]} {elbow[1]:.1f} {x + side * 6:.1f} {y - 8:.1f}"
@@ -199,14 +183,12 @@ def note(x, y, turn, color, double, opacity, scale):
     heads = [(-7, 1)] + ([(15, -5)] if double else [])
     dots = "".join(ellipse(a, b, 9, 7, color) for a, b in heads)
     line = path(flag, width=12) + path(flag, stroke=color, width=5)
-    return group(dots + line + "".join(ellipse(a, b, 8, 6, color, width=0) for a, b in heads), x, y, turn, scale, opacity)
-
-
-# --- What it does. `at` goes from 0 to 1 and round again.
+    return group(
+        dots + line + "".join(ellipse(a, b, 8, 6, color, width=0) for a, b in heads), x, y, turn, scale, opacity
+    )
 
 
 def play(at):
-    """Two bars: the paws take turns, and wander over the keys."""
     beat = at * 4
     left, right = abs(wave(beat, 0.5)), abs(wave(beat, 0.5, 0.25))
     low, high = 3 + 1.4 * wave(at), 9 + 1.4 * wave(at, 1, 0.3)
@@ -231,7 +213,6 @@ def play(at):
 
 
 def wait(at):
-    """Paws on the keys, ready whenever you are."""
     breath = 2.5 * wave(at)
     lid = 1.0 if 0.5 < at < 0.6 else 0.3
     return (
@@ -245,11 +226,10 @@ def wait(at):
 
 
 def sleep(at):
-    """Dropped off in the middle of a song."""
     breath = wave(at)
-    back = path(f"M206 330 C210 {240 - breath * 3} 262 {212 - breath * 4} 306 246 C340 274 346 306 344 334 Z", SHIRT) + flat(
-        f"M222 326 C230 {262 - breath * 3} 262 {238 - breath * 3} 296 256 C326 278 334 304 334 328 Z", SHIRT_DARK
-    )
+    back = path(
+        f"M206 330 C210 {240 - breath * 3} 262 {212 - breath * 4} 306 246 C340 274 346 306 344 334 Z", SHIRT
+    ) + flat(f"M222 326 C230 {262 - breath * 3} 262 {238 - breath * 3} 296 256 C326 278 334 304 334 328 Z", SHIRT_DARK)
     out = tail(0.4 * breath) + back + keyboard(down=(3, 4, 5, 6))
     out += group(head(1.0), 160, 246 - breath * 2, -10)
     out += path("M296 292 Q262 322 232 322", width=38) + path("M296 292 Q262 322 232 322", stroke=SHIRT, width=28)
@@ -269,12 +249,13 @@ def sleep(at):
 
 
 def worry(at):
-    """A wrong note: a key has sprung out."""
     shake = 1.8 * wave(at, 3)
     jump = abs(wave(at, 0.5))
     x = key_x(6)
-    spring = "M0 0 " + " ".join(f"L{8 if ix % 2 else -8} {-(ix + 1) * (4 + 4 * jump):.1f}" for ix in range(6)) + (
-        f" L0 {-7 * (4 + 4 * jump):.1f}"
+    spring = (
+        "M0 0 "
+        + " ".join(f"L{8 if ix % 2 else -8} {-(ix + 1) * (4 + 4 * jump):.1f}" for ix in range(6))
+        + (f" L0 {-7 * (4 + 4 * jump):.1f}")
     )
     out = tail(0.5 * wave(at)) + body()
     out += group(head(0.0, "wavy", ears=1.0, wide=True), 200 + shake, 138)
@@ -291,10 +272,7 @@ POSES = {"play": (play, 24), "wait": (wait, 16), "sleep": (sleep, 16), "worry": 
 
 
 def frame(inside):
-    """Each square has the colour most of it is drawn in. Lines count for more, or thin ones would break."""
-    svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SIZE} {SIZE}" shape-rendering="crispEdges">{inside}</svg>'
-    )
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SIZE} {SIZE}" shape-rendering="crispEdges">{inside}</svg>'
     wide = SQUARES * DOTS
     drawn = Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=wide, height=wide))))
     dots = np.asarray(drawn.convert("RGBA")).astype(int)

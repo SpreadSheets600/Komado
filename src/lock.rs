@@ -1,5 +1,3 @@
-//! A number that keeps others out of the app. It guards the screen, not the files.
-
 use crate::app::unlock;
 use crate::core::Core;
 use crate::input::{FieldEvent, TextField};
@@ -14,13 +12,11 @@ use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
 
 const PIN: &str = "lock.pin";
-/// Wrong ones before each further try has to wait.
 const FREE: u32 = 5;
 const WAIT: Duration = Duration::from_secs(30);
 
 fn stretched(salt: &[u8], pin: &str) -> String {
     let mut hash = Sha256::digest([salt, pin.as_bytes()].concat());
-    // Takes a moment, which makes trying them all slower.
     for _ in 0..50_000 {
         hash = Sha256::digest([&hash[..], salt].concat());
     }
@@ -31,7 +27,6 @@ pub fn is_set(store: &Store) -> bool {
     store.setting(PIN).is_some_and(|kept| !kept.is_empty())
 }
 
-/// An empty one takes the lock off.
 pub fn set(store: &Store, pin: &str) -> Result<()> {
     if pin.is_empty() {
         return store.set_setting(PIN, "");
@@ -39,7 +34,6 @@ pub fn set(store: &Store, pin: &str) -> Result<()> {
     ensure!(pin.len() >= 4 && pin.bytes().all(|byte| byte.is_ascii_digit()), "Use 4 digits or more.");
     let mut salt = [0; 16];
     getrandom::fill(&mut salt).map_err(|error| anyhow!("No random numbers: {error}"))?;
-    // In hexadecimal, as it is compared and stored.
     let salt: String = salt.iter().map(|byte| format!("{byte:02x}")).collect();
     store.set_setting(PIN, &format!("{salt}:{}", stretched(salt.as_bytes(), pin)))
 }
@@ -49,17 +43,14 @@ pub fn opens(store: &Store, pin: &str) -> bool {
     kept.split_once(':').is_some_and(|(salt, hash)| stretched(salt.as_bytes(), pin) == hash)
 }
 
-/// Whether being away this long locks the app.
 pub fn after(store: &Store, away: Duration) -> bool {
     let minutes = store.setting("lock.after").unwrap_or_else(|| "5".into());
-    // "start" is for only locking when the app opens.
     is_set(store) && minutes.parse::<u64>().is_ok_and(|minutes| away >= Duration::from_secs(minutes * 60))
 }
 
 pub struct Lock {
     field: Entity<TextField>,
     wrong: u32,
-    /// No tries before this.
     until: Option<Instant>,
     said: Option<&'static str>,
     _typed: Subscription,

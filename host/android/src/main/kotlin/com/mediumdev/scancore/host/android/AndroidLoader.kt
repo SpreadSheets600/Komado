@@ -17,11 +17,6 @@ import eu.kanade.tachiyomi.source.SourceFactory
 import java.io.File
 import java.security.MessageDigest
 
-// Loads Mihon and Aniyomi extensions inside the app, as Mihon and Aniyomi
-// load their private ones:
-// the package manager reads the APK's manifest and checks its signature,
-// and the classes load from the read-only file SCANCORE stored, children
-// first. No conversion.
 class AndroidLoader(
     private val context: Context,
 ) : ExtensionLoader {
@@ -35,10 +30,7 @@ class AndroidLoader(
     ): LoadedExtension {
         val apk = File(path)
         if (!apk.isFile) throw HostError("The extension's file is missing. Install it again.", 404)
-        // Android 14 runs code only from files nobody can write to.
         if (apk.canWrite()) apk.setReadOnly()
-        // A CloudStream plugin: its dex over CloudStream's runtime (no
-        // signature: SCANCORE trusts the repository the reader added).
         if (CloudStream.isPlugin(path)) {
             val runtime = CloudStream.runtime(context) { uy.kohesive.injekt.Injekt.get<eu.kanade.tachiyomi.network.NetworkHelper>().client }
             val classes = dalvik.system.DexClassLoader(apk.path, context.codeCacheDir.path, null, runtime.javaClass.classLoader)
@@ -58,8 +50,6 @@ class AndroidLoader(
         if (signers.isEmpty()) throw HostError("The extension is not signed.", 403)
         if (signer != null && signer.lowercase() !in signers) throw HostError("The extension is signed with a key SCANCORE did not trust.", 403)
 
-        // An Echo extension: its classes over Echo's runtime, parent first
-        // as Echo's app loads one; its meta-data names its class.
         if (Echo.isPlugin(path)) {
             val bundle = app.metaData ?: throw HostError("The extension does not say which class it is.", 422)
             val meta = bundle.keySet().associateWith { bundle.get(it)?.toString().orEmpty() }
@@ -70,8 +60,6 @@ class AndroidLoader(
         }
 
         val meta = app.metaData ?: throw HostError("The extension does not say which sources it has.", 422)
-        // Aniyomi's extensions name their classes under their own key, and
-        // their lib as a whole number.
         val anime = meta.containsKey("tachiyomi.animeextension.class")
         val lib =
             if (anime) {

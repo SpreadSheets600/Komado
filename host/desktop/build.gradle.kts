@@ -2,8 +2,6 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
-// The desktop helper process: AndroidCompat + dex2jar around the host core.
-// installDist puts it with its libraries in build/install/scancore-host.
 plugins {
     alias(libs.plugins.kotlin.jvm)
     application
@@ -24,18 +22,10 @@ dependencies {
     runtimeOnly(libs.slf4j.nop)
 }
 
-// ---------------------------------------------------------------------------
-// The Extensions runtime SCANCORE downloads: a Java trimmed with jlink to the
-// modules extensions use, and the host's jars (with sqlite's native library
-// for this system only). `./gradlew :desktop:runtimeZip` builds it for the
-// system Gradle runs on, with that Java (21 in the release workflow, which
-// also gives class-data sharing archives the app turns on).
 val runtimeModules =
     listOf(
         "java.base", "java.desktop", "java.logging", "java.management", "java.prefs", "java.scripting",
         "java.sql", "java.xml", "jdk.dynalink", "jdk.unsupported",
-        // Not visible to jdeps, needed by extensions: TLS with EC keys,
-        // non-UTF-8 sites, dates in every language, and the jar edits.
         "jdk.crypto.ec", "jdk.charsets", "jdk.localedata", "jdk.zipfs",
     )
 
@@ -49,7 +39,6 @@ fun platformName(): String {
     }
 }
 
-// sqlite-jdbc's folder for this system's native library.
 fun sqliteNative(): String {
     val os = System.getProperty("os.name").lowercase()
     val arch = System.getProperty("os.arch").lowercase().let { if (it == "amd64") "x86_64" else it }
@@ -65,8 +54,6 @@ val hostVersion = "19"
 val runtimeImage by tasks.registering {
     dependsOn("installDist")
     val out = layout.buildDirectory.dir("runtime/scancore-extensions-runtime")
-    // The host's jars: without them as inputs, a rebuilt host never reached
-    // the image.
     inputs.dir(layout.buildDirectory.dir("install/scancore-host/lib"))
     inputs.property("modules", runtimeModules)
     inputs.property("hostVersion", hostVersion)
@@ -92,7 +79,6 @@ val runtimeImage by tasks.registering {
                 jar.copyTo(target)
                 continue
             }
-            // Only this system's native library (the jar has all of them).
             ZipFile(jar).use { zip ->
                 ZipOutputStream(target.outputStream().buffered()).use { zipOut ->
                     for (entry in zip.entries()) {

@@ -1,4 +1,3 @@
-// An LNReader plugin for the test site, as their build leaves them: src/end_to_end.rs runs it.
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const { fetchApi, fetchText } = require("@libs/fetch");

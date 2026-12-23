@@ -44,41 +44,29 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.withContext
 
-// What one extension holds: Mihon sources (comics), Aniyomi sources
-// (anime, CloudStream's too), either from a script, or music sources (Echo).
 class LoadedExtension(
     val sources: List<Source> = emptyList(),
     val anime: List<AnimeSource> = emptyList(),
     val music: List<MusicSource> = emptyList(),
 )
 
-// Loads extensions on first use (desktop: converted APKs; Android: the
-// package manager) and reports what they contain.
 interface ExtensionLoader {
-    // The extension's sources. `signer` is the SHA-256 of the certificate
-    // SCANCORE trusted; the loader refuses a file signed otherwise.
     fun load(
         pkg: String,
         path: String,
         signer: String?,
     ): LoadedExtension
 
-    // Lib versions this host runs: Mihon's (e.g. "1.4", "1.5", "1.6", "1.7") and
-    // Aniyomi's ("14", "16", "17").
     val libs: List<String>
     val animeLibs: List<String>
 }
 
-// Answers SCANCORE's calls for Mihon and Aniyomi extensions. Every call
-// names its extension (pkg, apk, signer) so the host can load it on demand,
-// and its source by id. Anime sources' calls are in AnimeCalls.
 class ExtensionHost(
     private val loader: ExtensionLoader,
     private val memos: MemoStore,
     private val version: String,
     private val settings: SettingsBridge,
 ) {
-    // By package: each source id's Source or AnimeSource.
     private val loaded = ConcurrentHashMap<String, Map<Long, Any>>()
     private val locks = ConcurrentHashMap<String, Mutex>()
     private val anime = AnimeCalls(memos, settings)
@@ -104,7 +92,6 @@ class ExtensionHost(
                 JsonNull
             }
             "setCookies" -> setCookies(params)
-            // Extensions → Diagnostics: the sites each extension contacted.
             "networkUse" ->
                 buildJsonObject {
                     for ((pkg, hosts) in eu.kanade.tachiyomi.network.NetworkUse.report()) {
@@ -125,14 +112,11 @@ class ExtensionHost(
                     }
                 }
             else -> {
-                // Everything the call does over the network counts for its
-                // extension, whichever thread it runs on.
                 val pkg = params.optString("pkg") ?: packages[params.optString("source")?.toLongOrNull()]
                 if (pkg == null) call(method, params) else withContext(eu.kanade.tachiyomi.network.NetworkUse.For(pkg)) { call(method, params) }
             }
         }
 
-    // Which extension each source came in.
     private val packages = ConcurrentHashMap<Long, String>()
 
     private suspend fun sources(params: JsonObject): Map<Long, Any> {
@@ -200,19 +184,10 @@ class ExtensionHost(
 
     private fun base(source: Source) = (source as? HttpSource)?.baseUrl
 
-    // Calls that start with the site itself, rather than images.
     private val browsing = setOf("popular", "latest", "search", "details", "chapters", "pages", "episodes", "seasons", "hosters")
 
-    // Sites whose home page went through the Cloudflare check this session.
     private val warmed = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
-    // Some extensions (Comix) open the site in a web view of their own, where
-    // a Cloudflare check is never seen by CloudflareInterceptor: they wait
-    // minutes and fail. So the first call to a site in a session loads its
-    // home page through the default client first, which passes a check
-    // there (hidden, else with the reader's tap) and leaves the clearance
-    // in the cookies those web views share. One request per site per
-    // session; any other failure is the extension's own business.
     private suspend fun warmUp(source: Any) {
         val (base, headers) =
             when (source) {
@@ -235,13 +210,6 @@ class ExtensionHost(
         }
     }
 
-    // An extension that loads the site in its own hidden web view (Keiyoushi's
-    // runWebView) cannot show the site's human check there, and asks the
-    // reader to "Open in WebView" instead, as Mihon's button does. That
-    // becomes a browser check of the page that failed (a series' page holds
-    // a check of its own that the home page does not), with the extension's
-    // user agent, so the clearance the reader earns is the one its web view
-    // sends.
     private suspend fun <T> checkInWebView(
         source: Source,
         page: (Source) -> String,
@@ -266,14 +234,6 @@ class ExtensionHost(
 
     private fun catalogue(source: Source) = source as? CatalogueSource ?: throw HostError("${source.name} cannot be browsed.", 501)
 
-    // A series' details and chapters come from one getMangaUpdate, and
-    // Keiyoushi's sources refuse a second one for the same series while one
-    // runs ("must not be called concurrently for same manga"): the series
-    // page asks for details and chapters at once, so every such source
-    // failed there. Calls for a series that arrive within a moment of each
-    // other are made into one asking for all they want (as Mihon does);
-    // later ones wait their turn. The fetch runs on its own, so one caller
-    // giving up does not leave the others without an answer.
     private class MangaUpdateJob(
         var details: Boolean,
         var chapters: Boolean,
@@ -323,10 +283,6 @@ class ExtensionHost(
         return job.result.await()
     }
 
-    // A series' title as its listing gave it. Mihon always knows it (from
-    // its library) and some extensions read it while fetching details or
-    // chapters (MangaDex's did: "lateinit property title has not been
-    // initialized"), so it is never left unset.
     private val titles = ConcurrentHashMap<String, String>()
 
     private fun manga(
@@ -425,7 +381,6 @@ class ExtensionHost(
         }
     }
 
-    // Echo's music sources: the music plugin contract's calls.
     private suspend fun music(
         method: String,
         source: MusicSource,
@@ -442,9 +397,6 @@ class ExtensionHost(
             else -> throw HostError("The host does not know \"$method\" for music.", 400)
         }
 
-    // The image through the source's own client (its rate limits, headers
-    // and any interceptor that unscrambles pages), written straight to the
-    // file SCANCORE's image cache names; the bytes never cross the pipe.
     private suspend fun fetchImage(
         source: Source,
         params: JsonObject,
@@ -453,8 +405,6 @@ class ExtensionHost(
         val target = File(params.string("target"))
         val page = Codec.page(params["page"]?.jsonObject ?: JsonObject(emptyMap()))
         if (params["cover"] == JsonPrimitive(true)) {
-            // A catalogue cover already has its address. A chapter image
-            // hook may require metadata that only getPageList provides.
             val url = page.imageUrl?.toHttpUrlOrNull()
                 ?: throw HostError("The cover has no valid image address.", 400)
             return http.client.newCall(GET(url.toString(), http.headers)).await().use { writeImage(it, target) }
@@ -472,13 +422,11 @@ class ExtensionHost(
     ) {
         for (m in mangas) {
             if (m.memo.isNotEmpty()) memos.putManga(source.id, m.url, m.memo)
-            // Either may be unset (details give no url back).
             val url = runCatching { m.url }.getOrNull() ?: continue
             runCatching { m.title }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { titles["${source.id}|$url"] = it }
         }
     }
 
-    // Cookies from SCANCORE's browser-check window: {url, cookies: ["a=b; Path=/", ...]}.
     private fun setCookies(params: JsonObject): JsonElement {
         val url = params.string("url").toHttpUrlOrNull() ?: throw HostError("That is not a link.", 400)
         val cookies = (params["cookies"] as? JsonArray).orEmpty().mapNotNull { Cookie.parse(url, it.jsonPrimitive.content) }
@@ -488,10 +436,8 @@ class ExtensionHost(
     }
 }
 
-// How long a series' first details or chapters call waits for the other.
 private const val UPDATE_GATHER_MS = 150L
 
-// An image response straight into the file SCANCORE's image cache names.
 fun writeImage(
     response: Response,
     target: File,
@@ -510,9 +456,6 @@ fun writeImage(
     }
 }
 
-// A source's settings screen, from either API: Mihon's ConfigurableSource or
-// Aniyomi's ConfigurableAnimeSource. Both keep their values in the
-// SharedPreferences named by `preferenceKey` ("source_<id>").
 class Configurable(
     val name: String,
     val preferenceKey: String,
@@ -523,17 +466,11 @@ class Configurable(
         fun of(source: ConfigurableSource) =
             Configurable(source.name, "source_${source.id}", { source.getSourcePreferences() }, source::setupPreferenceScreen)
 
-        // Through the host's own default: extensions are compiled against an
-        // interface without getSourcePreferences.
         fun of(source: ConfigurableAnimeSource) =
             Configurable(source.name, "source_${source.id}", { source.getSourcePreferences() }, source::setupPreferenceScreen)
     }
 }
 
-// A source's settings screen as JSON, and changes to it, with the platform's
-// preference classes (AndroidCompat's on desktop, androidx on Android).
-//   [{key, title, summary, enabled, type: switch|list|multiselect|text|info,
-//     entries, values, value}]
 interface SettingsBridge {
     fun describe(source: Configurable): JsonArray
 

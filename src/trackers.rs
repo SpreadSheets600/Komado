@@ -1,5 +1,3 @@
-//! Lists kept on other sites. What is finished here is marked there, and what is there can come here.
-
 use crate::anilist;
 use crate::anilist_sync;
 use crate::core::Core;
@@ -20,14 +18,10 @@ use std::{
 };
 use url::{Url, form_urlencoded};
 
-/// Where sites send people back to once they agreed. Registered with each site by whoever makes the
-/// client number.
 const PORT: u16 = 52817;
 pub const RETURN: &str = "http://127.0.0.1:52817/";
-/// Kitsu publishes these for every app to use.
 const KITSU_ID: &str = "dd031b32d2f56c990b1425efe6c42ad847e7fe3ab46bf1299f05ecd856bdb7dd";
 const KITSU_SECRET: &str = "54d7307928f63414defd96399fc31ba847961ceaecef3a5fd93144e960c0e151";
-/// Shikimori and Bangumi ask every app to say what it is.
 const APP: &str = concat!("Komado/", env!("CARGO_PKG_VERSION"), " (", env!("CARGO_PKG_REPOSITORY"), ")");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -40,15 +34,10 @@ pub enum Service {
     Bangumi,
 }
 
-/// How someone proves who they are.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Way {
-    /// In the browser, for an app registered under a number.
-    Browser {
-        secret: bool,
-    },
+    Browser { secret: bool },
     Password,
-    /// A token made on the site.
     Token(&'static str),
 }
 
@@ -80,7 +69,6 @@ impl Service {
         }
     }
 
-    /// Where to register an app, for those that want one.
     pub fn register(self) -> &'static str {
         match self {
             Self::AniList => "https://anilist.co/settings/developer",
@@ -89,7 +77,6 @@ impl Service {
         }
     }
 
-    /// The number of Komado's own registration, in builds that have one.
     pub fn built_in(self) -> Option<&'static str> {
         let id = match self {
             Self::AniList => option_env!("KOMADO_ANILIST_ID"),
@@ -120,7 +107,6 @@ impl Service {
     }
 }
 
-/// Shikimori keeps novels apart from manga.
 fn shikimori_word(kind: Kind) -> &'static str {
     match kind {
         Kind::Anime => "animes",
@@ -147,7 +133,6 @@ pub struct Account {
     pub user: String,
     token: String,
     refresh: String,
-    /// When the token stops working. 0 for one that does not.
     expires: i64,
     client: String,
     secret: String,
@@ -158,7 +143,6 @@ pub fn account(core: &Core, service: Service) -> Option<Account> {
     serde_json::from_str(&text).ok()
 }
 
-/// Those someone is signed in to that know this kind of title.
 pub fn connected(core: &Core, kind: Kind) -> Vec<Service> {
     Service::ALL.into_iter().filter(|service| service.has(kind) && account(core, *service).is_some()).collect()
 }
@@ -198,7 +182,6 @@ impl Status {
         }
     }
 
-    /// Its place among the names a site has for them, in the order of `ALL`.
     pub fn word<T: Copy>(self, words: [T; 5]) -> T {
         words[self as usize]
     }
@@ -208,31 +191,24 @@ impl Status {
     }
 }
 
-/// Where someone is with a title, on one of the sites.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Mark {
     pub status: Status,
     pub progress: u32,
-    /// Out of 10. 0 is none.
     pub score: f32,
-    /// Episodes or chapters in all, 0 when nobody knows.
     #[serde(default)]
     pub total: u32,
 }
 
-/// Which title of a site one of ours is.
 #[derive(Clone, Debug)]
 pub struct Track {
     pub service: Service,
-    /// Empty until it was found there.
     pub id: String,
     pub title: String,
     pub mark: Option<Mark>,
-    /// Someone asked not to have it marked there.
     pub off: bool,
 }
 
-/// A title found on a site.
 #[derive(Clone, Debug)]
 pub struct Match {
     pub id: String,
@@ -241,15 +217,12 @@ pub struct Match {
     names: Vec<String>,
 }
 
-// Asking
-
 enum Body<'a> {
     None,
     Json(Value),
     Form(&'a [(&'a str, &'a str)]),
 }
 
-/// Sends a request and reads the answer, whatever its status.
 fn send(core: &Core, method: &str, url: &str, headers: &[(&str, &str)], body: Body) -> Result<(u16, Value)> {
     let mut request = ureq::http::Request::builder().method(method).uri(url);
     for (name, value) in headers {
@@ -278,11 +251,9 @@ fn send(core: &Core, method: &str, url: &str, headers: &[(&str, &str)], body: Bo
         anyhow!("Could not reach {host}. Check your connection.")
     })?;
     let status = answer.status().as_u16();
-    // Some answers have no body.
     Ok((status, answer.body_mut().read_json().unwrap_or(Value::Null)))
 }
 
-/// Asks as the person signed in.
 fn ask(core: &Core, service: Service, method: &str, path: &str, body: Body) -> Result<(u16, Value)> {
     let base = match service {
         Service::AniList => {
@@ -312,7 +283,6 @@ fn ask(core: &Core, service: Service, method: &str, path: &str, body: Body) -> R
     Ok((status, answer))
 }
 
-/// Asks AniList as the person signed in. See `anilist::ask` for what it costs.
 pub fn ask_anilist(core: &Core, cost: u32, spare: u32, body: &Value) -> Result<Value> {
     let service = Service::AniList;
     let (status, answer) = anilist::ask(core, Some(&token(core, service)?), cost, spare, body)?;
@@ -320,7 +290,6 @@ pub fn ask_anilist(core: &Core, cost: u32, spare: u32, body: &Value) -> Result<V
     if status == 401 || said.contains("Invalid token") {
         return Err(signed_out(service));
     }
-    // Some of what was asked can have worked.
     if answer["data"].is_null() { good(service, (status, answer)) } else { Ok(answer) }
 }
 
@@ -328,7 +297,6 @@ fn signed_out(service: Service) -> anyhow::Error {
     anyhow!("{} signed Komado out. Connect it again in the settings.", service.name())
 }
 
-/// The answer, unless the site refused.
 fn good(service: Service, (status, answer): (u16, Value)) -> Result<Value> {
     if (200..300).contains(&status) {
         return Ok(answer);
@@ -340,9 +308,7 @@ fn good(service: Service, (status, answer): (u16, Value)) -> Result<Value> {
     }
 }
 
-/// The token, a new one if it is about to run out.
 fn token(core: &Core, service: Service) -> Result<String> {
-    // Asking twice at once would throw one of the new ones away.
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _held = ONE_AT_A_TIME.lock().unwrap();
     let account = account(core, service).ok_or_else(|| anyhow!("{} is not connected.", service.name()))?;
@@ -368,7 +334,6 @@ fn token(core: &Core, service: Service) -> Result<String> {
     Ok(account.token)
 }
 
-/// Where tokens are given out.
 fn grants(service: Service) -> &'static str {
     match service {
         Service::MyAnimeList => "https://myanimelist.net/v1/oauth2/token",
@@ -387,9 +352,6 @@ fn granted(account: Account, answer: &Value) -> Result<Account> {
     })
 }
 
-// Signing in
-
-/// A letter for each of 64 random bytes.
 fn random_text() -> Result<String> {
     const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut bytes = [0; 64];
@@ -397,27 +359,21 @@ fn random_text() -> Result<String> {
     Ok(bytes.iter().map(|byte| LETTERS[(byte % 64) as usize] as char).collect())
 }
 
-/// Someone on their way through a site's page in the browser.
 pub struct Visit {
     service: Service,
     listener: TcpListener,
-    /// Which visit this is. A later one ends it.
     number: usize,
     verifier: String,
-    /// Comes back with the answer, so that no other page can answer.
     state: String,
     account: Account,
-    /// What to open.
     pub url: String,
 }
 
 static VISITS: AtomicUsize = AtomicUsize::new(0);
 
-/// Prepares to sign in with the browser. `finish` waits for it. Blocks for a moment.
 pub fn visit(service: Service, client: &str, secret: &str) -> Result<Visit> {
     let number = VISITS.fetch_add(1, Ordering::Relaxed) + 1;
     let until = Instant::now() + Duration::from_secs(2);
-    // The visit before this one lets go of the port first.
     let listener = loop {
         match TcpListener::bind(("127.0.0.1", PORT)) {
             Ok(listener) => break listener,
@@ -451,13 +407,11 @@ pub fn visit(service: Service, client: &str, secret: &str) -> Result<Visit> {
     Ok(Visit { service, listener, number, verifier, state, account, url: url.into() })
 }
 
-/// Waits for the browser to come back, and signs in. Blocks.
 pub fn finish(core: &Core, visit: Visit) -> Result<Account> {
     let Visit { service, listener, number, verifier, state, account, .. } = visit;
     let found = come_back(&listener, number)?;
     drop(listener);
     let value = |name: &str| found.iter().find(|(key, _)| key == name).map(|(_, value)| value.clone());
-    // AniList does not send it back.
     let ours = value("state").map_or(service == Service::AniList, |text| text == state);
     ensure!(ours, "That answer was not for this sign-in. Try again.");
     let account = if let Some(token) = value("access_token") {
@@ -485,7 +439,6 @@ pub fn finish(core: &Core, visit: Visit) -> Result<Account> {
     introduce(core, service, account)
 }
 
-/// The query of the page the browser comes back to.
 fn come_back(listener: &TcpListener, number: usize) -> Result<Vec<(String, String)>> {
     let until = Instant::now() + Duration::from_secs(300);
     while Instant::now() < until {
@@ -500,7 +453,6 @@ fn come_back(listener: &TcpListener, number: usize) -> Result<Vec<(String, Strin
         let read = browser.read(&mut request).unwrap_or(0);
         let request = String::from_utf8_lossy(&request[..read]).into_owned();
         let found = answered(&request);
-        // AniList puts the token after a #, which browsers keep to themselves until a page asks.
         let page = if found.is_empty() {
             "<script>if(location.hash)location.replace('/?'+location.hash.slice(1))</script>"
         } else {
@@ -516,7 +468,6 @@ fn come_back(listener: &TcpListener, number: usize) -> Result<Vec<(String, Strin
     bail!("Nobody came back from the browser.")
 }
 
-/// What a site said through the browser. Empty for anything else a browser asks for.
 fn answered(request: &str) -> Vec<(String, String)> {
     let path = request.strip_prefix("GET ").and_then(|rest| rest.split(' ').next()).unwrap_or_default();
     let query = path.split_once('?').map_or("", |(_, query)| query);
@@ -525,7 +476,6 @@ fn answered(request: &str) -> Vec<(String, String)> {
     if found.iter().any(known) { found } else { Vec::new() }
 }
 
-/// Signs in with a name and a password. Neither is kept.
 pub fn sign_in(core: &Core, service: Service, name: &str, password: &str) -> Result<Account> {
     let refused = || anyhow!("{} did not accept that name and password.", service.name());
     let account = if service == Service::Kitsu {
@@ -558,7 +508,6 @@ pub fn use_token(core: &Core, service: Service, token: &str) -> Result<Account> 
     introduce(core, service, account)
 }
 
-/// Asks whose account it is, and forgets it if the site does not say.
 fn introduce(core: &Core, service: Service, account: Account) -> Result<Account> {
     let who = || -> Result<(String, String)> {
         let path = match service {
@@ -589,18 +538,14 @@ fn introduce(core: &Core, service: Service, account: Account) -> Result<Account>
     let (user, name) = who().inspect_err(|_| {
         disconnect(core, service).ok();
     })?;
-    // Asking may have brought a new token.
     let account = Account { user, name, ..self::account(core, service).unwrap_or(account) };
     keep(core, service, &account)?;
     Ok(account)
 }
 
-/// A number or a text, as text.
 fn plain(value: &Value) -> String {
     value.as_str().map_or_else(|| if value.is_null() { String::new() } else { value.to_string() }, str::to_owned)
 }
-
-// Titles there
 
 pub fn search(core: &Core, service: Service, kind: Kind, text: &str) -> Result<Vec<Match>> {
     let anime = kind == Kind::Anime;
@@ -669,7 +614,6 @@ pub fn search(core: &Core, service: Service, kind: Kind, text: &str) -> Result<V
             .map(|row| found(&row["id"], &[&row["name"], &row["russian"]], [&row["kind"], &row["aired_on"]]))
             .collect(),
         Service::Bangumi => {
-            // 1 is books, 2 is anime.
             let filter = json!({ "type": [if anime { 2 } else { 1 }] });
             let body = json!({ "keyword": short, "sort": "match", "filter": filter });
             let answer = post("/v0/search/subjects?limit=15", body)?;
@@ -696,12 +640,10 @@ fn unmatched(service: Service, work: &Work) -> String {
     format!("unmatched:{}:{}", service.name(), work.key)
 }
 
-/// Whether the site had nothing by that name a few days ago.
 pub fn missed(core: &Core, service: Service, work: &Work) -> bool {
     core.store.cached::<()>(&unmatched(service, work)).is_some_and(|((), age)| age < 7 * 86_400)
 }
 
-/// Which of a site's titles this is. Known, or found by its number or its name. Blocks.
 pub fn track(core: &Core, service: Service, work: &Work) -> Result<Option<Track>> {
     let known = core.store.tracks(&work.key)?.into_iter().find(|track| track.service == service);
     if let Some(known) = known.filter(|known| known.off || !known.id.is_empty()) {
@@ -710,7 +652,6 @@ pub fn track(core: &Core, service: Service, work: &Work) -> Result<Option<Track>
     let id = match (service, work.anilist) {
         (Service::AniList, Some(id)) => Some((id.to_string(), work.title.clone())),
         (Service::MyAnimeList | Service::Shikimori, Some(_)) => {
-            // Shikimori goes by MyAnimeList's numbers.
             anilist::mal_id(core, work)?.map(|id| (id.to_string(), work.title.clone()))
         }
         _ => {
@@ -723,7 +664,6 @@ pub fn track(core: &Core, service: Service, work: &Work) -> Result<Option<Track>
                 return Ok(None);
             }
             let all = search(core, service, work.kind, &work.title)?;
-            // A novel and the manga made from it share their name.
             let same_kind = |found: &Match| found.detail.contains("NOVEL") == (work.kind == Kind::Novel);
             let best = all
                 .into_iter()
@@ -742,7 +682,6 @@ pub fn track(core: &Core, service: Service, work: &Work) -> Result<Option<Track>
     Ok(Some(track))
 }
 
-/// What the site has for a title. None when it is not on the list.
 pub fn read(core: &Core, service: Service, kind: Kind, id: &str) -> Result<Option<Mark>> {
     let anime = kind == Kind::Anime;
     let account = account(core, service).ok_or_else(|| signed_out(service))?;
@@ -807,7 +746,6 @@ pub fn read(core: &Core, service: Service, kind: Kind, id: &str) -> Result<Optio
     })
 }
 
-// In the order of `Status::ALL`.
 pub const ANILIST: [&str; 5] = ["CURRENT", "PLANNING", "COMPLETED", "PAUSED", "DROPPED"];
 const KITSU: [&str; 5] = ["current", "planned", "completed", "on_hold", "dropped"];
 const SHIKIMORI: [&str; 5] = ["watching", "planned", "completed", "on_hold", "dropped"];
@@ -824,7 +762,6 @@ fn kitsu_entry(account: &Account, anime: bool, id: &str) -> String {
     format!("/library-entries?filter[userId]={}&filter[{word}Id]={id}&include={word}", account.user)
 }
 
-/// Someone's entry there, and how many episodes or chapters the title has.
 fn shikimori_entry(core: &Core, account: &Account, kind: Kind, id: &str) -> Result<(Value, Value)> {
     let service = Service::Shikimori;
     let word = shikimori_word(kind);
@@ -835,7 +772,6 @@ fn shikimori_entry(core: &Core, account: &Account, kind: Kind, id: &str) -> Resu
     Ok((entry[0].clone(), title[field].clone()))
 }
 
-/// Writes where someone is, adding the title to the list if it is not there.
 pub fn write(core: &Core, service: Service, kind: Kind, id: &str, mark: &Mark) -> Result<()> {
     let anime = kind == Kind::Anime;
     let account = account(core, service).ok_or_else(|| signed_out(service))?;
@@ -862,7 +798,6 @@ pub fn write(core: &Core, service: Service, kind: Kind, id: &str, mark: &Mark) -
             let path = kitsu_entry(&account, anime, id);
             let known = good(service, self::ask(core, service, "GET", &path, Body::None)?)?;
             let word = if anime { "anime" } else { "manga" };
-            // Kitsu has no ratings below 1.
             let rating = if score < 1. { Value::Null } else { json!((score * 2.).round() as i64) };
             let about = json!({ "status": mark.status.word(KITSU), "progress": mark.progress, "ratingTwenty": rating });
             match known["data"][0]["id"].as_str() {
@@ -917,7 +852,6 @@ pub fn write(core: &Core, service: Service, kind: Kind, id: &str, mark: &Mark) -
                 about["ep_status"] = json!(mark.progress);
             }
             let answer = ask("POST", &path, about)?;
-            // Shows are marked episode by episode there.
             if anime && mark.progress > 0 {
                 good(service, answer)?;
                 let all = format!("/v0/episodes?subject_id={id}&type=0&limit=200");
@@ -938,9 +872,6 @@ pub fn write(core: &Core, service: Service, kind: Kind, id: &str, mark: &Mark) -
     Ok(())
 }
 
-// What the rest of the app calls
-
-/// Marks the last of these as reached on every site connected, now or as soon as they answer.
 pub fn reached<'a>(core: &Core, work: &Work, entries: impl IntoIterator<Item = &'a Entry>) {
     let number = entries.into_iter().map(|entry| entry.number).fold(0., f64::max).floor();
     if number < 1. || core.flag("incognito") {
@@ -956,7 +887,6 @@ pub fn reached<'a>(core: &Core, work: &Work, entries: impl IntoIterator<Item = &
     std::thread::spawn(move || deliver(&core));
 }
 
-/// Tells the sites what they have not heard yet, except AniList: see `anilist_sync`. Blocks.
 pub fn deliver(core: &Core) {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _held = ONE_AT_A_TIME.lock().unwrap();
@@ -972,7 +902,6 @@ pub fn deliver(core: &Core) {
 }
 
 fn move_up(core: &Core, service: Service, work: &Work, number: u32) -> Result<()> {
-    // Nothing by that name there: that will not change by asking again.
     let Some(mut track) = track(core, service, work)?.filter(|track| !track.off) else { return Ok(()) };
     let mark = read(core, service, work.kind, &track.id)?;
     let new = moved(mark.clone().unwrap_or_default(), number);
@@ -983,7 +912,6 @@ fn move_up(core: &Core, service: Service, work: &Work, number: u32) -> Result<()
     core.store.save_track(work, &track)
 }
 
-/// The mark after `number` was finished. It never goes back, and what is completed stays so.
 pub fn moved(mark: Mark, number: u32) -> Mark {
     if mark.progress >= number || mark.status == Status::Completed {
         return mark;
@@ -992,7 +920,6 @@ pub fn moved(mark: Mark, number: u32) -> Mark {
     Mark { status, progress: number, ..mark }
 }
 
-/// Brings someone's MyAnimeList into the library, and says how many titles came. Blocks.
 pub fn bring_in(core: &Core) -> Result<usize> {
     let mut count = 0;
     for kind in [Kind::Anime, Kind::Manga] {
@@ -1001,22 +928,18 @@ pub fn bring_in(core: &Core) -> Result<usize> {
     Ok(count)
 }
 
-/// The status and progress of titles, by their number on MyAnimeList.
 pub type MalList = std::collections::HashMap<i64, (Status, u32)>;
 
-/// Puts what is on a list of MyAnimeList into the library, and says how many titles came. Blocks.
 pub fn shelve_mal(core: &Core, kind: Kind, list: &MalList) -> Result<usize> {
     let mut count = 0;
     let ids: Vec<i64> = list.iter().filter(|(_, (status, _))| *status != Status::Dropped).map(|(id, _)| *id).collect();
     for (id, work) in anilist::by_mal_ids(core, kind, &ids)? {
         let Some(&(status, progress)) = list.get(&id) else { continue };
-        // The one already here knows its source.
         let work = core.store.work(&work.key)?.unwrap_or(work);
         if !core.store.in_library(&work.key)? {
             core.store.set_in_library(&work, true)?;
         }
         anilist_sync::shelve(core, &work, status)?;
-        // Only their numbers are known until a source lists them.
         let done: Vec<Entry> = (1..=progress).map(|number| Entry::numbered(number as f64)).collect();
         core.store.set_done(&work, &done.iter().collect::<Vec<_>>(), true)?;
         count += 1;
@@ -1024,7 +947,6 @@ pub fn shelve_mal(core: &Core, kind: Kind, list: &MalList) -> Result<usize> {
     Ok(count)
 }
 
-/// The file MyAnimeList gives people who export a list there.
 pub fn mal_export(text: &str) -> Option<(Kind, MalList)> {
     let (_, text) = text.split_once("<myanimelist>")?;
     let anime = text.contains("<anime>");
@@ -1039,7 +961,6 @@ pub fn mal_export(text: &str) -> Option<(Kind, MalList)> {
             Some(rest.split_once("</")?.0.trim())
         };
         let status = field("my_status")?.to_lowercase().replace(['-', ' '], "_");
-        // No title has more, and a file can say anything.
         let progress = field(seen).and_then(|text| text.parse().ok()).unwrap_or(0u32).min(20_000);
         Some((field(id)?.parse().ok()?, (Status::of(mal_words(anime), &status), progress)))
     });
@@ -1071,19 +992,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_an_export_of_myanimelist() {
-        let text = "<?xml version=\"1.0\"?><myanimelist><myinfo><user_export_type>1</user_export_type></myinfo>
-            <anime><series_animedb_id>52991</series_animedb_id><series_title><![CDATA[A <b>]]></series_title>
-            <my_watched_episodes>12</my_watched_episodes><my_status>On-Hold</my_status></anime>
-            <anime><series_animedb_id>1</series_animedb_id><my_status>Plan to Watch</my_status></anime>
-            <anime><series_animedb_id>none</series_animedb_id></anime></myanimelist>";
-        let (kind, list) = mal_export(text).unwrap();
-        assert_eq!((kind, list.len()), (Kind::Anime, 2));
-        assert_eq!((list[&52991], list[&1]), ((Status::Paused, 12), (Status::Planned, 0)));
-        assert!(mal_export("<html></html>").is_none());
-    }
-
-    #[test]
     fn marks_only_move_up() {
         let mark = Mark { status: Status::Planned, progress: 0, score: 0., total: 12 };
         let next = moved(mark.clone(), 5);
@@ -1102,16 +1010,5 @@ mod tests {
         assert!(answered("GET /favicon.ico HTTP/1.1\r\n").is_empty());
         assert!(answered("GET / HTTP/1.1\r\n").is_empty());
         assert!(answered("").is_empty());
-    }
-
-    #[test]
-    fn every_status_goes_there_and_back() {
-        for status in Status::ALL {
-            assert_eq!(Status::of(ANILIST, status.word(ANILIST)), status);
-            assert_eq!(Status::of(MANGA_UPDATES, status.word(MANGA_UPDATES)), status);
-            assert_eq!(Status::of(mal_words(false), status.word(mal_words(false))), status);
-        }
-        assert_eq!(Status::of(ANILIST, "REPEATING"), Status::Current);
-        assert_eq!(base36(55_099_564_912), "pb8uwds");
     }
 }

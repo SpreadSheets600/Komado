@@ -1,5 +1,3 @@
-//! What only Android needs: the way in, and its own video player (Media3, in `android/`).
-
 use crate::core::Core;
 use crate::downloads;
 use crate::extensions::from_fastest;
@@ -44,9 +42,6 @@ fn android_main(app: android_activity::AndroidApp) {
     Application::with_platform(platform.into_rc())
         .with_assets(crate::assets::Assets)
         .run(move |cx| crate::start(core, cx));
-    // The activity is gone. GPUI keeps its platform for the life of the process, so the app would not
-    // open again in this one.
-    // SAFETY: nothing runs after it, and SQLite has committed every write.
     unsafe { _exit(0) }
 }
 
@@ -55,33 +50,24 @@ unsafe extern "C" {
 }
 
 enum Event {
-    At {
-        position: f64,
-        duration: f64,
-    },
+    At { position: f64, duration: f64 },
     Failed(String),
     Next,
     Previous,
-    /// Another server, or another of its videos.
     Server(usize),
     Video(usize),
-    /// Openings and endings of an entry, found while it plays.
     Parts(String, Vec<Chapter>),
-    /// How this title is played from now on.
     Choice(String, String),
     Closed,
 }
 
-/// Where the player on screen sends its events.
 static PLAYING: AtomicBool = AtomicBool::new(false);
 static PLAYER_EVENTS: Mutex<Option<mpsc::UnboundedSender<Event>>> = Mutex::new(None);
 
-/// Opens the player over the app, and follows it until it closes.
 pub fn play(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize) {
     let (tx, rx) = mpsc::unbounded();
     *PLAYER_EVENTS.lock().unwrap() = Some(tx);
     PLAYING.store(true, Ordering::Relaxed);
-    // Not GPUI's threads: those sleep while another activity is in front.
     std::thread::spawn(move || {
         let number = |name: &str| choice(&core, &work, name).and_then(|text| text.parse::<f64>().ok());
         let about = json!({
@@ -112,7 +98,6 @@ fn accent(core: &Core, work: &Work) -> String {
     format!("#{:02x}{:02x}{:02x}", byte(color.r), byte(color.g), byte(color.b))
 }
 
-/// An episode that can play, and what else there is of it.
 struct Opened {
     stream: Stream,
     server: usize,
@@ -153,7 +138,6 @@ async fn follow(
             None => Some(Box::pin(open(core.clone(), work.clone(), entry.clone()))),
         };
         let (mut done, mut prepared) = (false, false);
-        // Until another episode is asked for.
         let other = loop {
             let event = match opening.take() {
                 Some(task) => match futures::future::select(task, events.next()).await {
@@ -203,7 +187,6 @@ async fn follow(
                     }
                 }
                 Some(Event::At { .. }) => {}
-                // Sources often list several copies of an episode, not all of them alive.
                 Some(Event::Failed(error)) => match opened.take() {
                     Some(now) if now.at + 1 < now.videos.len() => {
                         opening = Some(Box::pin(pick(now.stream, now.server, now.videos, now.at + 1)));
@@ -257,7 +240,6 @@ async fn follow(
     }
 }
 
-/// Looks up the opening and the ending beside the video, which does not wait for them.
 fn find_parts(core: &Core, work: &Work, entry: &Entry) {
     let (core, work, entry) = (core.clone(), work.clone(), entry.clone());
     std::thread::spawn(move || {
@@ -299,43 +281,36 @@ async fn pick(stream: Stream, server: usize, videos: Vec<Video>, at: usize) -> R
     Ok(Opened { stream, server, videos, at, video })
 }
 
-/// Shows a notification of the system's own.
 pub fn notify(title: &str, body: &str) {
     if let Err(error) = tell(PHONE, "notify", &json!({ "title": title, "body": body }).to_string()) {
         log::warn!("a notification was not shown: {error}");
     }
 }
 
-/// Keeps the screen on, or lets it turn off again.
 pub fn stay_awake(on: bool) {
     if let Err(error) = tell(PHONE, "awake", if on { "1" } else { "" }) {
         log::warn!("the screen may turn off: {error}");
     }
 }
 
-/// Dark signs in the system's bars over a light app, and the other way around.
 pub fn system_bars(light: bool) {
     let signs = if light { StatusBarContentStyle::Dark } else { StatusBarContentStyle::Light };
     let style = SystemChromeStyle { status_bar_style: signs, ..Default::default() };
     gpui_mobile::set_system_chrome_with_navigation_bar_style(&style, signs);
 }
 
-/// Puts a copy of a picture where the gallery finds it.
 pub fn save_picture(path: &std::path::Path, name: &str) -> Result<()> {
     tell(PHONE, "save", &json!({ "path": path, "name": name }).to_string())
 }
 
-/// Shows a site until its check is passed.
 pub fn pass(check: &crate::host::Check) -> Result<()> {
     tell(PHONE, "check", &json!({ "url": check.url, "agent": check.agent }).to_string())
 }
 
-/// Moves a file to where downloads go.
 pub fn save_file(path: &std::path::Path, name: &str) -> Result<()> {
     tell(PHONE, "keep", &json!({ "path": path, "name": name }).to_string())
 }
 
-/// Keeps the app awake for a download, with a notification of what it is. None once all are done.
 pub fn downloading(now: Option<(&str, String)>) {
     let text = now.map(|(title, label)| json!({ "title": title, "body": label }).to_string());
     if let Err(error) = tell(PHONE, "downloading", &text.unwrap_or_default()) {
@@ -343,7 +318,6 @@ pub fn downloading(now: Option<(&str, String)>) {
     }
 }
 
-/// Whether what goes over the connection in use is paid for or counted. Not when nobody knows.
 pub fn is_metered() -> bool {
     let asked = mobile::with_env(|env| {
         let activity = mobile::activity(env)?;
@@ -371,12 +345,10 @@ pub fn is_metered() -> bool {
     })
 }
 
-/// Whether the player is over the app, or was a moment ago.
 pub fn is_playing() -> bool {
     PLAYING.load(Ordering::Relaxed)
 }
 
-/// Calls `tell` of one of the app's own classes.
 fn tell(class: &str, method: &'static str, message: &str) -> Result<()> {
     mobile::with_env(|env| {
         let player = mobile::find_app_class(env, class)?;
@@ -399,7 +371,6 @@ fn tell(class: &str, method: &'static str, message: &str) -> Result<()> {
     .map_err(|error| anyhow!(error))
 }
 
-/// `PlayerActivity.event`.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_spreadsheets600_komado_PlayerActivity_event<'a>(
     _env: jni::EnvUnowned<'a>,

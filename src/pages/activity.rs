@@ -12,7 +12,6 @@ use crate::updates;
 use gpui::{prelude::*, *};
 use std::sync::Arc;
 
-/// Enough to scroll through for a while.
 const LIMIT: usize = 400;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -30,7 +29,6 @@ enum Row {
     Bottom,
 }
 
-/// New episodes and chapters of the library, and what was opened when.
 pub struct Activity {
     part: Part,
     rows: Vec<Row>,
@@ -146,7 +144,6 @@ impl Activity {
     }
 
     fn bottom(&self, cx: &mut Context<Self>) -> Div {
-        // The top and the bottom only.
         if self.rows.len() > 2 {
             return div();
         }
@@ -171,7 +168,6 @@ impl Activity {
     }
 }
 
-/// One episode or chapter of a title: its cover, what it is, and when.
 fn line(
     ix: usize,
     work: &Work,
@@ -207,7 +203,6 @@ fn line(
         .child(div().flex_none().text_size(px(13.)).text_color(colors.muted).child(relative_time((at - now()).min(-1))))
 }
 
-/// Straight to the episode or chapter, if the list it is in is known.
 fn open(work: &Work, key: &str, window: &Window, cx: &mut App) {
     let entries = Core::get(cx).store.entries(&work.key).unwrap_or_default();
     let route = match entries.iter().position(|entry| entry.key() == key) {

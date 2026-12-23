@@ -13,10 +13,6 @@ import tachiyomi.core.common.util.lang.awaitSingle
 
 @Deprecated("Use Source interface directly", ReplaceWith("Source"))
 interface CatalogueSource : Source {
-
-    /**
-     * An ISO 639-1 compliant language code (two letters in lower case).
-     */
     @Deprecated("Use the language API instead", ReplaceWith("language"))
     override val lang: String
 
@@ -48,21 +44,9 @@ interface CatalogueSource : Source {
     @Suppress("DEPRECATION")
     override suspend fun getPageList(chapter: SChapter): List<Page> = fetchPageList(chapter).awaitSingle()
 
-    /**
-     * Returns an observable containing a page with a list of manga.
-     *
-     * @param page the page number to retrieve.
-     */
     @Deprecated("Use the suspend API instead", ReplaceWith("getPopularManga"))
     fun fetchPopularManga(page: Int): Observable<MangasPage> = throw UnsupportedOperationException()
 
-    /**
-     * Returns an observable containing a page with a list of manga.
-     *
-     * @param page the page number to retrieve.
-     * @param query the search query.
-     * @param filters the list of filters to apply.
-     */
     @Deprecated("Use the suspend API instead", ReplaceWith("getSearchManga"))
     fun fetchSearchManga(
         page: Int,
@@ -70,11 +54,6 @@ interface CatalogueSource : Source {
         filters: FilterList,
     ): Observable<MangasPage> = throw UnsupportedOperationException()
 
-    /**
-     * Returns an observable containing a page with a list of latest manga updates.
-     *
-     * @param page the page number to retrieve.
-     */
     @Deprecated("Use the suspend API instead", ReplaceWith("getLatestUpdates"))
     fun fetchLatestUpdates(page: Int): Observable<MangasPage> = throw UnsupportedOperationException()
 }

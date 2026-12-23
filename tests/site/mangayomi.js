@@ -1,4 +1,3 @@
-// A Mangayomi extension for the test site, using what real ones do: src/end_to_end.rs runs it.
 const mangayomiSources = [{ "name": "Script", "langs": ["en"] }];
 
 class DefaultExtension extends MProvider {

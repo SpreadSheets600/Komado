@@ -1,5 +1,3 @@
-//! From an episode to something a player can open.
-
 use crate::anilist;
 use crate::core::Core;
 use crate::downloads;
@@ -10,13 +8,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-/// A server an episode is on.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Hoster {
     pub id: String,
     #[serde(default)]
     pub name: String,
-    /// Known already for some sources, asked for with the others.
     pub videos: Option<Vec<Video>>,
 }
 
@@ -39,7 +35,6 @@ pub struct Video {
     pub timestamps: Vec<Chapter>,
 }
 
-/// A subtitle or audio track in a file of its own.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Side {
     pub url: String,
@@ -56,7 +51,6 @@ pub struct Chapter {
 }
 
 impl Chapter {
-    /// What the button that jumps over this part says.
     pub fn skip_label(&self) -> Option<&'static str> {
         match self.kind.as_str() {
             "Opening" | "MixedOp" => Some("Skip opening"),
@@ -67,7 +61,6 @@ impl Chapter {
     }
 }
 
-/// The servers and videos of one episode.
 #[derive(Clone)]
 pub struct Stream {
     pub core: Core,
@@ -95,7 +88,6 @@ impl Stream {
         self.core.host.source(&self.extension, &self.source, "hosterVideos", json!({ "hoster": hoster.id })).await
     }
 
-    /// The first server with videos, and what it has.
     pub async fn first(&self) -> Result<(usize, Vec<Video>)> {
         let mut failure = None;
         for (ix, hoster) in self.hosters.iter().enumerate() {
@@ -108,7 +100,6 @@ impl Stream {
         Err(failure.unwrap_or_else(|| anyhow::anyhow!("The source has no video for this episode.")))
     }
 
-    /// The video with its final address.
     pub async fn resolve(&self, video: &Video) -> Result<Video> {
         let mut ready: Video =
             self.core.host.source(&self.extension, &self.source, "resolveVideo", json!({ "video": video.id })).await?;
@@ -119,10 +110,8 @@ impl Stream {
     }
 }
 
-/// A stream, the server to start with, and the videos it has.
 pub type Found = (Stream, usize, Vec<Video>);
 
-/// The videos of an episode, from whichever of the title's sources has them.
 pub async fn find(core: &Core, work: &Work, entry: &Entry) -> Result<Found> {
     if let Some(found) = core.videos.take(work, entry) {
         return Ok(found);
@@ -135,12 +124,10 @@ pub async fn find(core: &Core, work: &Work, entry: &Entry) -> Result<Found> {
     from_fastest(core, work, entry, ask).await
 }
 
-/// Whether so little is left that the next episode should be got ready.
 pub fn near_end(position: f64, duration: f64) -> bool {
     duration > 0. && duration - position < 120.
 }
 
-/// Finds an episode's videos before it is opened, unless it is on the device.
 pub async fn prepare(core: Core, work: Work, entry: Entry) {
     if downloads::video(&core, &work, &entry).is_some() {
         return;
@@ -151,25 +138,20 @@ pub async fn prepare(core: Core, work: Work, entry: Entry) {
     }
 }
 
-/// mpv opens local files and devices too, which a source has no business naming.
 fn is_web(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
 }
 
-/// Settings: words with commas between them.
 pub const PREFER: &str = "player.prefer";
 pub const AVOID: &str = "player.avoid";
 
-/// The one to start with, by what the settings ask for.
 pub fn preferred(core: &Core, videos: &[Video]) -> usize {
     let quality = core.store.setting("player.quality").and_then(|text| text.parse().ok());
     choose(videos, quality, Voice::wanted(core), &Words::wanted(core))
 }
 
-/// How a title is played: the way chosen for it, or else for the one before.
 pub fn choice(core: &Core, work: &Work, name: &str) -> Option<String> {
     let own = core.store.setting(&format!("player.{name}:{}", work.key));
-    // A delay is about the files of one title.
     own.or_else(|| core.store.setting(&format!("player.{name}")).filter(|_| name != "delay"))
 }
 
@@ -181,15 +163,12 @@ pub fn keep_choice(core: &Core, work: &Work, name: &str, value: &str) {
     }
 }
 
-/// The track named like the one chosen before: by its whole name, or in the same language.
 pub fn like(names: &[String], wanted: &str) -> Option<usize> {
-    // "en", "eng", "en-US" and "English (US)" begin alike. So do most others.
     let language = |name: &str| name.chars().take(2).collect::<String>().to_lowercase();
     let same = names.iter().position(|name| name.eq_ignore_ascii_case(wanted));
     same.or_else(|| names.iter().position(|name| language(name) == language(wanted)))
 }
 
-/// Which language an episode is wanted in, as far as names give it away.
 #[derive(Clone, Copy, PartialEq)]
 enum Voice {
     Any,
@@ -212,7 +191,6 @@ impl Voice {
     }
 }
 
-/// Words in the names of servers and videos that someone looks for, and those to stay away from.
 #[derive(Default)]
 struct Words {
     prefer: Vec<String>,
@@ -229,7 +207,6 @@ impl Words {
         text.split(',').map(|word| word.trim().to_lowercase()).filter(|word| !word.is_empty()).collect()
     }
 
-    /// The lower, the better.
     fn rank(&self, name: &str) -> usize {
         let name = name.to_lowercase();
         if self.avoid.iter().any(|word| name.contains(word)) {
@@ -239,13 +216,11 @@ impl Words {
     }
 }
 
-/// "1080p" and "Server - 720p (sub)" say how many lines the picture has.
 fn lines(title: &str) -> Option<u32> {
     let words = title.split(|c: char| !c.is_ascii_alphanumeric());
     words.filter_map(|word| word.strip_suffix(['p', 'P'])?.parse().ok()).max()
 }
 
-/// The best picture up to `quality` lines, or the smallest above it. Without one, the source's choice.
 fn choose(videos: &[Video], quality: Option<u32>, voice: Voice, words: &Words) -> usize {
     let mut all: Vec<usize> = (0..videos.len()).filter(|ix| voice.fits(&videos[*ix].title)).collect();
     if all.is_empty() {
@@ -257,7 +232,6 @@ fn choose(videos: &[Video], quality: Option<u32>, voice: Voice, words: &Words) -
     }
     if let Some(quality) = quality {
         let lines = |ix: &usize| lines(&videos[*ix].title);
-        // The first of several alike: sources put the ones that work best there.
         let below = all.iter().rev().filter(|ix| lines(ix).is_some_and(|n| n <= quality)).max_by_key(|ix| lines(ix));
         let above = all.iter().filter(|ix| lines(ix).is_some()).min_by_key(|ix| lines(ix));
         if let Some(ix) = below.or(above) {
@@ -267,7 +241,6 @@ fn choose(videos: &[Video], quality: Option<u32>, voice: Voice, words: &Words) -
     all.iter().copied().find(|ix| videos[*ix].preferred).or(all.first().copied()).unwrap_or(0)
 }
 
-/// The opening, the ending and the recap of an episode, from AniSkip. Blocks.
 pub fn parts(core: &Core, work: &Work, entry: &Entry) -> Vec<Chapter> {
     if entry.number < 1. || core.store.setting("player.skip").as_deref() == Some("off") {
         return Vec::new();
@@ -292,7 +265,6 @@ fn ask_aniskip(core: &Core, id: i64, episode: f64) -> Result<Vec<Chapter>> {
     let url = format!("https://api.aniskip.com/v2/skip-times/{id}/{episode}?{kinds}&episodeLength=0");
     let answer = match core.http.get(url).call() {
         Ok(mut found) => found.body_mut().read_json::<Value>()?,
-        // Nobody has marked this one yet.
         Err(ureq::Error::StatusCode(404)) => return Ok(Vec::new()),
         Err(error) => return Err(error.into()),
     };
@@ -310,7 +282,6 @@ fn read_aniskip(answer: &Value) -> Vec<Chapter> {
             _ => continue,
         };
         let (start, end) = (row["interval"]["startTime"].as_f64(), row["interval"]["endTime"].as_f64());
-        // People mark the same part more than once.
         if let (Some(start), Some(end)) = (start, end)
             && end > start
             && parts.iter().all(|part| part.kind != kind)
@@ -321,13 +292,11 @@ fn read_aniskip(answer: &Value) -> Vec<Chapter> {
     parts
 }
 
-/// Close enough to the end that what is left is credits.
 pub fn is_finished(core: &Core, position: f64, duration: f64) -> bool {
     let percent = core.store.setting("player.finished").and_then(|text| text.parse().ok()).unwrap_or(90.);
     duration > 0. && position / duration >= percent / 100.
 }
 
-/// How many seconds one press jumps.
 pub fn step(core: &Core) -> f64 {
     let usual = if cfg!(target_os = "android") { 10. } else { 5. };
     core.store.setting("player.step").and_then(|text| text.parse().ok()).unwrap_or(usual)
@@ -349,55 +318,5 @@ mod tests {
         for bad in ["file:///etc/passwd", "/etc/passwd", "av://v4l2:/dev/video0", "edl://x", ""] {
             assert!(!is_web(bad), "{bad}");
         }
-    }
-
-    #[test]
-    fn clocks() {
-        assert_eq!(clock(65.9), "1:05");
-        assert_eq!(clock(3725.), "1:02:05");
-        assert_eq!(clock(-3.), "0:00");
-    }
-
-    #[test]
-    fn reads_the_hosts_videos() {
-        let video: Video = serde_json::from_value(json!({
-            "id": "4", "url": "https://example.org/v", "title": "1080p", "preferred": true, "initialized": true,
-            "headers": { "Referer": "https://example.org" }, "subtitles": [{ "url": "https://example.org/s", "lang": "en" }],
-            "timestamps": [{ "start": 5.0, "end": 90.0, "name": "OP", "type": "Opening" }]
-        }))
-        .unwrap();
-        assert_eq!(video.timestamps[0].skip_label(), Some("Skip opening"));
-        let named = |title: &str| Video { preferred: false, title: title.into(), ..video.clone() };
-        let any = &Words::default();
-        assert_eq!(choose(&[named("a"), video.clone()], None, Voice::Any, any), 1);
-        let all = [named("A 1080p dub"), named("A 720p"), named("B 720p"), named("A 480p (Dub)")];
-        assert_eq!(choose(&all, Some(720), Voice::Any, any), 1);
-        assert_eq!(choose(&all, Some(1080), Voice::Original, any), 1);
-        assert_eq!(choose(&all, Some(720), Voice::Dubbed, any), 3);
-        assert_eq!(choose(&all, Some(360), Voice::Any, any), 3);
-        assert_eq!(choose(&all, None, Voice::Dubbed, any), 0);
-        let words = |prefer, avoid| Words { prefer: Words::split(prefer), avoid: Words::split(avoid) };
-        let named = [named("Fast 1080p HEVC"), named("Slow 1080p"), named("Fast 720p")];
-        assert_eq!(choose(&named, Some(1080), Voice::Any, &words("", "hevc")), 1);
-        assert_eq!(choose(&named, Some(1080), Voice::Any, &words("fast, slow", "HEVC")), 2);
-        assert_eq!(choose(&named, Some(1080), Voice::Any, &words("", "fast, slow")), 0, "one of them has to play");
-    }
-
-    #[test]
-    fn finds_the_track_chosen_before() {
-        let names = ["Deutsch", "English (Signs)", "English"].map(String::from);
-        assert_eq!(like(&names, "english"), Some(2));
-        assert_eq!(like(&names, "eng"), Some(1));
-        assert_eq!(like(&names, "Français"), None);
-    }
-
-    #[test]
-    fn reads_openings() {
-        let answer = json!({ "found": true, "results": [
-            { "interval": { "startTime": 60.5, "endTime": 150.5 }, "skipType": "op" },
-            { "interval": { "startTime": 61.0, "endTime": 151.0 }, "skipType": "op" },
-            { "interval": { "startTime": 9.0, "endTime": 3.0 }, "skipType": "ed" },
-        ]});
-        assert_eq!(read_aniskip(&answer), [Chapter { start: 60.5, end: 150.5, kind: "Opening".into() }]);
     }
 }

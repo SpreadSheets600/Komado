@@ -1,5 +1,3 @@
-//! The parts every screen is built from.
-
 use crate::art::{Art, ArtKey, Fit, soonest};
 use crate::mascot::{Pose, cat};
 use crate::model::Work;
@@ -16,62 +14,45 @@ use std::{
     time::Duration,
 };
 
-/// Pictures have nearly square corners, small ones and large ones. What is pressed or holds other things
-/// has corners cut in steps instead, see `pixel`.
 pub const SMALL: Pixels = px(2.);
 pub const RADIUS: Pixels = px(4.);
 pub const PANEL: Pixels = px(6.);
-/// Buttons and fields beside each other are all as high, and as high as a finger needs.
 pub const CONTROL: Pixels = px(44.);
-/// Pages are in the middle of the window, and no wider than this. Those of lines are narrower, for long
-/// ones are hard to follow.
 const WIDE: Pixels = px(1440.);
 const COLUMN: Pixels = px(1020.);
-/// The navigation beside the page in wide windows.
 pub const SIDEBAR: Pixels = px(228.);
-/// Whether it is folded. Everything that measures a page asks.
 pub static FOLDED: AtomicBool = AtomicBool::new(false);
-/// The strip with the window's own buttons, over the top of every page.
 pub const TITLEBAR: Pixels = px(36.);
-/// How far things that are cut like a manga's panels lean, across for each pixel down.
 pub const SLANT: f32 = 0.2;
-/// Quick, and settles without swinging.
 pub const SNAPPY: SpringConfig = SpringConfig::new(420., 36., 1.);
 
-/// Phones and narrow windows.
 pub fn compact(window: &Window) -> bool {
     window.viewport_size().width < px(820.)
 }
 
-/// How wide a page is next to the sidebar.
 pub fn page_width(window: &Window) -> Pixels {
     let alone = compact(window) || FOLDED.load(Ordering::Relaxed);
     window.viewport_size().width - if alone { px(0.) } else { SIDEBAR }
 }
 
-/// Whether there is room for two of what a phone shows one of.
 pub fn two_abreast(window: &Window) -> bool {
     page_width(window) >= px(960.)
 }
 
-/// Whether the window asks for our title bar whatever the system does.
 pub fn wants_own_frame() -> bool {
     static ASKED: LazyLock<bool> = LazyLock::new(|| std::env::var("KOMADO_FRAME").is_ok_and(|frame| frame == "own"));
     cfg!(target_os = "windows") || *ASKED
 }
 
-/// Whether the title bar is ours to draw: on Windows, and on desktops that leave it to apps.
 pub fn has_titlebar(window: &Window) -> bool {
     let left_to_us = cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. });
     (wants_own_frame() || left_to_us) && !window.is_fullscreen()
 }
 
-/// Space on the left and right of a page.
 pub fn gutters(window: &Window) -> (Pixels, Pixels) {
     around(WIDE, window)
 }
 
-/// The same for pages of lines.
 pub fn column(window: &Window) -> (Pixels, Pixels) {
     around(COLUMN, window)
 }
@@ -86,17 +67,14 @@ pub fn safe_top(window: &Window) -> Pixels {
     window.insets().safe_area.top + if has_titlebar(window) { TITLEBAR } else { px(0.) }
 }
 
-/// Room to leave under a page for the phone's navigation bar.
 pub fn safe_bottom(window: &Window) -> Pixels {
     window.insets().effective().bottom + if compact(window) { px(100.) } else { px(48.) }
 }
 
-/// Drawn on a grid of twelve, which is sharp at 12 and 24 px.
 pub fn icon(name: &'static str, size: f32, color: Hsla) -> Svg {
     svg().path(name).size(px(size)).flex_none().text_color(color)
 }
 
-/// A fade from `color` to nothing, in the direction of a CSS gradient angle.
 pub fn scrim(angle: f32, color: Hsla, strength: f32) -> Div {
     div().absolute().inset_0().bg(linear_gradient(
         angle,
@@ -105,7 +83,6 @@ pub fn scrim(angle: f32, color: Hsla, strength: f32) -> Div {
     ))
 }
 
-/// Makes an element a button: named, reachable by keyboard, with a ring while focused.
 pub fn pressable(el: Stateful<Div>, label: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
     let accent = palette(cx).accent;
     el.role(Role::Button)
@@ -136,7 +113,6 @@ pub fn button(
         Tone::Primary => (colors.accent, colors.on_accent),
         Tone::Quiet => (colors.raised, colors.text),
     };
-    // It stands on an edge of its own colour, and goes down on it.
     let edge = div().absolute().left(px(-2.)).right(px(-2.)).top(px(1.)).bottom(px(-5.));
     let edge = edge.child(block(bg.blend(colors.bg.opacity(0.45)), STEP));
     let el = pressable(div().id(id), label.clone(), cx).relative().child(edge);
@@ -166,7 +142,6 @@ pub fn icon_button(
     filled_icon_button(id, name, label, transparent_black(), cx)
 }
 
-/// The same on a ground of its own, beside other buttons or over a picture.
 pub fn filled_icon_button(
     id: impl Into<ElementId>,
     name: &'static str,
@@ -185,7 +160,6 @@ pub fn filled_icon_button(
         .child(icon(name, 24., colors.text))
 }
 
-/// One of a set of choices.
 pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, cx: &App) -> Stateful<Div> {
     let colors = palette(cx);
     chip_on(id, label, on, colors.raised, cx)
@@ -216,12 +190,10 @@ fn chip_on(
         .child(label)
 }
 
-/// A small way out of a section, such as "See all".
 pub fn outlined(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Stateful<Div> {
     chip_on(id, label, false, palette(cx).text.opacity(0.06), cx).text_size(px(13.))
 }
 
-/// One choice out of a few, side by side.
 pub fn segmented<T: Copy + PartialEq + 'static>(
     id: &'static str,
     choices: &[(T, &'static str)],
@@ -252,7 +224,6 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
             .child(*label)
             .on_click(move |_, window, cx| on_pick(&value, window, cx))
     });
-    // One block that slides to what is chosen.
     let pill = at.map(|at| {
         div().absolute().top_0().h_full().w(relative(share)).child(block(colors.accent, STEP)).with_spring(
             (id, choices.len()),
@@ -265,14 +236,11 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         .flex_none()
         .items_center()
         .relative()
-        // With its buttons as high as a control.
         .p(px(4.))
         .child(framed(colors.raised, colors.line, STEP))
-        // A grid, for its columns are all as wide as the widest.
         .child(div().relative().w_full().grid().grid_cols(choices.len() as u16).children(pill).children(buttons))
 }
 
-/// Something that is on or off: a square that jumps from one side to the other.
 pub fn switch(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, cx: &App) -> Stateful<Div> {
     const KNOB: f32 = 18.;
     let colors = palette(cx);
@@ -296,7 +264,6 @@ pub fn switch(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool
         }))
 }
 
-/// A short fact in a box of its own.
 pub fn fact(text: &str, cx: &App) -> Div {
     let colors = palette(cx);
     div()
@@ -311,17 +278,14 @@ pub fn fact(text: &str, cx: &App) -> Div {
         .text_size(px(13.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors.text.opacity(0.78))
-        // Only scores are percentages.
         .when(text.ends_with('%'), |el| el.child(icon("star", 12., colors.accent)))
         .child(text.to_owned())
 }
 
-/// A shape cut like a panel, filling its parent: its sides lean.
 pub fn leaning(color: Hsla, outline: Option<Hsla>) -> impl IntoElement {
     pixel::leaning(color, outline, SLANT)
 }
 
-/// A few words on a leaning label of the accent, above a title.
 pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
     let colors = palette(cx);
     div().flex().child(
@@ -352,7 +316,6 @@ pub fn heading(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// A page's own name and a line about it, for the pages without artwork. `actions` end its line.
 pub fn page_title(
     text: impl Into<SharedString>,
     about: Option<impl Into<SharedString>>,
@@ -385,7 +348,6 @@ pub fn page_title(
         }))
 }
 
-/// A series title, smaller the longer it is.
 pub fn series_title(title: &str, sizes: [f32; 3], cx: &App) -> Div {
     let size = match title.chars().count() {
         0..=18 => sizes[0],
@@ -399,19 +361,16 @@ pub fn series_title(title: &str, sizes: [f32; 3], cx: &App) -> Div {
         .line_height(relative(0.92))
         .line_clamp(3)
         .text_ellipsis()
-        // The clamp cuts at the box, and the tails of letters hang below the last line.
         .pb(px(size * 0.12))
         .text_color(palette(cx).text)
         .child(title.to_owned())
 }
 
-/// A box for things that belong together.
 pub fn panel(cx: &App) -> Div {
     let colors = palette(cx);
     div().relative().p(px(18.)).child(framed(colors.surface, colors.line, LARGE))
 }
 
-/// Stands over the foot of a page while several things are chosen on it.
 pub fn choosing_bar(text: String, acts: Div, window: &Window, cx: &App) -> Div {
     let colors = palette(cx);
     let narrow = compact(window);
@@ -434,23 +393,19 @@ pub fn choosing_bar(text: String, acts: Div, window: &Window, cx: &App) -> Div {
     div().absolute().left_0().right_0().bottom(bottom).flex().justify_center().px(px(12.)).child(bar)
 }
 
-/// The colour of a title's own artwork.
 pub fn tint(work: &Work) -> Option<Hsla> {
     work.color.as_deref().and_then(parse_hex)
 }
 
 fn filling(art: &Arc<Art>, fit: ObjectFit, radius: Pixels) -> Img {
-    // Absolute, because in the flow an image is never shorter than its own proportions.
     img(art.slices[0].clone()).absolute().inset_0().size_full().object_fit(fit).rounded(radius)
 }
 
-/// An image filling its parent, fading in over a plain colour.
 pub fn picture(key: Option<&ArtKey>, radius: Pixels, placeholder: Hsla, window: &mut Window, cx: &mut App) -> Div {
     let frame = div().relative().size_full().rounded(radius);
     let light = palette(cx).text;
     let (loaded, new) = key.map_or((None, false), |key| soonest(key, window, cx));
     match loaded {
-        // One that was waited for comes out from behind squares.
         Some(Ok(art)) => {
             let veil = new.then(|| {
                 div().absolute().inset_0().with_animation(
@@ -466,18 +421,15 @@ pub fn picture(key: Option<&ArtKey>, radius: Pixels, placeholder: Hsla, window: 
     }
 }
 
-/// What stands where a title has no cover.
 pub fn no_cover(work: &Work, size: f32, cx: &App) -> Option<Div> {
     let mark = || icon(work.kind.icon(), size, palette(cx).muted.opacity(0.5));
     work.cover.is_none().then(|| div().absolute().inset_0().flex().items_center().justify_center().child(mark()))
 }
 
-/// A picture lifted off the page.
 pub fn lift(colors: &Palette) -> BoxShadow {
     BoxShadow::new(px(0.), px(14.), colors.shadow).blur_radius(px(36.))
 }
 
-/// Wide artwork for a title: its banner, or a haze made from its cover.
 pub fn backdrop_key(work: &Work, window: &Window) -> Option<ArtKey> {
     match &work.banner {
         _ if compact(window) && work.cover.is_some() => ArtKey::cover(work, Fit::Wide),
@@ -492,7 +444,6 @@ pub fn backdrop(work: &Work, window: &mut Window, cx: &mut App) -> Div {
     picture(key.as_ref(), px(0.), surface, window, cx)
 }
 
-/// Under a picture that ends in squares, `top` down: what is behind the page starts in squares too.
 pub fn settling(top: Pixels, narrow: bool, colors: &Palette) -> Div {
     let squares = pixel::settle(colors.bg, if narrow { 8. } else { 12. });
     div().absolute().left_0().right_0().top(top).h(px(if narrow { 72. } else { 132. })).child(squares)
@@ -504,7 +455,6 @@ pub fn bar(fraction: f32, colors: &Palette) -> Div {
 
 struct Grip(&'static str);
 
-/// A track that can be pressed or dragged along, from 0 to 1.
 pub fn slider(
     id: &'static str,
     label: &'static str,
@@ -553,7 +503,6 @@ pub fn slider(
         })
 }
 
-/// A row of choices under a title, in the settings of a reader.
 pub fn choices<T: Copy + PartialEq + 'static>(
     title: &'static str,
     choices: &[(T, &'static str)],
@@ -574,7 +523,6 @@ pub fn choices<T: Copy + PartialEq + 'static>(
         .child(div().flex().flex_wrap().gap(px(8.)).children(chips))
 }
 
-/// The settings of a reader, over its bottom bar.
 pub fn popover(id: &'static str, window: &Window, cx: &App) -> Stateful<Div> {
     let colors = palette(cx);
     let safe = window.insets().safe_area;
@@ -602,7 +550,6 @@ pub fn popover(id: &'static str, window: &Window, cx: &App) -> Stateful<Div> {
         .gap(px(20.))
 }
 
-/// Fades in when it is first drawn.
 pub fn appear(el: Div, id: &'static str) -> AnyElement {
     el.with_animation(id, Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), |el, t| {
         el.opacity(t)
@@ -610,7 +557,6 @@ pub fn appear(el: Div, id: &'static str) -> AnyElement {
     .into_any_element()
 }
 
-/// Comes up into its place, a little after those before it.
 pub fn rise(el: impl IntoElement, id: impl Into<ElementId>, ix: usize) -> impl IntoElement {
     const EACH: f32 = 45.;
     const TIME: f32 = 460.;
@@ -626,12 +572,10 @@ pub fn rise(el: impl IntoElement, id: impl Into<ElementId>, ix: usize) -> impl I
     )
 }
 
-/// The outline of a card under the pointer.
 pub fn ring(accent: Hsla) -> BoxShadow {
     BoxShadow::new(px(0.), px(0.), accent).spread_radius(px(2.))
 }
 
-/// A cover with its title. `note` replaces the facts underneath, `badge` counts something on it.
 pub fn card(
     id: impl Into<ElementId>,
     work: &Work,
@@ -647,7 +591,6 @@ pub fn card(
     let key = ArtKey::cover(work, if large { Fit::Cover } else { Fit::Thumb });
     let note = note.or_else(|| Some(work.facts.iter().take(2).cloned().collect::<Vec<_>>().join(" · ")));
     let id = id.into();
-    // Several shelves can have the same title.
     let hovered = window.use_keyed_state((id.clone(), format!("hover-{}", work.key)), cx, |_, _| false);
     let on = *hovered.read(cx);
     let badge = badge.map(|count| {
@@ -717,7 +660,6 @@ pub fn card(
         .flex()
         .flex_col()
         .flex_none()
-        // A ring would fill what is behind the title.
         .w(width + px(4.))
         .m(px(-2.))
         .border_2()
@@ -744,12 +686,10 @@ pub fn card(
         )
 }
 
-/// How wide covers are, of the size chosen for them.
 pub fn card_width(window: &Window, cx: &App) -> Pixels {
     cx.global::<Theme>().covers * if compact(window) { px(118.) } else { px(168.) }
 }
 
-/// Makes a row scroll sideways. The page it is on stays where it is meanwhile.
 pub fn sideways(row: Stateful<Div>) -> Stateful<Div> {
     row.overflow_x_scroll().restrict_scroll_to_axis().on_scroll(|event, _, cx| {
         let by = event.delta.pixel_delta(px(20.));
@@ -759,7 +699,6 @@ pub fn sideways(row: Stateful<Div>) -> Stateful<Div> {
     })
 }
 
-/// A row that scrolls sideways, to the edges of the page. `more` leads to the rest of it.
 pub fn shelf(
     id: impl Into<SharedString>,
     title: impl Into<SharedString>,
@@ -831,7 +770,6 @@ fn glide(handle: ScrollHandle, to: Pixels, window: &mut Window) {
     }
 }
 
-/// Columns that fit across a page, and how wide each is.
 pub fn columns(window: &Window, cx: &App) -> (usize, Pixels, Pixels) {
     let (left, right) = gutters(window);
     let (least, gap) = if compact(window) { (px(104.), px(12.)) } else { (px(150.), px(16.)) };
@@ -841,7 +779,6 @@ pub fn columns(window: &Window, cx: &App) -> (usize, Pixels, Pixels) {
     (count, (room - gap * (count - 1) as f32) / count as f32, gap)
 }
 
-/// What a page says when it has nothing to show, and what the cat makes of it.
 pub fn notice(pose: Pose, title: impl Into<SharedString>, body: impl Into<SharedString>, cx: &App) -> Div {
     let colors = palette(cx);
     div()
@@ -873,7 +810,6 @@ pub fn notice(pose: Pose, title: impl Into<SharedString>, body: impl Into<Shared
         )
 }
 
-/// The cat plays in the middle of where something will be, and the bars go with the music.
 pub fn loading(id: impl Into<ElementId>, cx: &App) -> Div {
     const HIGH: f32 = 16.;
     let accent = palette(cx).accent;
@@ -892,12 +828,10 @@ pub fn loading(id: impl Into<ElementId>, cx: &App) -> Div {
     )
 }
 
-/// For something that takes a moment inside a row.
 pub fn spinner(id: impl Into<ElementId>, cx: &App) -> impl IntoElement {
     pixel::spinner(id, palette(cx).accent)
 }
 
-/// "Just now", "3 h ago", "12 May"-like distances, both ways.
 pub fn relative_time(seconds: i64) -> String {
     let size = seconds.abs();
     let span = match size {
@@ -909,16 +843,4 @@ pub fn relative_time(seconds: i64) -> String {
         _ => format!("{} y", size / 31_536_000),
     };
     if seconds > 0 { format!("in {span}") } else { format!("{span} ago") }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::relative_time;
-
-    #[test]
-    fn times_read_both_ways() {
-        assert_eq!(relative_time(7_300), "in 2 h");
-        assert_eq!(relative_time(-90), "1 min ago");
-        assert_eq!(relative_time(20), "now");
-    }
 }

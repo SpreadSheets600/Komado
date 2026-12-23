@@ -24,14 +24,7 @@ import java.util.Date
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-// The web view extensions open (Keiyoushi's runWebView: Comix and others)
-// on computers: Chromium through JetBrains' JCEF, as Suwayomi does. Its
-// native part (about 250 MB) comes with a JetBrains Runtime release and is
-// downloaded the first time a source asks for a web view, checked against
-// JetBrains' published SHA-512, and kept in <root>/web-view. Until it is
-// ready, a source that needs it says so and works once it is.
 object CefRuntime {
-    // The release whose native JCEF matches the jcef jar (libs.versions.toml).
     private const val JBR = "25.0.4"
     private const val BUILD = "b508.27"
 
@@ -59,8 +52,6 @@ object CefRuntime {
     private var state: State = State.Idle
     private val lock = Any()
 
-    // What WebView(context) gets: the real web view once it runs, until then
-    // one that explains (and the download starts).
     fun providerFor(view: WebView): WebViewProvider {
         if (installed()) {
             start()
@@ -94,7 +85,6 @@ object CefRuntime {
         }
     }
 
-    // In the background; providerFor says how far it got.
     private fun download() {
         synchronized(lock) {
             if (state is State.Downloading || state == State.Starting) return
@@ -153,14 +143,11 @@ object CefRuntime {
         install(archive, work)
     }
 
-    // A JetBrains Runtime archive with JCEF, unpacked into place (tests pass
-    // one already downloaded).
     internal fun install(
         archive: File,
         work: File = File(dir.parentFile, "web-view.part").apply { deleteRecursively(); mkdirs() },
     ) {
         val (os, _) = platform()
-        // tar is part of Windows 10 and later, macOS and Linux.
         val unpacked = File(work, "unpacked").apply { mkdirs() }
         val tar = ProcessBuilder("tar", "-xzf", archive.absolutePath, "-C", unpacked.absolutePath).redirectErrorStream(true).start()
         val log = tar.inputStream.bufferedReader().readText()
@@ -169,8 +156,6 @@ object CefRuntime {
         val top = unpacked.listFiles()!!.single { it.isDirectory }
         dir.deleteRecursively()
         dir.mkdirs()
-        // What JCefAppConfig.getInstance(dir) reads: Linux and Windows the
-        // runtime's lib (bin on Windows) folder; macOS lib and Frameworks.
         when (os) {
             "osx" -> {
                 val contents = File(top, "Contents")
@@ -187,7 +172,6 @@ object CefRuntime {
         marker.writeText("$JBR-$BUILD\n")
     }
 
-    // Once per process (CefApp cannot start twice); a few seconds.
     private fun start() {
         synchronized(lock) {
             if (state == State.Ready || state is State.Failed) return
@@ -212,7 +196,6 @@ object CefRuntime {
                         appArgsAsList.addAll(
                             listOf(
                                 "--disable-gpu",
-                                // Drawn into memory, never into a window.
                                 "--off-screen-rendering-enabled",
                                 "--disable-dev-shm-usage",
                                 "--change-stack-guard-on-fork=disable",
@@ -225,8 +208,6 @@ object CefRuntime {
                             log_severity = CefSettings.LogSeverity.LOGSEVERITY_WARNING
                         }
                     }
-                // As CefApp does inside, but here, so a failure is an
-                // exception rather than a browser that never comes.
                 val os = System.getProperty("os.name").lowercase()
                 when {
                     os.startsWith("windows") -> {
@@ -244,8 +225,6 @@ object CefRuntime {
             }
         CefHelper.cefApp.value = Result.success(app)
         runBlocking { withTimeout(60_000) { CefHelper.waitForInit().first() } }
-        // The host's cookies (browser checks passed in SCANCORE, sign-ins)
-        // in each new web view, as Suwayomi does.
         KcefWebViewProvider.initHandler =
             object : KcefWebViewProvider.InitBrowserHandler {
                 override fun init(provider: KcefWebViewProvider) {

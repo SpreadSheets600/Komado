@@ -11,14 +11,12 @@ use crate::theme::{DISPLAY, palette};
 use crate::ui::*;
 use gpui::{prelude::*, *};
 
-/// Nothing was added, and this was not left before.
 pub fn is_new(core: &Core) -> bool {
     core.store.setting("welcomed").is_none()
         && core.store.extensions().is_ok_and(|extensions| extensions.is_empty())
         && core.store.library().is_ok_and(|library| library.is_empty())
 }
 
-/// The first screen of someone new: how the app looks, and where its titles come from.
 pub struct Welcome {
     home: Entity<Home>,
     _loaded: Subscription,
@@ -29,7 +27,6 @@ impl Welcome {
         Self { _loaded: cx.observe(&home, |_, _, cx| cx.notify()), home }
     }
 
-    /// Columns of covers, each a little further down than the one before.
     fn wall(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let covers = self.home.read(cx).covers();
         let view = window.viewport_size();
@@ -55,7 +52,6 @@ impl Welcome {
     }
 }
 
-/// Leaves for good.
 fn leave(tab: Tab, window: &Window, cx: &mut App) {
     if let Err(error) = Core::get(cx).store.set_setting("welcomed", "1") {
         log::error!("leaving the first screen: {error}");
@@ -95,7 +91,6 @@ impl Render for Welcome {
             .child(wall.opacity(if narrow { 0.5 } else { 0.9 }))
             .when(narrow, |el| el.child(scrim(0., colors.bg, 1.)).child(scrim(0., colors.bg, 1.).top(relative(0.12))))
             .when(!narrow, |el| {
-                // Past the text, where the covers start.
                 el.child(scrim(90., colors.bg, 1.).left(relative(0.4)).right(relative(0.1)))
                     .child(div().absolute().top_0().left_0().bottom_0().w(relative(0.4)).bg(colors.bg))
             })

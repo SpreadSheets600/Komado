@@ -1,4 +1,3 @@
-// Comics from MangaDex, through the API it has for apps like this one: https://api.mangadex.org/docs
 const API = "https://api.mangadex.org";
 const PER_PAGE = 24;
 const CHAPTERS = 500;
@@ -18,7 +17,6 @@ class DefaultExtension extends MProvider {
         return { "User-Agent": "Komado" };
     }
 
-    // Languages as MangaDex has them. Spanish and Chinese are each there twice.
     get languages() {
         const own = this.source.lang.toLowerCase();
         const more = { es: ["es-la"], zh: ["zh-hk"] }[own] ?? [];

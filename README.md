@@ -9,7 +9,7 @@
 
 | | |
 | --- | --- |
-| ![A title](assets/readme/title.webp) | ![The library](assets/readme/library.webp) |
+| ![A title at random](assets/readme/surprise.webp) | ![The library](assets/readme/library.webp) |
 
 ## What it does
 

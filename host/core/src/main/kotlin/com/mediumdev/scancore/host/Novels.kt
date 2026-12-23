@@ -49,8 +49,6 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 
-// LNReader's plugins: one compiled JavaScript file each. The app saves it as
-// it does Mangayomi's, below a line with its entry in the repository's index.
 internal object Novels {
     fun load(
         entry: JsonObject,
@@ -62,7 +60,6 @@ private class NovelPlugin(
     entry: JsonObject,
     private val code: String,
 ) {
-    // LNReader's are words; the app and the names of settings want numbers.
     val id: Long =
         MessageDigest.getInstance("SHA-256").digest("lnreader/${entry.string("id")}".toByteArray())
             .take(8).fold(0L) { id, byte -> (id shl 8) or (byte.toLong() and 0xff) } and Long.MAX_VALUE
@@ -74,7 +71,6 @@ private class NovelPlugin(
         value: JsonElement,
     ) = saved.edit().putString(key, buildJsonObject { put("value", value) }.toString()).apply()
 
-    // One of __novels' functions. Every call starts the plugin anew.
     suspend fun call(
         method: String,
         vararg arguments: JsonElement,
@@ -85,7 +81,6 @@ private class NovelPlugin(
         var failure: IOException? = null
         val engine = QuickJs.create(Dispatchers.IO)
         try {
-            // Under the stack of the threads it runs on, so runaway recursion is an error and not a crash.
             engine.maxStackSize = 512 * 1024
             engine.function("__host") {
                 val request = Json.parseToJsonElement(it[0] as String).jsonArray
@@ -93,7 +88,6 @@ private class NovelPlugin(
                 host(request, bodies).toString()
             }
             engine.function("__answer") { answer.complete(Json.parseToJsonElement(it[0] as String)) }
-            // True when the time is up, false when it was stopped.
             engine.asyncFunction("__wait") {
                 val stopped = CompletableDeferred<Unit>()
                 waits[(it[0] as Number).toLong()] = stopped
@@ -126,7 +120,6 @@ private class NovelPlugin(
             val result =
                 supervisorScope {
                     val running = async { engine.evaluate<Any?>(script, "$name.js", false) }
-                    // Whatever the plugin leaves running (a request's time limit) is not waited for.
                     select {
                         answer.onAwait { it }
                         running.onAwait { if (answer.isCompleted) answer.await() else throw HostError("$name gave no answer.", 502) }
@@ -186,7 +179,6 @@ private class NovelPlugin(
     ): JsonObject {
         val (id, url, method, headers, kind) = request
         val builder = Request.Builder().url(url.jsonPrimitive.content)
-        // OkHttp only undoes the compression it asked for itself.
         val sent = headers.jsonObject.mapValues { it.value.jsonPrimitive.content }.filterKeys { it != "accept-encoding" }
         for ((name, value) in sent) builder.header(name, value)
         val verb = method.jsonPrimitive.content
@@ -224,7 +216,6 @@ private class NovelPlugin(
         }
 
     private companion object {
-        // Compiled once: the libraries are long.
         val runtime: List<ByteArray> by lazy {
             QuickJs.create(Dispatchers.IO).use { engine ->
                 listOf("bridge.js", "vendor.js", "runtime.js").map { name ->
@@ -248,7 +239,6 @@ private class NovelSource(
     override val baseUrl = entry.string("site").trimEnd('/')
     override val supportsLatest = true
 
-    // Only pictures are asked for with these: plugins send their own with the rest.
     override fun headersBuilder() =
         super.headersBuilder().set("Referer", "$baseUrl/").apply {
             val own = runCatching { runBlocking { plugin.call("images") }.jsonObject }.getOrNull().orEmpty()
@@ -271,7 +261,6 @@ private class NovelSource(
         filters: FilterList,
     ) = search(page, query, JsonArray(emptyList()))
 
-    // Filters shape a plugin's lists, not its search.
     override suspend fun search(
         page: Int,
         query: String,
@@ -288,7 +277,6 @@ private class NovelSource(
         filters: JsonArray,
     ) = found(plugin.call("list", JsonPrimitive(page), JsonPrimitive(latest), filters))
 
-    // Plugins do not say whether there is more: an empty page is the end.
     private fun found(answer: JsonElement): MangasPage {
         val novels = (answer as? JsonArray).orEmpty().mapNotNull(::novel)
         return MangasPage(novels, novels.isNotEmpty())
@@ -339,7 +327,6 @@ private class NovelSource(
                     date_upload = row.text("uploaded")?.toDoubleOrNull()?.toLong() ?: 0
                 }
             }
-        // The app has the newest first, as Mihon's sources do.
         return SMangaUpdate(details, list.reversed())
     }
 

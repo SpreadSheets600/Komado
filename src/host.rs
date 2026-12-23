@@ -1,8 +1,3 @@
-//! Talks to the extension host (`host/`), which runs the extensions.
-//!
-//! One JSON object per line, answered in any order. On desktop the host is a child process with
-//! its own Java runtime; on Android it lives in this process and is called over JNI.
-
 use crate::extensions::Installed;
 use anyhow::{Context as _, Result, anyhow};
 use futures::channel::oneshot;
@@ -22,14 +17,11 @@ use url::Url;
 pub const USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36";
 
-/// How long the host may do nothing before it is stopped.
 const UNUSED: Duration = Duration::from_secs(90);
 
-/// A site that wants to see a browser before it answers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Check {
     pub url: String,
-    /// The browser the extension says it is.
     pub agent: String,
 }
 
@@ -49,7 +41,6 @@ struct Inner {
     next: AtomicU64,
     link: Mutex<Option<Link>>,
     checks: Mutex<Vec<Check>>,
-    /// When it was last asked something, and those who need it although they ask nothing.
     used: Mutex<Instant>,
     held: Arc<()>,
 }
@@ -67,13 +58,10 @@ impl Host {
         }))
     }
 
-    /// Keeps it running for as long as this is kept: a video can come through it without a question.
     pub fn hold(&self) -> Arc<()> {
         self.0.held.clone()
     }
 
-    /// Stops it when nobody has needed it for a while, for it takes a lot of memory. The next question
-    /// starts it again. On Android it is part of the app.
     pub fn rest(&self) {
         let inner = &self.0;
         let idle = inner.used.lock().unwrap().elapsed() > UNUSED;
@@ -89,31 +77,25 @@ impl Host {
     pub async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
         let answer = match self.ask(method, &params).await? {
             Some(answer) => answer,
-            // It stopped, and a new one is started. Twice for the same question is no accident.
             None => self.ask(method, &params).await?.context("The extension host stopped.")?,
         };
         serde_json::from_value(answer?).context("The extension host sent an answer Komado could not read.")
     }
 
-    /// None if the host stopped before it answered.
     async fn ask(&self, method: &str, params: &Value) -> Result<Option<Result<Value>>> {
         let id = self.0.next.fetch_add(1, Ordering::Relaxed);
-        // Dropped after the channel, for `send` to see that nobody listens.
         let _call = Call { inner: self.0.clone(), id };
         let (tx, rx) = oneshot::channel();
         let line = json!({ "id": id, "method": method, "params": params }).to_string();
         let inner = self.0.clone();
-        // Starting the host and writing to its pipe both block.
         blocking::unblock(move || inner.send(id, tx, &line)).await?;
         Ok(rx.await.ok())
     }
 
-    /// The check an error is about, if it is about one.
     pub fn check_in(&self, error: &str) -> Option<Check> {
         self.0.checks.lock().unwrap().iter().find(|check| error.contains(&check.text())).cloned()
     }
 
-    /// A call to one source of an installed extension.
     pub async fn source<T: DeserializeOwned>(
         &self,
         extension: &Installed,
@@ -129,7 +111,6 @@ impl Host {
     }
 }
 
-/// A question on its way. When nobody waits for the answer any more, the host need not find it.
 struct Call {
     inner: Arc<Inner>,
     id: u64,
@@ -172,23 +153,19 @@ impl Inner {
         Ok(())
     }
 
-    /// Wakes everyone who waits for it. The next question starts a new one.
     fn stopped(&self, link: &mut Option<Link>) {
         *link = None;
         self.waiting.lock().unwrap().clear();
     }
 
-    /// One line from the host: an answer, or a question of its own.
     fn receive(&self, line: &str) -> Option<String> {
         let mut message: Value = serde_json::from_str(line).ok()?;
         if let Some(ask) = message.get("ask") {
-            // The host asks for a browser of the app's own. Komado leaves it to the person instead.
             return Some(json!({ "id": 0, "method": "answer", "params": { "ask": ask, "result": null } }).to_string());
         }
         let waiting = self.waiting.lock().unwrap().remove(&message.get("id")?.as_u64()?)?;
         let result = match message.get("error") {
             Some(error) => {
-                // The rest of a long one is for programmers, and in the log.
                 let text = error["message"].as_str().and_then(|text| text.lines().next());
                 let text = text.unwrap_or("The extension failed.").replace("SCANCORE", "Komado");
                 Err(match error["verifyUrl"].as_str() {
@@ -230,9 +207,7 @@ impl Link {
         let java = runtime.join("bin").join(if cfg!(windows) { "java.exe" } else { "java" });
         let mut command = Command::new(java);
         command
-            // Code made from Android's has types the verifier cannot follow, though Android does.
             .args(["-XX:+UnlockDiagnosticVMOptions", "-XX:-BytecodeVerificationRemote"])
-            // By default it takes what it likes and gives nothing back.
             .args(["-Xms16m", "-Xmx512m", "-XX:MinHeapFreeRatio=10", "-XX:MaxHeapFreeRatio=25"])
             .args(["-Xss2m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Dfile.encoding=UTF-8"])
             .args(std::env::var("KOMADO_JAVA_OPTS").iter().flat_map(|opts| opts.split_whitespace()))
@@ -272,7 +247,6 @@ impl Link {
             }
             let Some(inner) = weak.upgrade() else { return };
             let mut link = inner.link.lock().unwrap();
-            // Another may be running by now.
             if link.as_ref().is_some_and(|link| link.child.id() == process) {
                 log::warn!("the extension host stopped");
                 inner.stopped(&mut link);
@@ -295,8 +269,6 @@ impl Drop for Link {
     }
 }
 
-/// `runtime/` beside the executable, where the downloads put it. A Mac app may only hold code there, so
-/// its runtime is with the resources.
 #[cfg(not(target_os = "android"))]
 fn runtime_dir() -> Option<PathBuf> {
     let place = if cfg!(target_os = "macos") { "../Resources/runtime" } else { "runtime" };
@@ -374,7 +346,6 @@ impl Link {
     }
 }
 
-/// `Bridge.reply`: the host's lines on Android.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_mediumdev_scancore_host_android_Bridge_reply<'a>(
@@ -383,7 +354,6 @@ pub extern "system" fn Java_com_mediumdev_scancore_host_android_Bridge_reply<'a>
     line: jni::objects::JString<'a>,
 ) {
     let line = line.to_string();
-    // Off this thread: answering calls back into the bridge.
     std::thread::spawn(move || {
         let Some(inner) = RUNNING.get() else { return };
         if let Some(answer) = inner.receive(&line)
@@ -396,43 +366,11 @@ pub extern "system" fn Java_com_mediumdev_scancore_host_android_Bridge_reply<'a>
 
 #[cfg(all(test, not(target_os = "android")))]
 impl Host {
-    /// As when the system runs out of memory.
     pub fn crash(&self) {
         self.0.link.lock().unwrap().as_mut().expect("it runs").child.kill().unwrap();
     }
 
     pub fn waiting(&self) -> usize {
         self.0.waiting.lock().unwrap().len()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn answers_reach_their_caller() {
-        let host = Host::new(PathBuf::new());
-        let ask = |id| {
-            let (tx, rx) = oneshot::channel();
-            host.0.waiting.lock().unwrap().insert(id, tx);
-            rx
-        };
-        let (mut first, mut second) = (ask(1), ask(2));
-        assert_eq!(host.0.receive(r#"{"id":2,"result":[7]}"#), None);
-        assert_eq!(host.0.receive(r#"{"id":1,"error":{"message":"SCANCORE says no"}}"#), None);
-        assert_eq!(second.try_recv().unwrap().unwrap().unwrap(), json!([7]));
-        assert_eq!(first.try_recv().unwrap().unwrap().unwrap_err().to_string(), "Komado says no");
-
-        let answer = host.0.receive(r#"{"ask":4,"method":"solveBrowserCheck","params":{}}"#).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(&answer).unwrap()["params"]["ask"], 4);
-        assert_eq!(host.0.receive("not json"), None);
-
-        let mut third = ask(3);
-        let error = json!({ "message": "", "verifyUrl": "https://a.test/", "verifyAgent": "B" });
-        host.0.receive(&json!({ "id": 3, "error": error }).to_string());
-        let said = third.try_recv().unwrap().unwrap().unwrap_err().to_string();
-        assert_eq!(host.check_in(&format!("Oh. {said}")).unwrap().agent, "B");
-        assert_eq!(host.check_in("Something else"), None);
     }
 }

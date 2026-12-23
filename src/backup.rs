@@ -1,5 +1,3 @@
-//! The library as a file: Komado's own backups, and those of Mihon, Aniyomi and apps like them.
-
 use crate::core::Core;
 use crate::extensions::{self, Package};
 use crate::model::{Entry, Kind, Link, Progress, Work, number_in};
@@ -14,10 +12,8 @@ use std::{
     path::Path,
 };
 
-/// More than any library, and less than what would fill the memory of a phone.
 const MOST: u64 = 256 << 20;
 
-/// Settings that belong to one device, or that nobody else should read.
 const OWN: [&str; 11] = [
     "account.",
     "anilist.",
@@ -29,7 +25,6 @@ const OWN: [&str; 11] = [
     "lock.",
     "trouble:",
     "copies.",
-    // Numbers of lists, which another device gives out differently.
     "lists.",
 ];
 
@@ -40,7 +35,6 @@ pub struct Backup {
     pub works: Vec<Kept>,
     #[serde(default)]
     pub lists: Vec<String>,
-    /// Addresses of extension repositories.
     #[serde(default)]
     pub repos: Vec<String>,
     #[serde(default)]
@@ -49,13 +43,10 @@ pub struct Backup {
     pub settings: HashMap<String, String>,
 }
 
-/// A title, and everything remembered about it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Kept {
     pub work: Work,
-    /// When it was added to the library, if it is in it.
     pub saved_at: Option<i64>,
-    /// When it was last added, removed or put in a list.
     pub changed_at: i64,
     #[serde(default)]
     pub lists: Vec<String>,
@@ -63,10 +54,8 @@ pub struct Kept {
     pub progress: Vec<Row>,
     #[serde(default)]
     pub links: Vec<Link>,
-    /// Which title of another site it is: the site, the number there and its name.
     #[serde(default)]
     pub tracks: Vec<(String, String, String)>,
-    /// The chapters or episodes as last seen. Only other apps' backups bring them.
     #[serde(skip)]
     pub entries: Vec<Entry>,
 }
@@ -78,7 +67,6 @@ pub struct Row {
     pub position: f64,
     pub total: f64,
     pub done: bool,
-    /// When it was opened, 0 when it is not in history.
     pub at: i64,
     pub changed_at: i64,
 }
@@ -106,7 +94,6 @@ fn plain(file: &[u8]) -> Result<Vec<u8>> {
     Ok(plain)
 }
 
-/// Reads a backup, whichever app it is from.
 pub fn unpack(file: &[u8]) -> Result<Backup> {
     let plain = plain(file)?;
     if plain.first() != Some(&b'{') {
@@ -117,7 +104,6 @@ pub fn unpack(file: &[u8]) -> Result<Backup> {
     Ok(backup)
 }
 
-/// Everything there is to keep, for a file.
 pub fn everything(core: &Core) -> Result<Backup> {
     let mut settings = core.store.settings()?;
     settings.retain(|key, _| !OWN.iter().any(|own| key.starts_with(own)));
@@ -132,10 +118,8 @@ pub fn everything(core: &Core) -> Result<Backup> {
     })
 }
 
-/// How many days are kept.
 const DAYS: usize = 3;
 
-/// The copies the app made by itself, newest first.
 pub fn copies(core: &Core) -> Vec<std::path::PathBuf> {
     let files = std::fs::read_dir(core.data.join("copies")).into_iter().flatten().flatten();
     let mut files: Vec<_> =
@@ -145,13 +129,11 @@ pub fn copies(core: &Core) -> Vec<std::path::PathBuf> {
     files
 }
 
-/// Keeps a copy of everything once a day, for when something goes wrong. Blocks.
 pub fn copy_today(core: &Core) -> Result<()> {
     let day = (now() + core.store.clock_offset()) / 86_400;
     let (year, month, date) = crate::anilist::civil(day * 86_400);
     let folder = core.data.join("copies");
     let path = folder.join(format!("{year}-{month:02}-{date:02}.json.gz"));
-    // An empty library is what one of them is for, not worth one itself.
     if path.exists() || core.store.library()?.is_empty() {
         return Ok(());
     }
@@ -165,8 +147,6 @@ pub fn copy_today(core: &Core) -> Result<()> {
     Ok(())
 }
 
-/// Brings a file in, and says what came. Extensions are for `reinstall`. What is newer here stays,
-/// unless `back` asks for how it was then. Blocks.
 pub fn bring_in(core: &Core, path: &Path, back: bool) -> Result<(usize, Backup)> {
     let mut file = Vec::new();
     std::fs::File::open(path)?.take(MOST).read_to_end(&mut file)?;
@@ -194,7 +174,6 @@ pub fn bring_in(core: &Core, path: &Path, back: bool) -> Result<(usize, Backup)>
     Ok((titles, backup))
 }
 
-/// Adds the repositories and extensions of a backup that are missing. Says how many could not be.
 pub async fn reinstall(core: &Core, backup: &Backup) -> usize {
     let mut failed = 0;
     let known: Vec<String> = core.store.repos().unwrap_or_default().into_iter().map(|repo| repo.url).collect();
@@ -206,7 +185,6 @@ pub async fn reinstall(core: &Core, backup: &Backup) -> usize {
             failed += 1;
         }
     }
-    // Only what a repository here offers, not whatever address a file names.
     let offered: Vec<Package> = core.store.repos().unwrap_or_default().into_iter().flat_map(|r| r.packages).collect();
     let installed = core.store.extensions().unwrap_or_default();
     for package in &backup.extensions {
@@ -225,8 +203,6 @@ pub async fn reinstall(core: &Core, backup: &Backup) -> usize {
     }
     failed
 }
-
-// Protobuf, as much of it as Mihon's backups use
 
 #[derive(Clone, Copy)]
 enum Value<'a> {
@@ -256,7 +232,6 @@ impl<'a> Value<'a> {
         String::from_utf8_lossy(self.bytes()).into_owned()
     }
 
-    /// Repeated numbers, which come one by one or all in one.
     fn ints(self) -> Result<Vec<i64>> {
         let Value::Bytes(mut rest) = self else { return Ok(vec![self.int()]) };
         let mut out = Vec::new();
@@ -286,7 +261,6 @@ fn take<'a>(from: &mut &'a [u8], count: usize) -> Result<&'a [u8]> {
     Ok(taken)
 }
 
-/// The fields of a message with their numbers.
 fn fields(mut from: &[u8]) -> Result<Vec<(u64, Value<'_>)>> {
     let mut out = Vec::new();
     while !from.is_empty() {
@@ -306,7 +280,6 @@ fn fields(mut from: &[u8]) -> Result<Vec<(u64, Value<'_>)>> {
     Ok(out)
 }
 
-/// The backup of Mihon, or of Aniyomi, which adds shows to it.
 fn tachibk(file: &[u8]) -> Result<Backup> {
     let all = fields(file)?;
     ensure!(all.iter().any(|(field, _)| matches!(field, 1 | 3 | 501)), "There is no title in it.");
@@ -390,7 +363,6 @@ fn unit(bytes: &[u8]) -> Result<Unit> {
     Ok(unit)
 }
 
-/// None for what was only opened, and for those of TachiyomiSY that are made of others.
 fn tachiyomi_title(
     bytes: &[u8],
     kind: Kind,
@@ -458,7 +430,6 @@ fn tachiyomi_title(
         return Ok(None);
     }
     let link = Link {
-        // Filled in once an extension with this source is there.
         pkg: String::new(),
         source: source.to_string(),
         source_name: sources.get(&source).filter(|name| !name.is_empty()).cloned().unwrap_or("Unknown".into()),
@@ -480,14 +451,12 @@ fn tachiyomi_title(
             preview: None,
         };
         if unit.done || unit.position > 0. {
-            // Aniyomi counts milliseconds, Mihon pages from 0.
             let (position, total) =
                 if kind == Kind::Anime { (unit.position / 1e3, unit.total / 1e3) } else { (unit.position + 1., 0.) };
             let position = if unit.done { 0. } else { position };
             let at = opened.get(&unit.url).copied().unwrap_or(0);
             let own = Progress { entry: entry.key(), label: entry.label(kind), position, total, done: unit.done };
             match progress.iter_mut().find(|row| row.entry == own.entry) {
-                // Another upload of the same one.
                 Some(row) => {
                     row.done |= own.done;
                     row.at = row.at.max(at);

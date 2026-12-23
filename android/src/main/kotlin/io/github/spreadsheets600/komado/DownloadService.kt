@@ -13,7 +13,6 @@ import android.os.IBinder
 import android.util.Log
 import org.json.JSONObject
 
-/** Keeps the app running while src/downloads.rs works, and says what it is working on. */
 class DownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -25,12 +24,10 @@ class DownloadService : Service() {
             startForeground(ID, now)
         }
         running = this
-        // Everything was done before it had started.
         if (!wanted) stopSelf()
         return START_NOT_STICKY
     }
 
-    /** Six hours a day is all Android 15 allows. The rest waits for the app to be opened. */
     override fun onTimeout(startId: Int, fgsType: Int) = stopSelf()
 
     override fun onDestroy() {
@@ -43,7 +40,6 @@ class DownloadService : Service() {
         private var running: DownloadService? = null
         private var wanted = false
 
-        /** On the main thread. An empty message: nothing is left to do. */
         fun tell(context: Context, message: String) {
             wanted = message.isNotEmpty()
             val service = running
@@ -62,7 +58,6 @@ class DownloadService : Service() {
                     Intent(context, DownloadService::class.java).putExtra("title", title).putExtra("body", body),
                 )
             } catch (error: IllegalStateException) {
-                // Not allowed out of sight. It goes on for as long as the system lets it.
                 Log.w("komado", "downloading without a service", error)
             }
         }

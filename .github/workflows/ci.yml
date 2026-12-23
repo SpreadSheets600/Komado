@@ -20,7 +20,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  # The number AniList gave Komado, for signing in without one of your own. Not a secret.
   KOMADO_ANILIST_ID: ${{ vars.KOMADO_ANILIST_ID }}
   LINUX_PACKAGES: >-
     clang libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev
@@ -42,7 +41,6 @@ jobs:
       - run: cargo test --locked
         env: { KOMADO_TEST_MPV: 1 }
 
-  # The Java side: the extension host with a trimmed Java runtime, one per system.
   host:
     name: Extension host (${{ matrix.os }})
     if: ${{ !inputs.quick }}
@@ -56,7 +54,6 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          # 17 compiles the host, 21 is what it runs on.
           java-version: |
             17
             21
@@ -64,7 +61,6 @@ jobs:
       - run: ./gradlew --console=plain :desktop:runtimeImage
         working-directory: host
         shell: bash
-      # A tarball, because artifacts forget which files are programs.
       - run: tar -czf runtime.tar.gz -C host/desktop/build/runtime/scancore-extensions-runtime .
         shell: bash
       - uses: actions/upload-artifact@v7
@@ -155,7 +151,6 @@ jobs:
           [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
           $picture.Save("$pwd/windows.png")
           Get-Content komado.log
-          # Without a hand on it, it has given back what it can by then.
           Start-Sleep 15
           Get-Process komado, java -ErrorAction SilentlyContinue | Format-Table Name, @{ n = 'Working set MB'; e = { [int]($_.WorkingSet64 / 1MB) } }, @{ n = 'Private MB'; e = { [int]($_.PrivateMemorySize64 / 1MB) } } | Out-Host
           $app.Refresh()
@@ -166,7 +161,6 @@ jobs:
         uses: actions/upload-artifact@v7
         with: { name: windows-screenshot, path: windows.png }
 
-  # The packaged Linux app with real extensions, against the site in tests/site.
   try:
     name: End to end and screenshots
     needs: [host, desktop]
@@ -186,7 +180,6 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y $LINUX_PACKAGES libmpv2 mesa-vulkan-drivers xvfb imagemagick ffmpeg pulseaudio xdotool fonts-noto-cjk fonts-noto-core
-          # mpv asks the site directly, unlike the host.
           echo "127.0.0.1 fixture.test" | sudo tee -a /etc/hosts
       - uses: Swatinem/rust-cache@v2
       - uses: actions/download-artifact@v8
@@ -224,7 +217,6 @@ jobs:
       matrix:
         include:
           - { name: arm64, abi: arm64-v8a, target: aarch64-linux-android }
-          # For the emulator below, and Chromebooks.
           - { name: x86_64, abi: x86_64, target: x86_64-linux-android }
     env:
       RUST_FONTCONFIG_DLOPEN: "on"
@@ -264,7 +256,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: "komado-android-${{ matrix.name }}", path: "komado-android-${{ matrix.name }}.apk" }
 
-  # The app on Android, with the library and extensions the desktop test left.
   emulator:
     name: Android on an emulator
     needs: [android, try]

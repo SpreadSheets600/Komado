@@ -20,7 +20,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{rc::Rc, time::Duration};
 
-/// What a source shows while nothing is searched for.
 #[derive(Clone, Default)]
 enum Show {
     #[default]
@@ -29,14 +28,11 @@ enum Show {
     Filtered(Filters),
 }
 
-/// Setting: the searches someone keeps, as JSON.
 const SAVED: &str = "browse.saved";
 
-/// A search to come back to.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct Search {
     kind: Option<Kind>,
-    /// The number of the source and its name, or AniList.
     source: Option<(String, String)>,
     text: String,
     filters: Option<Value>,
@@ -62,16 +58,11 @@ impl Search {
 
 pub struct Browse {
     field: Entity<TextField>,
-    /// The only kind shown, or all.
     kind: Option<Kind>,
-    /// What AniList shows while nothing is searched for.
     listing: &'static Listing,
     sources: Vec<(Installed, Source)>,
-    /// The source being browsed, or AniList.
     source: Option<(Installed, Source)>,
-    /// Searching every source at once instead.
     everywhere: bool,
-    /// What each source that has something found, and the names of those with nothing.
     hits: Vec<(String, Vec<Work>, ScrollHandle)>,
     without: Vec<String>,
     show: Show,
@@ -165,7 +156,6 @@ impl Browse {
         self.start(Duration::ZERO, cx);
     }
 
-    /// The search on the page, if there is one worth keeping.
     fn current(&self, cx: &App) -> Option<Search> {
         let text = self.field.read(cx).text().trim().to_owned();
         let source = self.source.as_ref().map(|(_, source)| (source.id.clone(), label(source)));
@@ -219,7 +209,6 @@ impl Browse {
         });
     }
 
-    /// Asks the source for its filters, unless some are chosen already.
     fn choose_filters(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let Some((extension, source)) = self.source.clone() else { return };
         let this = cx.weak_entity();
@@ -246,7 +235,6 @@ impl Browse {
         .detach();
     }
 
-    /// What the source in use offers besides a search.
     fn offers(&self, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let colors = palette(cx);
         let Some((extension, source)) = self.source.clone() else { return Vec::new() };
@@ -276,7 +264,6 @@ impl Browse {
         [Some(popular), latest, Some(filters), Some(settings), site].into_iter().flatten().collect()
     }
 
-    /// A new search. The one before is dropped with its task.
     fn start(&mut self, wait: Duration, cx: &mut Context<Self>) {
         self.loading = true;
         self.error = None;
@@ -295,9 +282,7 @@ impl Browse {
         });
     }
 
-    /// Asks every source for the title, and shows each as it answers.
     fn ask_all(&mut self, cx: &mut Context<Self>) {
-        // Refreshing the page must not ask again.
         self.page = 1;
         self.more = false;
         self.loading = false;
@@ -320,7 +305,6 @@ impl Browse {
                 (label(&source), works)
             }
         });
-        // Each may wake an extension of its own.
         let mut asked = stream::iter(asked).buffer_unordered(6).boxed_local();
         self.search = cx.spawn(async move |this, cx| {
             while let Some((name, works)) = asked.next().await {
@@ -348,7 +332,6 @@ impl Browse {
         let page = self.page + 1;
         let text = self.field.read(cx).text().trim().to_owned();
         let core = Core::get(cx);
-        // Last time's first page is there to look at while the source is asked again.
         let key = self.source.as_ref().filter(|_| page == 1 && text.is_empty()).and_then(|(_, source)| {
             let shown = match self.show {
                 Show::Popular => "popular",
@@ -379,7 +362,6 @@ impl Browse {
                         if page == 1 {
                             browse.found.clear();
                         }
-                        // Sources repeat titles across pages when their lists move.
                         let new: Vec<_> =
                             works.into_iter().filter(|new| browse.found.iter().all(|old| old.key != new.key)).collect();
                         browse.more = more && !new.is_empty();
@@ -522,7 +504,6 @@ impl Browse {
             })
     }
 
-    /// Under what all the sources found.
     fn end_of_all(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let page = div().pb(safe_bottom(window));
         let text = if self.field.read(cx).text().trim().is_empty() {
@@ -539,7 +520,6 @@ impl Browse {
     }
 
     fn footer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        // Reaching the end asks for the next page.
         if self.more && !self.loading {
             self.loading = true;
             cx.spawn(async move |this, cx| this.update(cx, |browse, cx| browse.load(cx)).ok()).detach();
@@ -556,7 +536,6 @@ impl Browse {
             page.child(loading("browse-loading", cx))
         } else if self.found.is_empty() {
             let text = "Check the spelling, or try the title in another language.";
-            // Sources have much that AniList does not list.
             let elsewhere = (self.source.is_none() && !self.sources.is_empty()).then(|| {
                 button("elsewhere", "Search your sources", Some("layers"), Tone::Primary, cx)
                     .on_click(cx.listener(|browse, _, _, cx| browse.show_everywhere(cx)))
@@ -601,7 +580,6 @@ fn hidden_menu(at: Point<Pixels>, window: &Window, cx: &mut App) {
     });
 }
 
-/// A source's name, with its language if it has one.
 fn label(source: &Source) -> String {
     if source.lang.is_empty() || source.lang == "all" {
         return source.name.clone();
@@ -609,7 +587,6 @@ fn label(source: &Source) -> String {
     format!("{} {}", source.name, source.lang.to_uppercase())
 }
 
-/// A search box around a text field.
 pub fn field(symbol: &'static str, field: &Entity<TextField>, cx: &App) -> Div {
     let colors = palette(cx);
     div()
@@ -629,7 +606,6 @@ fn first_listing(kind: Option<Kind>) -> &'static Listing {
     listings(kind).next().expect("each kind has listings")
 }
 
-/// What was searched for. With no text, a source shows what is popular and AniList the listing.
 async fn find(
     core: Core,
     kind: Option<Kind>,
@@ -667,7 +643,6 @@ async fn find(
 impl Render for Browse {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (count, ..) = columns(window, cx);
-        // The header, the rows, and the end.
         let rows = 2 + if self.everywhere { self.hits.len() } else { self.found.len().div_ceil(count) };
         if self.columns != count || rows < self.list.item_count() {
             self.columns = count;

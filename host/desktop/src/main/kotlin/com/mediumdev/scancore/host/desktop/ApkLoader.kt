@@ -21,11 +21,6 @@ import java.net.URLClassLoader
 import java.security.MessageDigest
 import javax.xml.parsers.DocumentBuilderFactory
 
-// Runs Mihon and Aniyomi extension APKs on the JVM: checks the signature (apksig) is the
-// one SCANCORE trusted, converts the Dalvik bytecode to JVM bytecode
-// (dex2jar, as Suwayomi does), points date parsing at Android's behaviour,
-// and loads the sources in their own class loader. The check and the
-// conversion happen once per APK version; later starts load the cached jar.
 class ApkLoader(
     private val cacheDir: File,
 ) : ExtensionLoader {
@@ -33,9 +28,6 @@ class ApkLoader(
     override val animeLibs = listOf("14", "16", "17")
 
     companion object {
-        // Raised whenever conversion changes (BytecodeEditor included).
-        // 5: conversions made side by side could take each other's
-        // interfaces, so every earlier one is made again.
         const val CONVERTER = 5
     }
 
@@ -49,15 +41,10 @@ class ApkLoader(
         val bytes = apk.readBytes()
         if (CloudStream.isPlugin(path)) return loadCloudStream(pkg, apk, bytes)
         if (Echo.isPlugin(path)) return loadEcho(pkg, apk, bytes, signer)
-        // A new converter makes older conversions stale.
         val stamp = "${sha256(bytes).take(16)}-c$CONVERTER"
         val jar = File(cacheDir, "$pkg-$stamp.jar")
         val manifest = File(cacheDir, "$pkg-$stamp.meta")
         if (!jar.isFile || !manifest.isFile) {
-            // Keiyoushi also publishes each extension as a signed Java jar:
-            // their builds are minified since lib 1.6, and dex2jar turns the
-            // minified code into classes Java refuses ("Bad type on operand
-            // stack"). Suwayomi installs these jars too.
             if (path.endsWith(".jar")) {
                 val meta = verifyJar(apk, signer)
                 copyJar(apk, jar)
@@ -67,11 +54,9 @@ class ApkLoader(
                 convert(bytes, jar)
                 manifest.writeText(metadata(apk).entries.joinToString("\n") { "${it.key}=${it.value}" })
             }
-            // Older conversions of this extension are no longer needed.
             cacheDir.listFiles { f -> f.name.startsWith("$pkg-") && !f.name.startsWith("$pkg-$stamp") }?.forEach { it.delete() }
         }
         val meta = manifest.readLines().associate { it.substringBefore('=') to typedValue(it.substringAfter('=')) }
-        // Aniyomi's extensions name their classes under their own key.
         val anime = meta.containsKey("tachiyomi.animeextension.class")
         val (libKey, supported) = if (anime) "aniyomix.extensionLib" to animeLibs else "tachiyomix.extensionLib" to libs
         val lib = meta[libKey]?.takeIf { it.isNotEmpty() && it.toDoubleOrNull() != 0.0 } ?: meta["versionName"].orEmpty().substringBeforeLast('.')
@@ -115,9 +100,6 @@ class ApkLoader(
         }
     }
 
-    // A CloudStream plugin: a dex and its manifest.json in a zip, converted
-    // like an APK (it has no signature: SCANCORE trusts the repository the
-    // reader added) and loaded over CloudStream's runtime.
     private fun loadCloudStream(
         pkg: String,
         file: File,
@@ -129,9 +111,6 @@ class ApkLoader(
         if (!jar.isFile) {
             val temp = File(jar.path + ".frames")
             convert(bytes, temp, runtime.javaClass.classLoader)
-            // dex2jar works out stack frames without CloudStream's classes
-            // in sight and writes "java/util/Object" where it cannot: the
-            // frames are worked out again with them.
             Frames.recompute(temp, jar, runtime.javaClass.classLoader)
             temp.delete()
             cacheDir.listFiles { f -> f.name.startsWith("cs-$pkg-") && f.name != jar.name }?.forEach { it.delete() }
@@ -140,9 +119,6 @@ class ApkLoader(
         return LoadedExtension(anime = runtime.load(pkg, file, classes))
     }
 
-    // An Echo extension: an APK (signed by its author, whose key SCANCORE
-    // keeps from the first install), converted like any other and loaded
-    // over Echo's runtime; its manifest's meta-data names its class.
     private fun loadEcho(
         pkg: String,
         file: File,
@@ -165,8 +141,6 @@ class ApkLoader(
             cacheDir.listFiles { f -> f.name.startsWith("echo-$pkg-") && !f.name.startsWith("echo-$pkg-$stamp") }?.forEach { it.delete() }
         }
         val meta = manifest.readLines().filter { '=' in it }.associate { it.substringBefore('=') to it.substringAfter('=') }
-        // Parent first, as Echo's app loads extensions: Echo's classes are
-        // the runtime's even when an extension carries a copy.
         val classes = java.net.URLClassLoader(arrayOf(jar.toURI().toURL()), runtime.javaClass.classLoader)
         return LoadedExtension(music = runtime.load(pkg, file, classes, meta))
     }
@@ -186,9 +160,6 @@ class ApkLoader(
         }
     }
 
-    // A jar extension: every file but the signature's own must be signed by
-    // the trusted key (Java checks each entry's digest as it is read).
-    // Returns the meta-data of its AndroidManifest.xml, which is plain XML.
     private fun verifyJar(
         file: File,
         signer: String?,
@@ -227,8 +198,6 @@ class ApkLoader(
         return out
     }
 
-    // The checked jar without its signature (the date fix below edits the
-    // classes, which a signed jar would then refuse to load).
     private fun copyJar(
         source: File,
         jar: File,
@@ -283,13 +252,6 @@ class ApkLoader(
         if (!temp.renameTo(jar)) throw HostError("The converted extension could not be saved.", 500)
     }
 
-    // The APK's other files (assets/, res/ and any at its root) go into the
-    // jar too: on Android an extension's class loader reads them from the
-    // APK, so getResourceAsStream("assets/i18n/messages_en.properties")
-    // works there. Keiyoushi's builds load their texts that way when the
-    // source is made, and without them every one failed with a
-    // NullPointerException. Not META-INF: its signatures are the APK's and
-    // would make Java reject the converted classes.
     private fun copyResources(
         apk: ByteArray,
         jar: File,
@@ -310,10 +272,6 @@ class ApkLoader(
         }
     }
 
-    // The APK parser writes typed values it does not know as {type:data}:
-    // Keiyoushi's builds declare tachiyomix.extensionLib as a float (1.6 is
-    // {4:1070386381}), which read as text made every one of them "lib
-    // {4:…}". Android's binary XML types: 4 float, 16 and 17 int, 18 boolean.
     private fun typedValue(value: String): String {
         val match = Regex("""^\{(\d+):(-?\d+)\}$""").matchEntire(value) ?: return value
         val data = match.groupValues[2].toLong().toInt()
@@ -325,7 +283,6 @@ class ApkLoader(
         }
     }
 
-    // The meta-data of the manifest's <application>, and the version name.
     private fun metadata(apk: File): Map<String, String> =
         ApkFile(apk).use { parsed ->
             val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(parsed.manifestXml.byteInputStream())
@@ -341,9 +298,6 @@ class ApkLoader(
     private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 }
 
-// Classes come from the extension first, so its own copies of libraries win;
-// the host's API classes are not in the extension, so they come from the
-// host, which is what makes it run.
 class ChildFirstClassLoader(
     urls: Array<java.net.URL>,
     parent: ClassLoader,

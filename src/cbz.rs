@@ -1,5 +1,3 @@
-//! Comics in one file: a ZIP of pictures. Reads what others made, and writes the plainest kind.
-
 use anyhow::{Context as _, Result, bail, ensure};
 use flate2::{Crc, read::DeflateDecoder};
 use std::{
@@ -8,12 +6,9 @@ use std::{
     path::Path,
 };
 
-/// More than any page, and less than what would fill the memory of a phone.
 const MOST: u64 = 128 << 20;
-/// What a list of files may weigh.
 const LIST: u64 = 32 << 20;
 
-/// A file in the archive.
 #[derive(Clone, Debug)]
 pub struct Piece {
     pub name: String,
@@ -39,7 +34,6 @@ impl Reader {
     pub fn open(path: &Path) -> Result<Self> {
         let mut file = File::open(path).with_context(|| format!("{} could not be opened.", path.display()))?;
         let length = file.metadata()?.len();
-        // The list of what is in it is at the end, before a comment of any length up to this.
         let tail = length.min(22 + 0xffff);
         file.seek(SeekFrom::Start(length - tail))?;
         let mut end = Vec::new();
@@ -92,7 +86,6 @@ impl Reader {
     }
 }
 
-/// Writes files as they are: pictures are packed already. Names have to be plain ASCII.
 pub fn write(path: &Path, files: impl Iterator<Item = Result<(String, Vec<u8>)>>) -> Result<()> {
     let mut out = BufWriter::new(File::create(path)?);
     let (mut list, mut at, mut count) = (Vec::new(), 0u32, 0u16);
@@ -101,7 +94,6 @@ pub fn write(path: &Path, files: impl Iterator<Item = Result<(String, Vec<u8>)>>
         let mut crc = Crc::new();
         crc.update(&body);
         let size = u32::try_from(body.len())?;
-        // From the version needed to the length of the extra field, the same in both places.
         let mut about = Vec::new();
         about.extend([20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0]);
         about.extend(crc.sum().to_le_bytes());
@@ -155,7 +147,6 @@ mod tests {
             std::fs::write(&path, &whole[..end]).unwrap();
             assert!(Reader::open(&path).is_err());
         }
-        // Packed by another program.
         std::fs::write(&path, include_bytes!("../tests/packed.cbz")).unwrap();
         let mut reader = Reader::open(&path).unwrap();
         let piece = reader.pieces[0].clone();

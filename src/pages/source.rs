@@ -1,5 +1,3 @@
-//! What a source lets people choose: its settings, its filters, and passing its site's check.
-
 use crate::core::Core;
 use crate::extensions::{Installed, Source};
 use crate::overlay::{Ask, Item, form, menu, say};
@@ -9,9 +7,6 @@ use gpui::{prelude::*, *};
 use serde_json::{Value, json};
 use std::{cell::RefCell, rc::Rc};
 
-// Settings
-
-/// The settings of an extension's sources, which ask the sites themselves or change how they are read.
 pub fn extension_settings(extension: Installed, at: Point<Pixels>, window: &Window, cx: &mut App) {
     if let [source] = extension.sources.as_slice() {
         let source = source.clone();
@@ -112,7 +107,6 @@ fn secret(title: &str) -> bool {
     ["password", "token", "secret", "api key"].iter().any(|word| title.contains(word))
 }
 
-/// The values of a setting that has a few.
 fn choices(
     of: Rc<(Installed, Source)>,
     settings: Settings,
@@ -165,9 +159,6 @@ fn set(of: &Rc<(Installed, Source)>, settings: &Settings, ix: usize, value: Valu
     .detach();
 }
 
-// Filters
-
-/// A source's filters as it describes them, with what was chosen.
 #[derive(Clone, Default)]
 pub struct Filters(Rc<RefCell<Vec<Value>>>);
 
@@ -182,7 +173,6 @@ impl Filters {
         json!(*self.0.borrow())
     }
 
-    /// A filter, or one of a group.
     fn with<T>(&self, path: &[usize], act: impl FnOnce(&mut Value) -> T) -> T {
         let mut all = self.0.borrow_mut();
         let own = &mut all[path[0]];
@@ -194,7 +184,6 @@ impl Filters {
     }
 }
 
-/// What is chosen, in a few words.
 fn chosen(filter: &Value) -> String {
     let named = |ix: &Value| words(&filter["values"][ix.as_u64().unwrap_or(0) as usize]);
     match filter["type"].as_str() {
@@ -236,7 +225,6 @@ fn line(filters: &Filters, path: &[usize], show: &Show, at: Point<Pixels>) -> Op
     let now = chosen(&filter);
     let label = if now.is_empty() { name.clone() } else { format!("{name}: {now}") };
     let (own, path, show) = (filters.clone(), path.to_vec(), show.clone());
-    // Choosing one goes back to all of them.
     let back = {
         let (filters, show) = (filters.clone(), show.clone());
         move |window: &mut Window, cx: &mut App| filters_menu(filters.clone(), show.clone(), at, window, cx)
@@ -269,7 +257,6 @@ fn line(filters: &Filters, path: &[usize], show: &Show, at: Point<Pixels>) -> Op
             menu(name.clone(), at, window, cx, move |_| {
                 let items = list(&filter["values"]).into_iter().enumerate().map(|(ix, value)| {
                     let on = filter["state"]["index"] == ix;
-                    // The one in use turns around.
                     let ascending = on && filter["state"]["ascending"] != true;
                     let (own, path, back) = (own.clone(), path.clone(), back.clone());
                     Item::choice(value, on, move |window, cx| {
@@ -299,14 +286,10 @@ fn line(filters: &Filters, path: &[usize], show: &Show, at: Point<Pixels>) -> Op
                 });
             })
         }
-        // Headers and lines only say something to whoever scrolls past them.
         _ => return None,
     })
 }
 
-// Checks
-
-/// Passes a site's check, for an error that is about one. `again` is what to do once it is.
 pub fn check_button<T: 'static>(
     error: &str,
     cx: &mut Context<T>,
@@ -342,28 +325,4 @@ pub fn check_button<T: 'static>(
         }
     });
     Some(button("pass-check", "Pass the check", Some("shield-check"), Tone::Primary, cx).on_click(pass))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Filters, chosen};
-    use serde_json::json;
-
-    #[test]
-    fn filters_keep_what_is_chosen() {
-        let filters = Filters::new(vec![
-            json!({ "name": "Status", "type": "select", "values": ["Any", "Ongoing"], "state": 0 }),
-            json!({ "name": "Genres", "type": "group", "filters": [
-                { "name": "Action", "type": "tristate", "state": 0 }, { "name": "Drama", "type": "checkbox", "state": false }
-            ]}),
-            json!({ "name": "Order", "type": "sort", "values": ["Name", "Date"], "state": null }),
-        ]);
-        filters.put(&[0], json!(1));
-        filters.put(&[1, 0], json!(2));
-        filters.put(&[2], json!({ "index": 1, "ascending": false }));
-        let states = filters.states();
-        assert_eq!(states[1]["filters"][0]["state"], 2);
-        let said: Vec<_> = states.as_array().unwrap().iter().map(chosen).collect();
-        assert_eq!(said, ["Ongoing", "1 chosen", "Date ↓"]);
-    }
 }

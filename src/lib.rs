@@ -42,7 +42,6 @@ use gpui::{
     App, Bounds, Pixels, Size, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, prelude::*, px, size,
 };
 
-/// Everything after the platform is there: fonts, keys and the window.
 fn start(core: Core, cx: &mut App) {
     if let Err(error) = cx.text_system().add_fonts(assets::fonts().map(Into::into).into()) {
         log::error!("loading fonts: {error}");
@@ -92,7 +91,6 @@ fn start(core: Core, cx: &mut App) {
     });
 }
 
-/// Goes on with what was left, and draws the screens again as things arrive.
 fn follow_downloads(cx: &mut App) {
     let core = Core::get(cx);
     downloads::start(&core);
@@ -103,7 +101,6 @@ fn follow_downloads(cx: &mut App) {
         loop {
             turn += 1;
             cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
-            // Those that waited for Wi-Fi may go on now.
             if cfg!(target_os = "android")
                 && turn.is_multiple_of(40)
                 && core.store.next_download().is_ok_and(|d| d.is_some())
@@ -134,7 +131,6 @@ fn follow_downloads(cx: &mut App) {
     .detach();
 }
 
-/// `KOMADO_SIZE=390x844`, or a size that shows a whole hero and a shelf.
 fn first_size() -> Size<Pixels> {
     let asked = std::env::var("KOMADO_SIZE").ok().and_then(|text| {
         let (width, height) = text.split_once('x')?;

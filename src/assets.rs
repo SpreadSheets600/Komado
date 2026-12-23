@@ -94,7 +94,6 @@ impl AssetSource for Assets {
     }
 }
 
-/// The letters novels are read in. Nothing else needs them.
 pub fn reading_fonts() -> [&'static [u8]; 3] {
     [
         include_bytes!("../assets/fonts/Literata-Regular.ttf"),

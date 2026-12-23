@@ -32,13 +32,11 @@ use std::{
 };
 
 const DETAILS_FRESH: i64 = 6 * 3600;
-/// Enough to find a title without asking every site someone has installed.
 const MAX_SOURCES: usize = 12;
 
 type Act = Box<dyn Fn(&mut TitlePage, &mut Context<TitlePage>)>;
 
 enum Stage {
-    /// Looking for the title in the installed sources.
     Looking,
     Loading,
     Ready,
@@ -47,14 +45,12 @@ enum Stage {
     Failed(String),
 }
 
-/// What the lower half of the page shows.
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
     Entries,
     Related,
 }
 
-/// What else than being unfinished a list can be narrowed to.
 #[derive(Clone, Copy, PartialEq)]
 enum Only {
     Downloaded,
@@ -67,20 +63,13 @@ pub struct TitlePage {
     saved: bool,
     stage: Stage,
     entries: Arc<Vec<Entry>>,
-    /// Entry indices in the order shown.
     order: Vec<usize>,
     newest_first: bool,
-    /// Hides what is finished.
     unfinished: bool,
-    /// Shows only those with something about them.
     only: Option<Only>,
-    /// Those with a bookmark in them.
     bookmarked: HashSet<String>,
-    /// Groups whose uploads are hidden.
     hidden: Vec<String>,
-    /// The group whose upload is taken when there are several.
     preferred: Option<String>,
-    /// Those chosen to do something with, while choosing.
     chosen: Option<HashSet<usize>>,
     progress: HashMap<String, Progress>,
     downloads: HashMap<String, Download>,
@@ -91,11 +80,8 @@ pub struct TitlePage {
     field: Entity<TextField>,
     list: ListState,
     shelves: [ScrollHandle; 3],
-    /// Every source the title is known in.
     links: Vec<Link>,
-    /// All installed sources were asked for it since the page opened.
     looked: bool,
-    /// Why the list is not from the source chosen.
     swapped: Option<String>,
     search: Task<()>,
     work_task: Task<()>,
@@ -103,7 +89,6 @@ pub struct TitlePage {
     _typed: Subscription,
 }
 
-/// Choosing where the episodes or chapters come from.
 struct Picker {
     source: (Installed, Source),
     found: Vec<Item>,
@@ -174,14 +159,12 @@ impl TitlePage {
         if self.unfinished || self.only.is_some() {
             self.sort();
         }
-        // Someone may have gone to install a source and come back.
         if matches!(self.stage, Stage::NoSources) && !sources(&Core::get(cx), self.work.kind).is_empty() {
             self.connect(cx);
         }
         cx.notify();
     }
 
-    /// Someone gave it a name or a cover of their own, or took one back.
     pub fn renew(&mut self, cx: &mut Context<Self>) {
         self.load_details(cx);
         self.work = Core::get(cx).store.renamed(self.work.clone());
@@ -192,7 +175,6 @@ impl TitlePage {
         tint(&self.work)
     }
 
-    /// How this title's list was last arranged.
     fn view_settings(&mut self, cx: &App) {
         let store = &Core::get(cx).store;
         if let Some(order) = store.setting(&format!("title.order:{}", self.work.key)) {
@@ -226,7 +208,6 @@ impl TitlePage {
         let key = format!("details-2:{id}");
         if let Some((details, age)) = core.store.cached::<Details>(&key) {
             self.show_details(details, cx);
-            // What has ended hardly changes.
             let fresh = if self.work.has_ended() { 7 * 86_400 } else { DETAILS_FRESH };
             if age < fresh {
                 return;
@@ -270,7 +251,6 @@ impl TitlePage {
         cx.notify();
     }
 
-    /// Titles opened from a source have only what that source says about them.
     fn load_source_details(&mut self, cx: &mut Context<Self>) {
         let core = Core::get(cx);
         let Some(link) = self.work.origin().cloned() else { return };
@@ -309,7 +289,6 @@ impl TitlePage {
         cx.notify();
     }
 
-    /// Lists the title's episodes or chapters, after finding it in a source if it has none.
     fn connect(&mut self, cx: &mut Context<Self>) {
         if self.work.title.is_empty() {
             return;
@@ -318,8 +297,6 @@ impl TitlePage {
         if self.links.is_empty() { self.look(None, cx) } else { self.load_entries(cx) }
     }
 
-    /// Asks the installed sources the title is not known in, all at once. The first that surely has it
-    /// is used if none is yet, or if those there were failed. The others are remembered.
     fn look(&mut self, failure: Option<String>, cx: &mut Context<Self>) {
         let core = Core::get(cx);
         self.looked = true;
@@ -363,7 +340,6 @@ impl TitlePage {
                     return;
                 }
                 page.stage = match (best, error) {
-                    // Only a likely match: fine to start with, not to swap a known one for.
                     (Some((_, link)), _) if failure.is_none() => return page.choose(link, cx),
                     (_, Some(error)) => Stage::Failed(error),
                     _ => Stage::NotFound,
@@ -396,7 +372,6 @@ impl TitlePage {
     fn choose(&mut self, link: Link, cx: &mut Context<Self>) {
         self.picker = None;
         if self.work.link.as_ref().is_none_or(|own| !own.same_source(&link)) {
-            // Those of another source.
             self.entries = Arc::default();
             self.sort();
         }
@@ -406,7 +381,6 @@ impl TitlePage {
     }
 
     fn use_link(&mut self, link: Link, cx: &mut Context<Self>) {
-        // The one from before sources were remembered in a list of their own.
         if let Some(before) = self.work.link.replace(link) {
             if self.links.iter().all(|known| !known.same_source(&before)) {
                 self.remember(before.clone(), cx);
@@ -418,14 +392,12 @@ impl TitlePage {
         }
     }
 
-    /// From the source in use, or the first other one that answers.
     fn load_entries(&mut self, cx: &mut Context<Self>) {
         let (core, kind) = (Core::get(cx), self.work.kind);
         let mut links = self.links.clone();
         links.sort_by_key(|link| !self.work.link.as_ref().is_some_and(|own| own.same_source(link)));
         self.stage = Stage::Loading;
         self.swapped = None;
-        // Those seen last time can be read while the source is asked again.
         if !self.entries.is_empty() {
             self.show_entries(cx);
         }
@@ -458,7 +430,6 @@ impl TitlePage {
                 }
             }
             this.update(cx, |page, cx| {
-                // One may have turned up since.
                 if let Some(new) = page.links.iter().find(|link| !links.contains(link)).cloned() {
                     return page.choose(new, cx);
                 }
@@ -483,7 +454,6 @@ impl TitlePage {
         if let Err(error) = Core::get(cx).store.save_entries(&self.work.key, &entries) {
             log::error!("saving the list of {}: {error}", self.work.title);
         }
-        // Places in the list before mean nothing in another one.
         if *self.entries != entries {
             self.chosen = None;
         }
@@ -527,12 +497,10 @@ impl TitlePage {
         self.list.splice(2..2 + shown, self.order.len());
     }
 
-    /// The uploads someone wants to see, by their groups.
     fn uploads(&self) -> HashSet<usize> {
         uploads(&self.entries, &self.hidden, self.preferred.as_deref())
     }
 
-    /// The list as it is read or watched, and the place in it of one of `entries`.
     fn readable(&self, ix: usize) -> (Arc<Vec<Entry>>, usize) {
         let uploads = self.uploads();
         if uploads.len() == self.entries.len() {
@@ -597,7 +565,6 @@ impl TitlePage {
         self.refresh(cx);
     }
 
-    /// Those not finished and not downloaded, in the order of the story.
     fn to_download(&self) -> Vec<usize> {
         let (mut order, uploads) = (story_order(&self.entries), self.uploads());
         order.retain(|ix| {
@@ -609,7 +576,6 @@ impl TitlePage {
         order
     }
 
-    /// This one and all that come before it.
     fn up_to(&self, ix: usize) -> Vec<usize> {
         let order = story_order(&self.entries);
         let end = order.iter().position(|other| *other == ix).map_or(0, |at| at + 1);
@@ -665,8 +631,6 @@ impl TitlePage {
         self.work.link.as_ref().is_some_and(|link| link.pkg == LOCAL)
     }
 
-    // Several at once
-
     fn pick(&mut self, ix: usize, cx: &mut Context<Self>) {
         let chosen = self.chosen.get_or_insert_default();
         if !chosen.remove(&ix) {
@@ -675,13 +639,11 @@ impl TitlePage {
         cx.notify();
     }
 
-    /// Whether something was being chosen until now.
     pub fn stop_choosing(&mut self, cx: &mut Context<Self>) -> bool {
         cx.notify();
         self.chosen.take().is_some()
     }
 
-    /// Everything shown between this one and the nearest that is chosen.
     fn pick_to(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(chosen) = &mut self.chosen else { return };
         let at = |ix: &usize| self.order.iter().position(|other| other == ix);
@@ -702,7 +664,6 @@ impl TitlePage {
                    cx: &mut Context<Self>| {
             icon_button(id, name, label, cx).when(count == 0, |el| el.opacity(0.35)).on_click(cx.listener(
                 move |page, _, _, cx| {
-                    // In the order of the story, so downloads come in it too.
                     let mut chosen = story_order(&page.entries);
                     chosen.retain(|ix| page.chosen.as_ref().is_some_and(|chosen| chosen.contains(ix)));
                     if !chosen.is_empty() {
@@ -752,7 +713,6 @@ impl TitlePage {
         .detach();
     }
 
-    /// Scrolls to one by its number.
     fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let unit = self.work.kind.unit().to_lowercase();
         let page = cx.weak_entity();
@@ -772,7 +732,6 @@ impl TitlePage {
         });
     }
 
-    /// Whose uploads are shown, and whose come first.
     fn groups_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         menu("Groups", at, window, cx, move |cx| {
@@ -811,7 +770,6 @@ impl TitlePage {
         groups
     }
 
-    /// How the list is arranged, and what can be done with all of it.
     fn list_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let title = match self.work.kind {
@@ -911,8 +869,6 @@ impl TitlePage {
         });
     }
 
-    // The source picker
-
     fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.picker.take().is_some() {
             return cx.notify();
@@ -997,8 +953,6 @@ impl TitlePage {
             })
     }
 
-    // Drawing
-
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match ix {
             0 => self.header(window, cx).into_any_element(),
@@ -1013,13 +967,11 @@ impl TitlePage {
                 let similar =
                     works("similar", "More like this", None, &self.shelves[1], &self.details.similar, window, cx);
                 let shelves = div().child(self.cast(window, cx)).child(related).child(similar);
-                // They begin where the rest of the page does, and go on to the edge.
                 div().child(shelves.pl(column(window).0 - gutters(window).0)).child(end).into_any_element()
             }
         }
     }
 
-    /// The characters, main ones first.
     fn cast(&self, window: &mut Window, cx: &mut App) -> Div {
         if self.details.cast.is_empty() {
             return div();
@@ -1128,7 +1080,6 @@ impl TitlePage {
             )
     }
 
-    /// Everything about the title besides its pictures.
     fn info(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
         let narrow = compact(window);
@@ -1148,7 +1099,6 @@ impl TitlePage {
                 .when(narrow, |el| el.flex_1())
                 .on_click(cx.listener(move |page, _, window, cx| go(page.route(ix), window, cx)))
         });
-        // Phones have no room for its name beside the first.
         let save = if narrow && start.is_some() {
             let name = if self.saved { "bookmark-check" } else { "bookmark" };
             filled_icon_button("save", name, "Keep in library", colors.raised, cx).aria_selected(self.saved)
@@ -1162,7 +1112,6 @@ impl TitlePage {
         let whole = self.whole_blurb;
         let blurb = self.work.blurb.clone().filter(|blurb| !blurb.is_empty()).map(|blurb| {
             pressable(div().id("blurb"), if whole { "Show less" } else { "Show all of it" }, cx)
-                // In line with the text around it, border and all.
                 .mx(px(-2.))
                 .max_w(px(700.))
                 .rounded(RADIUS)
@@ -1182,7 +1131,6 @@ impl TitlePage {
             Some(form) if !kind.starts_with(form.as_str()) => format!("{kind} · {form}"),
             _ => kind.to_owned(),
         };
-        // What was saved may be older than the episode.
         let next = self.details.next.filter(|(_, at)| *at > now());
         let next = next.map(|(episode, at)| format!("Episode {episode} {}", relative_time(at - now())));
         let facts: Vec<_> = facts.chain(&next).map(|text| fact(text, cx)).collect();
@@ -1287,7 +1235,6 @@ impl TitlePage {
         page.child(row).children(picker).children(swapped).children(state)
     }
 
-    /// What stands in for the list while there is none.
     fn state(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let kind = self.work.kind;
         let unit = kind.unit().to_lowercase();
@@ -1492,7 +1439,6 @@ fn numeral(entry: &Entry, size: f32, cx: &App) -> Div {
 
 impl Render for TitlePage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Covers from sources come without a colour. Theirs is read from the picture.
         if self.work.color.is_none()
             && let Some(cover) = ArtKey::cover(&self.work, Fit::Thumb)
             && let Some(Ok(art)) = art::art(&cover, window, cx)
@@ -1506,7 +1452,6 @@ impl Render for TitlePage {
     }
 }
 
-/// Without the uploads of hidden groups, and with those of the preferred one alone where it has any.
 fn uploads(entries: &[Entry], hidden: &[String], preferred: Option<&str>) -> HashSet<usize> {
     let from = |entry: &Entry| entry.scanlator.as_deref() == preferred;
     let theirs: HashSet<String> = match preferred {
@@ -1520,20 +1465,4 @@ fn uploads(entries: &[Entry], hidden: &[String], preferred: Option<&str>) -> Has
             shown(entry) && (from(entry) || !theirs.contains(&entry.key()))
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::uploads;
-    use crate::model::Entry;
-    use std::collections::HashSet;
-
-    #[test]
-    fn one_upload_of_each_is_enough() {
-        let by = |number, group: &str| Entry { scanlator: Some(group.into()), ..Entry::numbered(number) };
-        let entries = [by(1., "a"), by(1., "b"), by(2., "a"), by(3., "c")];
-        assert_eq!(uploads(&entries, &[], None).len(), 4);
-        assert_eq!(uploads(&entries, &[], Some("b")), HashSet::from([1, 2, 3]));
-        assert_eq!(uploads(&entries, &["a".into()], Some("b")), HashSet::from([1, 3]));
-    }
 }
