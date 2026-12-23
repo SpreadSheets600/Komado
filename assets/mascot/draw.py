@@ -1,18 +1,21 @@
 # /// script
-# dependencies = ["resvg-py", "pillow"]
+# dependencies = ["resvg-py", "pillow", "numpy"]
 # ///
-"""Draws the cat at the keyboard. `uv run assets/mascot/draw.py` writes a strip of frames per pose."""
+"""Draws the cat at the keyboard, in squares. `uv run assets/mascot/draw.py` writes a strip of frames per pose."""
 
 import io
 import math
 import sys
 from pathlib import Path
 
+import numpy as np
 import resvg_py
 from PIL import Image
 
 SIZE = 400
-OUT = 320
+# Squares along each side, and how many dots of the drawing decide the colour of one.
+SQUARES = 64
+DOTS = 8
 
 INK = "#2a1a2b"
 FUR, STRIPE, FUR_LIGHT = "#f7a145", "#d9752b", "#ffc27a"
@@ -23,7 +26,13 @@ KEY, KEY_DOWN = "#fffaf1", "#ffd45e"
 PINK, PINK_DARK = "#ff9aa0", "#c9505f"
 EYE = "#b7e07a"
 TEAL = "#35c2b0"
-LINE = 5
+WHITE, DROP, SPRING = "#ffffff", "#8fdcff", "#d8d3e0"
+COLORS = (
+    *(INK, FUR, STRIPE, FUR_LIGHT, CREAM, CREAM_DARK, SHIRT, SHIRT_DARK, COLLAR, CASE, CASE_DARK, CASE_LIGHT),
+    *(KEY, KEY_DOWN, PINK, PINK_DARK, EYE, TEAL, WHITE, DROP, SPRING),
+)
+# As thick as a square.
+LINE = 6
 
 
 def path(d, fill="none", stroke=INK, width=LINE):
@@ -89,7 +98,7 @@ def eye(lid, wide):
         f'<clipPath id="lid"><rect x="0" y="{top:.1f}" width="90" height="60"/></clipPath><g clip-path="url(#lid)">'
         + ellipse(x, y, rx, ry, EYE)
         + ellipse(x, y + 1, *pupil, INK, width=0)
-        + ellipse(x + 5, y - 5, 4.5, 5, "#fff", width=0)
+        + ellipse(x + 5, y - 5, 4.5, 5, WHITE, width=0)
         + "</g>"
         + (path(f"M{x - rx - 1} {top:.1f} H{x + rx + 1}", width=6) if lid else "")
     )
@@ -270,29 +279,42 @@ def worry(at):
     out = tail(0.5 * wave(at)) + body()
     out += group(head(0.0, "wavy", ears=1.0, wide=True), 200 + shake, 138)
     out += keyboard(loose=6)
-    out += group(path(spring, width=4.5, stroke="#d8d3e0"), x, 326)
+    out += group(path(spring, width=4.5, stroke=SPRING), x, 326)
     top = 326 - 7 * (4 + 4 * jump)
     out += group(box(-12, -38, 24, 40, 3, KEY), x, top, 10 * wave(at, 1, 0.1))
     out += arm(-1, key_x(2), 312) + arm(1, key_x(10), 312)
     drop = "M0 -17 C10 -2 13 4 13 9 A13 13 0 0 1 -13 9 C-13 4 -10 -2 0 -17 Z"
-    return out + group(path(drop, "#8fdcff"), 306, 78 + 36 * at, 0, 1, min(1, 6 * at, 5 * (1 - at)))
+    return out + group(path(drop, DROP), 306, 78 + 36 * at, 0, 1, min(1, 6 * at, 5 * (1 - at)))
 
 
 POSES = {"play": (play, 24), "wait": (wait, 16), "sleep": (sleep, 16), "worry": (worry, 16)}
 
 
 def frame(inside):
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SIZE} {SIZE}">{inside}</svg>'
-    data = resvg_py.svg_to_bytes(svg_string=svg, width=OUT, height=OUT)
-    return Image.open(io.BytesIO(bytes(data))).convert("RGBA")
+    """Each square has the colour most of it is drawn in. Lines count for more, or thin ones would break."""
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SIZE} {SIZE}" shape-rendering="crispEdges">{inside}</svg>'
+    )
+    wide = SQUARES * DOTS
+    drawn = Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=wide, height=wide))))
+    dots = np.asarray(drawn.convert("RGBA")).astype(int)
+    colors = np.array([[int(color[at : at + 2], 16) for at in (1, 3, 5)] for color in COLORS])
+    nearest = (((dots[:, :, None, :3] - colors) ** 2) * (3, 6, 1)).sum(-1).argmin(-1)
+    nearest[dots[..., 3] < 128] = len(COLORS)
+    votes = np.stack(
+        [(nearest == ix).reshape(SQUARES, DOTS, SQUARES, DOTS).sum((1, 3)) for ix in range(len(COLORS) + 1)], -1
+    ).astype(float)
+    votes[..., COLORS.index(INK)] *= 1.2
+    filled = np.array([(*color, 255) for color in colors] + [(0, 0, 0, 0)], dtype=np.uint8)
+    return Image.fromarray(filled[votes.argmax(-1)])
 
 
 def main():
     folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent
     for name, (draw, count) in POSES.items():
-        strip = Image.new("RGBA", (OUT * count, OUT))
+        strip = Image.new("RGBA", (SQUARES * count, SQUARES))
         for ix in range(count):
-            strip.paste(frame(draw(ix / count)), (OUT * ix, 0))
+            strip.paste(frame(draw(ix / count)), (SQUARES * ix, 0))
         strip.quantize(255, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(
             folder / f"{name}.png", optimize=True
         )

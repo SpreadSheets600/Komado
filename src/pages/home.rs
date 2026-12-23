@@ -10,6 +10,7 @@ use crate::pixel;
 use crate::store::now;
 use crate::theme::{DISPLAY, palette, palette_of};
 use crate::ui::*;
+use crate::waves;
 use futures::stream::{self, StreamExt};
 use gpui::{prelude::*, *};
 use std::collections::HashSet;
@@ -87,6 +88,7 @@ impl Home {
         let core = Core::get(cx);
         self.recent = core.store.recent(24).unwrap_or_default();
         self.recent.retain(|(work, _)| self.kind.is_none_or(|kind| work.kind == kind));
+        cx.notify();
         if self.loading {
             return;
         }
@@ -179,8 +181,8 @@ impl Home {
             loop {
                 cx.background_executor().timer(HERO_TIME).await;
                 let turned = this.update(cx, |home, cx| {
-                    // Only while it is on screen: the colour of the page follows it.
-                    if home.list.logical_scroll_top().item_ix == 0 {
+                    // Only while someone sees it: the colour of the page follows it.
+                    if home.list.logical_scroll_top().item_ix == 0 && waves::awake() {
                         home.turn((home.hero + 1) % home.heroes.len(), cx);
                     }
                 });
@@ -432,7 +434,7 @@ impl Home {
                     .child(save)
                     .into_any_element(),
             ));
-        frame
+        let hero = frame
             .id("hero")
             .on_scroll(cx.listener(Self::pushed))
             .child(div().absolute().inset_0().children(under))
@@ -462,8 +464,8 @@ impl Home {
                     .children(dots)
                     .children(panels),
             )
-            .children(shortcuts)
-            .into_any_element()
+            .children(shortcuts);
+        div().relative().w_full().child(hero).child(settling(height, narrow, &colors)).into_any_element()
     }
 
     /// The titles to come, side by side like the panels of a page. The one on screen stands out.
@@ -480,8 +482,8 @@ impl Home {
                 let time = on.then(|| {
                     div().h_full().bg(colors.accent).with_animation(
                         ("time", self.hero),
-                        // It crawls: more frames would not show.
-                        Animation::new(HERO_TIME).with_max_fps(12.),
+                        // Square by square. Every step draws the page again.
+                        Animation::new(HERO_TIME).with_steps(24),
                         |el, t| el.w(relative(t)),
                     )
                 });

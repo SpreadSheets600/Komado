@@ -110,7 +110,7 @@ impl Render for Welcome {
                         .px(px(if narrow { 18. } else { 48. }))
                         .pt(safe.top + px(if narrow { 60. } else { 44. }))
                         .pb(safe.bottom + px(32.))
-                        .child(cat(Pose::Wait, if narrow { 150. } else { 190. }))
+                        .child(cat(Pose::Wait, if narrow { 128. } else { 192. }))
                         .child(
                             div()
                                 .font_family(DISPLAY)

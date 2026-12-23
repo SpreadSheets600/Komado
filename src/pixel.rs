@@ -12,7 +12,7 @@ pub const LARGE: f32 = 4.;
 const FRAME: Pixels = px(2.);
 
 /// A number from 0 to 1 that is always the same for a square.
-fn chance(x: usize, y: usize) -> f32 {
+pub fn chance(x: usize, y: usize) -> f32 {
     let mut n = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
     n = (n ^ (n >> 15)).wrapping_mul(0x2C1B_3C6D);
     n = (n ^ (n >> 12)).wrapping_mul(0x297A_2D39);
@@ -107,11 +107,21 @@ pub fn leaning(color: Hsla, outline: Option<Hsla>, slant: f32) -> impl IntoEleme
 
 /// Squares of one colour, from none at the top to all at the bottom: how pictures end.
 pub fn dissolve(color: Hsla, cell: f32) -> impl IntoElement {
+    crumble(color, cell, |down| down.powf(1.6))
+}
+
+/// The other way round, for what is under the end of a picture.
+pub fn settle(color: Hsla, cell: f32) -> impl IntoElement {
+    crumble(color, cell, |down| (1. - down).powf(0.8))
+}
+
+/// Squares of one colour, as many in each row as `share` says for how far down it is.
+fn crumble(color: Hsla, cell: f32, share: fn(f32) -> f32) -> impl IntoElement {
     painted(move |bounds, window| {
         let rows = (f32::from(bounds.size.height) / cell).ceil() as usize;
         let columns = (f32::from(bounds.size.width) / cell).ceil() as usize;
         for row in 0..rows {
-            let share = ((row + 1) as f32 / rows as f32).powf(1.6);
+            let share = share((row + 1) as f32 / rows as f32);
             // Neighbours in one go.
             let mut from = None;
             for column in 0..=columns {
@@ -200,7 +210,7 @@ pub fn spinner(id: impl Into<ElementId>, color: Hsla) -> impl IntoElement {
     })
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Scene {
     /// Shelves, and a cat among the books.
     Library,
@@ -215,7 +225,7 @@ pub enum Scene {
     Settings,
 }
 
-fn drawn(scene: Scene) -> &'static GrayImage {
+pub fn drawn(scene: Scene) -> &'static GrayImage {
     static DRAWN: [OnceLock<GrayImage>; 7] = [const { OnceLock::new() }; 7];
     let file: &[u8] = match scene {
         Scene::Library => include_bytes!("../assets/pixels/library.png"),
@@ -228,37 +238,6 @@ fn drawn(scene: Scene) -> &'static GrayImage {
     };
     DRAWN[scene as usize]
         .get_or_init(|| image::load_from_memory_with_format(file, ImageFormat::Png).expect("our own file").into_luma8())
-}
-
-/// A picture in squares of `cell`, falling apart to the left and below. Light passes over it.
-pub fn scene(scene: Scene, color: Hsla, cell: f32) -> impl IntoElement {
-    let picture = drawn(scene);
-    let (width, height) = (picture.width() as f32, picture.height() as f32);
-    div().w(px(width * cell)).h(px(height * cell)).with_animation(
-        ("scene", scene as usize),
-        // It moves like an old game. More frames would only cost.
-        Animation::new(Duration::from_secs(9)).repeat().with_max_fps(8.),
-        move |el, t| {
-            el.relative().child(painted(move |bounds, window| {
-                let gap = (cell * 0.22).max(1.);
-                for (x, y, shade) in picture.enumerate_pixels() {
-                    let shade = shade.0[0] as f32 / 255.;
-                    let (across, down) = (x as f32 / width, y as f32 / height);
-                    let stays = (across * 2.2 - 0.15).min((1. - down) * 3.);
-                    let own = chance(x as usize, y as usize);
-                    if shade == 0. || own > stays {
-                        continue;
-                    }
-                    // A band of light on its way from the left, and squares that twinkle by themselves.
-                    let band = 1. - ((t * 2.6 - 0.8) - (across + down * 0.4)).abs() * 5.;
-                    let twinkle = ((t * 9. + own * 7.) * std::f32::consts::TAU).sin() * 0.12;
-                    let light = (0.5 + twinkle + band.max(0.) * 0.45) * shade;
-                    let part = square(bounds.origin, x as f32 * cell, y as f32 * cell, cell - gap, cell - gap);
-                    window.paint_quad(fill(part, color.opacity(light)));
-                }
-            }))
-        },
-    )
 }
 
 #[cfg(test)]

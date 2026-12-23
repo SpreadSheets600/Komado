@@ -29,6 +29,8 @@ those images after any UI change.
 | `src/ui.rs` | Shared components (buttons, segmented controls, cards, shelves) |
 | `src/pixel.rs` | What makes it look like Komado: stepped corners, blocks, dissolves, the scenes behind pages |
 | `src/pages/` | One file per screen. `home.rs` is Home, Manga and Anime; `welcome.rs` is what someone new sees |
+| `src/waves.rs` | The dithered waves behind every page, and the rule that nothing moves when nobody is there |
+| `src/opening.rs` | What Komado opens with |
 | `src/mascot.rs` | The cat that plays while something loads. Drawn by `assets/mascot/draw.py` |
 | `src/art.rs` | Images: disk cache, decoding, memory budget |
 | `src/anilist.rs` | Discovery (AniList GraphQL), and the limit on what is asked of AniList |

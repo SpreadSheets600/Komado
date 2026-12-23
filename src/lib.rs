@@ -23,6 +23,7 @@ mod mascot;
 mod model;
 #[cfg(not(target_os = "android"))]
 mod mpv;
+mod opening;
 mod overlay;
 mod pages;
 mod pixel;
@@ -33,6 +34,7 @@ mod trial;
 mod ui;
 mod updates;
 mod video;
+mod waves;
 
 use crate::core::Core;
 use gpui::{

@@ -468,6 +468,12 @@ pub fn backdrop(work: &Work, window: &mut Window, cx: &mut App) -> Div {
     picture(key.as_ref(), px(0.), surface, window, cx)
 }
 
+/// Under a picture that ends in squares, `top` down: what is behind the page starts in squares too.
+pub fn settling(top: Pixels, narrow: bool, colors: &Palette) -> Div {
+    let squares = pixel::settle(colors.bg, if narrow { 8. } else { 12. });
+    div().absolute().left_0().right_0().top(top).h(px(if narrow { 72. } else { 132. })).child(squares)
+}
+
 pub fn bar(fraction: f32, colors: &Palette) -> Div {
     div().relative().h(px(4.)).w_full().child(pixel::progress(fraction, colors.accent, colors.text.opacity(0.22), 6.))
 }
@@ -809,7 +815,7 @@ pub fn notice(pose: Pose, title: impl Into<SharedString>, body: impl Into<Shared
         .items_center()
         .gap(px(6.))
         .py(px(20.))
-        .child(cat(pose, 168.))
+        .child(cat(pose, 192.))
         .child(
             div()
                 .pt(px(8.))
@@ -845,7 +851,7 @@ pub fn loading(id: impl Into<ElementId>, cx: &App) -> Div {
             }))
         },
     );
-    div().w_full().flex().flex_col().items_center().gap(px(4.)).py(px(20.)).child(cat(Pose::Play, 184.)).child(
+    div().w_full().flex().flex_col().items_center().gap(px(4.)).py(px(20.)).child(cat(Pose::Play, 192.)).child(
         div().flex().items_center().gap(px(10.)).font_family(DISPLAY).text_size(px(24.)).child("Loading").child(bars),
     )
 }

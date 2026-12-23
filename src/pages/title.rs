@@ -1106,6 +1106,7 @@ impl TitlePage {
                             .child(pixel::dissolve(colors.bg, if narrow { 8. } else { 12. })),
                     ),
             )
+            .child(settling(height, narrow, &colors))
             .child(
                 div()
                     .relative()
