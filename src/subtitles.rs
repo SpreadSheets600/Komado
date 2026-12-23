@@ -208,7 +208,7 @@ pub fn show(cx: &App) {
     }
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(target_os = "android")]
 mod phone {
     use super::*;
     use serde_json::{Value, json};

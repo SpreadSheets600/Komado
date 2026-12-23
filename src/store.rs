@@ -1007,10 +1007,6 @@ mod tests {
         assert_eq!(recent[0].0.key, "a");
     }
 
-    fn chapter(number: f64) -> Entry {
-        serde_json::from_value(serde_json::json!({ "url": format!("/{number}"), "number": number })).unwrap()
-    }
-
     #[test]
     fn the_last_change_counts() {
         let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();

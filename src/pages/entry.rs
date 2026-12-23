@@ -645,7 +645,7 @@ impl Render for Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::{date, keep, written};
+    use super::keep;
     use crate::core::Core;
     use crate::model::{Entry, Work};
     use crate::trackers::{Mark, Status};
