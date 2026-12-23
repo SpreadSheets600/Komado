@@ -3,14 +3,13 @@
 use crate::app::{Back, Route, back, swap};
 use crate::core::Core;
 use crate::downloads;
-use crate::extensions::from_any;
 use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::mpv::{Mpv, State, Track};
 use crate::pages::stay_awake;
 use crate::theme::{DISPLAY, palette};
 use crate::ui::*;
-use crate::video::{self, Chapter, Stream, Video, clock, is_finished, preferred};
+use crate::video::{self, Chapter, Found, Stream, Video, clock, is_finished, near_end, preferred};
 use anyhow::Result;
 use futures::StreamExt;
 use gpui::{prelude::*, *};
@@ -57,6 +56,8 @@ pub struct Player {
     panel: bool,
     hiding: Task<()>,
     open_task: Task<()>,
+    /// Getting the next episode ready.
+    ahead: Option<Task<()>>,
     saved: Instant,
     _updates: Task<()>,
     _awake: Task<()>,
@@ -121,6 +122,7 @@ impl Player {
             panel: false,
             hiding: Task::ready(()),
             open_task: Task::ready(()),
+            ahead: None,
             saved: Instant::now(),
             _updates: updates,
             _awake: stay_awake("Playing video", cx),
@@ -145,14 +147,7 @@ impl Player {
             self.error = None;
             return self.load(video);
         }
-        self.fetch(cx, async move {
-            let ask = async |work: &Work, entry: &Entry| {
-                let stream = Stream::open(core.clone(), work, entry).await?;
-                let (hoster, videos) = stream.first().await?;
-                anyhow::Ok((stream, hoster, videos))
-            };
-            from_any(&core, &work, &entry, ask).await
-        });
+        self.fetch(cx, async move { video::find(&core, &work, &entry).await });
     }
 
     fn find_parts(&mut self, cx: &mut Context<Self>) {
@@ -173,11 +168,7 @@ impl Player {
         });
     }
 
-    fn fetch(
-        &mut self,
-        cx: &mut Context<Self>,
-        videos: impl Future<Output = Result<(Stream, usize, Vec<Video>)>> + 'static,
-    ) {
+    fn fetch(&mut self, cx: &mut Context<Self>, videos: impl Future<Output = Result<Found>> + 'static) {
         self.opening = true;
         self.error = None;
         cx.notify();
@@ -285,6 +276,13 @@ impl Player {
         {
             self.skipped.push(part.start);
             self.seek(part.end, cx);
+        }
+        if self.ahead.is_none()
+            && near_end(self.state.position, self.state.duration)
+            && let Some(ix) = neighbour(&self.entries, self.ix, true)
+        {
+            let next = video::prepare(Core::get(cx), self.work.clone(), self.entries[ix].clone());
+            self.ahead = Some(cx.spawn(async move |_, _| next.await));
         }
         if self.saved.elapsed() > SAVE_EVERY {
             self.save(cx);

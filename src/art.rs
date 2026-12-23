@@ -176,7 +176,14 @@ pub async fn fetch(core: &Core, key: &ArtKey) -> Result<()> {
                 static DOWNLOADS: AtomicU64 = AtomicU64::new(0);
                 let part = path.with_extension(format!("{}.part", DOWNLOADS.fetch_add(1, Ordering::Relaxed)));
                 let params = json!({ "page": page, "target": part, "cover": cover });
-                core.host.source::<serde_json::Value>(&extension, source, "fetchImage", params).await?;
+                let ask = || core.host.source::<serde_json::Value>(&extension, source, "fetchImage", params.clone());
+                if let Err(error) = ask().await {
+                    // The person has to pass a check first. Anything else may work the second time.
+                    if core.host.check_in(&error.to_string()).is_some() {
+                        return Err(error);
+                    }
+                    ask().await?;
+                }
                 std::fs::rename(part, &path)?;
             }
             Origin::File(_) => {}

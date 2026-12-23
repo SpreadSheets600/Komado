@@ -2,11 +2,11 @@
 
 use crate::core::Core;
 use crate::downloads;
-use crate::extensions::from_any;
+use crate::extensions::from_fastest;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::theme::{self, Base, Palette, VERMILION};
 use crate::ui::tint;
-use crate::video::{self, Chapter, Stream, Video, is_finished, preferred};
+use crate::video::{self, Chapter, Stream, Video, is_finished, near_end, preferred};
 use anyhow::{Context as _, Result, anyhow};
 use futures::{StreamExt, channel::mpsc, executor::block_on, future::Either};
 use gpui::Application;
@@ -141,7 +141,7 @@ async fn follow(
             Some(_) => None,
             None => Some(Box::pin(open(core.clone(), work.clone(), entry.clone()))),
         };
-        let mut done = false;
+        let (mut done, mut prepared) = (false, false);
         // Until another episode is asked for.
         let other = loop {
             let event = match opening.take() {
@@ -179,6 +179,14 @@ async fn follow(
                         done: is_finished(position, duration),
                     };
                     done = progress.done;
+                    if !prepared
+                        && near_end(position, duration)
+                        && let Some(next) = neighbour(&entries, ix, true)
+                    {
+                        prepared = true;
+                        let (core, work, next) = (core.clone(), work.clone(), entries[next].clone());
+                        std::thread::spawn(move || block_on(video::prepare(core, work, next)));
+                    }
                     if let Err(error) = core.store.set_progress(&work, &progress) {
                         log::error!("saving progress: {error}");
                     }
@@ -246,7 +254,13 @@ async fn open(core: Core, work: Work, entry: Entry) -> Result<Opened> {
         let at = preferred(&core, &videos);
         pick(stream, server, videos, at).await
     };
-    from_any(&core, &work, &entry, ask).await
+    if let Some((stream, server, videos)) = core.videos.take(&work, &entry) {
+        let at = preferred(&core, &videos);
+        if let Ok(opened) = pick(stream, server, videos, at).await {
+            return Ok(opened);
+        }
+    }
+    from_fastest(&core, &work, &entry, ask).await
 }
 
 async fn change(stream: Stream, server: usize) -> Result<Opened> {

@@ -4,9 +4,12 @@
 use crate::core::Core;
 use crate::model::{Entry, Kind, Link, Work, number_in};
 use anyhow::{Context as _, Result, bail, ensure};
+use futures::future::{Either, select};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use std::pin::pin;
+use std::time::Duration;
 use url::Url;
 
 const MAX_INDEX: u64 = 32 << 20;
@@ -511,26 +514,59 @@ pub async fn from_any<T>(
     entry: &Entry,
     ask: impl AsyncFn(&Work, &Entry) -> Result<T>,
 ) -> Result<T> {
-    let failure = match ask(work, entry).await {
-        Ok(found) => return Ok(found),
-        Err(error) => error,
+    match ask(work, entry).await {
+        Ok(found) => Ok(found),
+        Err(failure) => elsewhere(core, work, entry, &ask).await.ok_or(failure),
+    }
+}
+
+/// How long a source may take before the others are asked beside it.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// As `from_any`, for someone who is waiting: takes the first that answers once the title's own is slow.
+pub async fn from_fastest<T>(
+    core: &Core,
+    work: &Work,
+    entry: &Entry,
+    ask: impl AsyncFn(&Work, &Entry) -> Result<T>,
+) -> Result<T> {
+    let own = pin!(ask(work, entry));
+    let slow = pin!(blocking::unblock(|| std::thread::sleep(PATIENCE)));
+    let own = match select(own, slow).await {
+        Either::Left((Ok(found), _)) => return Ok(found),
+        Either::Left((Err(failure), _)) => return elsewhere(core, work, entry, &ask).await.ok_or(failure),
+        Either::Right((_, own)) => own,
     };
+    let others = pin!(elsewhere(core, work, entry, &ask));
+    match select(own, others).await {
+        Either::Left((Ok(found), _)) | Either::Right((Some(found), _)) => Ok(found),
+        Either::Left((Err(failure), others)) => others.await.ok_or(failure),
+        Either::Right((None, own)) => own.await,
+    }
+}
+
+async fn elsewhere<T>(
+    core: &Core,
+    work: &Work,
+    entry: &Entry,
+    ask: &impl AsyncFn(&Work, &Entry) -> Result<T>,
+) -> Option<T> {
     // Without a number there is no telling which one it is elsewhere.
     if entry.number < 0. {
-        return Err(failure);
+        return None;
     }
-    for link in core.store.links(work)? {
+    for link in core.store.links(work).ok()? {
         if work.link.as_ref().is_some_and(|own| own.same_source(&link)) {
             continue;
         }
         let Ok(listed) = entries(core, work.kind, &link).await else { continue };
         let Some(same) = listed.iter().find(|other| other.number == entry.number) else { continue };
-        log::info!("{} from {} instead: {failure}", work.title, link.source_name);
+        log::info!("{} from {} instead", work.title, link.source_name);
         if let Ok(found) = ask(&Work { link: Some(link), ..work.clone() }, same).await {
-            return Ok(found);
+            return Some(found);
         }
     }
-    Err(failure)
+    None
 }
 
 /// How alike two titles are: shared letter pairs, ignoring case and punctuation.

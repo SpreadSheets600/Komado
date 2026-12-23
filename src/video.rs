@@ -2,7 +2,8 @@
 
 use crate::anilist;
 use crate::core::Core;
-use crate::extensions::Installed;
+use crate::downloads;
+use crate::extensions::{Installed, from_fastest};
 use crate::model::{Entry, Work};
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -115,6 +116,38 @@ impl Stream {
         ready.subtitles.retain(|side| is_web(&side.url));
         ready.audio.retain(|side| is_web(&side.url));
         Ok(ready)
+    }
+}
+
+/// A stream, the server to start with, and the videos it has.
+pub type Found = (Stream, usize, Vec<Video>);
+
+/// The videos of an episode, from whichever of the title's sources has them.
+pub async fn find(core: &Core, work: &Work, entry: &Entry) -> Result<Found> {
+    if let Some(found) = core.videos.take(work, entry) {
+        return Ok(found);
+    }
+    let ask = async |work: &Work, entry: &Entry| {
+        let stream = Stream::open(core.clone(), work, entry).await?;
+        let (server, videos) = stream.first().await?;
+        Ok((stream, server, videos))
+    };
+    from_fastest(core, work, entry, ask).await
+}
+
+/// Whether so little is left that the next episode should be got ready.
+pub fn near_end(position: f64, duration: f64) -> bool {
+    duration > 0. && duration - position < 120.
+}
+
+/// Finds an episode's videos before it is opened, unless it is on the device.
+pub async fn prepare(core: Core, work: Work, entry: Entry) {
+    if downloads::video(&core, &work, &entry).is_some() {
+        return;
+    }
+    match find(&core, &work, &entry).await {
+        Ok(found) => core.videos.keep(&work, &entry, found),
+        Err(error) => log::info!("getting {} ready: {error}", entry.label(work.kind)),
     }
 }
 
