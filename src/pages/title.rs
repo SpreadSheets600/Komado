@@ -190,7 +190,8 @@ impl TitlePage {
                 work.banner = found.background;
                 work.blurb = found.description.as_deref().map(anilist::plain_text);
                 work.genres = found.genres;
-                work.facts.extend(found.author);
+                // Saved titles come with it already.
+                work.facts.extend(found.author.filter(|author| !work.facts.contains(author)));
                 cx.notify();
             })
             .ok();
