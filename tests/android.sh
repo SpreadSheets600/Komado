@@ -60,28 +60,25 @@ launch() {
     sleep 20
 }
 
-# A fresh system sets up its input devices for a while, which cancels gestures.
 sleep 45
 adb logcat -c
 launch
 shoot home 5
-adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
-shoot continue 4
-tap 100 510
+# The first two cards under "Continue" show above the bar. Scrolling to them first is no good: a fresh
+# system sets up its input devices again and again for a while, which cancels gestures.
+tap 100 775
 shoot player 20 PlayerActivity
 tap 450 200
 shoot player-controls 1 PlayerActivity
 launch
-adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
-sleep 3
-tap 360 510
+tap 360 775
 shoot reader 15
 tap 206 450
 shoot reader-controls 1
 launch
 tap 286 850
 shoot library 5
-tap 80 290
+tap 80 380
 shoot entries 8
 # Its second source, a Mangayomi script.
 tap 275 671
@@ -95,6 +92,8 @@ adb shell am start -W -n "$app/dev.gpui.mobile.GpuiActivity"
 shoot reopened 20
 adb shell settings put system font_scale 1.15
 shoot changed 5
+adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
+shoot scrolled 4
 adb logcat -d >"$out/logcat.txt"
 grep -E " (komado|AndroidRuntime|DEBUG|RustStdoutStderr) *:| [EF] " "$out/logcat.txt" | grep -iE "komado|FATAL|panic|scancore" | tail -60 || true
 exit $failed

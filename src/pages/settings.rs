@@ -1,6 +1,7 @@
 use crate::core::Core;
 use crate::theme::palette;
 use crate::ui::*;
+use crate::updates::EVERY;
 use gpui::{prelude::*, *};
 
 const LANGUAGES: &[(&str, &str)] = &[
@@ -100,6 +101,30 @@ impl Render for Settings {
                         "Which side the next page is on.",
                         &[("rtl", "Right to left"), ("ltr", "Left to right")],
                         "rtl",
+                        cx,
+                    ))
+                    .child(setting(
+                        "updates.every",
+                        "Look for new episodes and chapters",
+                        "Of the titles in your library, when Komado opens. What is new is listed under Activity.",
+                        EVERY,
+                        "12",
+                        cx,
+                    ))
+                    .child(setting(
+                        "updates.notify",
+                        "Notifications",
+                        "Tells you through the system when something new is out.",
+                        &[("1", "On"), ("0", "Off")],
+                        "1",
+                        cx,
+                    ))
+                    .child(setting(
+                        "incognito",
+                        "Incognito",
+                        "While it is on, nothing you open is remembered: no history and no progress.",
+                        &[("0", "Off"), ("1", "On")],
+                        "0",
                         cx,
                     ))
                     .child(setting(

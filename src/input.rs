@@ -57,6 +57,8 @@ pub struct TextField {
     line: Option<ShapedLine>,
     bounds: Option<Bounds<Pixels>>,
     selecting: bool,
+    /// Shown as stars.
+    pub secret: bool,
 }
 
 impl EventEmitter<FieldEvent> for TextField {}
@@ -73,6 +75,7 @@ impl TextField {
             line: None,
             bounds: None,
             selecting: false,
+            secret: false,
         }
     }
 
@@ -415,6 +418,9 @@ impl Element for Line {
         let style = window.text_style();
         let (text, color) = if field.content.is_empty() {
             (field.placeholder.clone(), colors.muted)
+        } else if field.secret {
+            // As many bytes, so places in it stay places in the text.
+            ("*".repeat(field.content.len()).into(), colors.text)
         } else {
             (field.content.clone(), colors.text)
         };
@@ -486,7 +492,7 @@ impl Render for TextField {
             .id("field")
             .role(Role::TextInput)
             .aria_label(self.placeholder.clone())
-            .aria_value(self.content.clone())
+            .when(!self.secret, |el| el.aria_value(self.content.clone()))
             .key_context("TextField")
             .track_focus(&self.focus)
             .cursor(CursorStyle::IBeam)

@@ -13,6 +13,7 @@ use serde_json::json;
 use std::sync::{Arc, Mutex};
 
 const PLAYER: &str = "io.github.spreadsheets600.komado.PlayerActivity";
+const PHONE: &str = "io.github.spreadsheets600.komado.Phone";
 
 #[unsafe(no_mangle)]
 fn android_main(app: android_activity::AndroidApp) {
@@ -60,7 +61,7 @@ pub fn play(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize) {
     *PLAYER_EVENTS.lock().unwrap() = Some(tx);
     // Not GPUI's threads: those sleep while another activity is in front.
     std::thread::spawn(move || {
-        if let Err(error) = tell("open", &json!({ "title": work.title }).to_string()) {
+        if let Err(error) = tell(PLAYER, "open", &json!({ "title": work.title }).to_string()) {
             return log::error!("the player did not open: {error}");
         }
         block_on(follow(core, work, entries, ix, rx));
@@ -84,7 +85,7 @@ async fn follow(
             "previous": neighbour(&entries, ix, false).is_some(),
             "next": neighbour(&entries, ix, true).is_some(),
         });
-        tell("prepare", &about.to_string()).ok();
+        tell(PLAYER, "prepare", &about.to_string()).ok();
 
         let mut stream: Option<(Stream, Vec<Video>, usize)> = None;
         let mut opening = Some(Box::pin(open(core.clone(), work.clone(), entry.clone())));
@@ -94,11 +95,11 @@ async fn follow(
                 Some(task) => match futures::future::select(task, events.next()).await {
                     Either::Left((Ok((found, videos, at, video)), _)) => {
                         stream = Some((found, videos, at));
-                        tell("play", &json!(video).to_string()).ok();
+                        tell(PLAYER, "play", &json!(video).to_string()).ok();
                         continue;
                     }
                     Either::Left((Err(error), _)) => {
-                        tell("fail", &error.to_string()).ok();
+                        tell(PLAYER, "fail", &error.to_string()).ok();
                         continue;
                     }
                     Either::Right((event, task)) => {
@@ -127,12 +128,12 @@ async fn follow(
                     Some((stream, videos, at)) if *at + 1 < videos.len() => {
                         *at += 1;
                         match stream.resolve(&videos[*at]).await {
-                            Ok(video) => tell("play", &json!(video).to_string()).ok(),
-                            Err(error) => tell("fail", &error.to_string()).ok(),
+                            Ok(video) => tell(PLAYER, "play", &json!(video).to_string()).ok(),
+                            Err(error) => tell(PLAYER, "fail", &error.to_string()).ok(),
                         };
                     }
                     _ => {
-                        tell("fail", &error).ok();
+                        tell(PLAYER, "fail", &error).ok();
                     }
                 },
                 Some(direction @ (Event::Next | Event::Previous)) => {
@@ -155,10 +156,17 @@ async fn open(core: Core, work: Work, entry: Entry) -> Result<(Stream, Vec<Video
     Ok((stream, videos, at, video))
 }
 
-/// Calls one of the player's static methods, which all take one string.
-fn tell(method: &'static str, message: &str) -> Result<()> {
+/// Shows a notification of the system's own.
+pub fn notify(title: &str, body: &str) {
+    if let Err(error) = tell(PHONE, "notify", &json!({ "title": title, "body": body }).to_string()) {
+        log::warn!("a notification was not shown: {error}");
+    }
+}
+
+/// Calls `tell` of one of the app's own classes.
+fn tell(class: &str, method: &'static str, message: &str) -> Result<()> {
     mobile::with_env(|env| {
-        let player = mobile::find_app_class(env, PLAYER)?;
+        let player = mobile::find_app_class(env, class)?;
         let context = mobile::activity(env)?;
         let message = env.new_string(message).map_err(|e| e.to_string())?;
         let method = env.new_string(method).map_err(|e| e.to_string())?;

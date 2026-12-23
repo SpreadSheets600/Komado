@@ -114,7 +114,7 @@ impl Work {
 }
 
 /// An episode or a chapter.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub url: String,
     #[serde(default)]
