@@ -18,6 +18,7 @@ mod overlay;
 mod pages;
 mod store;
 mod theme;
+mod trackers;
 mod ui;
 mod updates;
 mod video;
@@ -51,6 +52,8 @@ fn start(core: Core, cx: &mut App) {
     cx.activate(true);
     updates::check_if_due(cx);
     follow_downloads(cx);
+    let core = Core::get(cx);
+    std::thread::spawn(move || trackers::deliver(&core));
 }
 
 /// Goes on with what was left, and draws the screens again as things arrive.

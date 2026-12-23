@@ -1,6 +1,12 @@
 //! What every screen shares: storage, network, the extension host.
 
-use crate::{downloads::Queue, host::Host, store::Store};
+use crate::{
+    downloads::{self, Queue},
+    host::Host,
+    model::{Entry, Work},
+    store::Store,
+    trackers,
+};
 use anyhow::Result;
 use gpui::{App, Global};
 use std::{ops::Deref, path::PathBuf, sync::Arc, time::Duration};
@@ -50,6 +56,12 @@ impl Core {
 
     pub fn get(cx: &App) -> Self {
         cx.global::<Self>().clone()
+    }
+
+    /// What follows once an episode or chapter was finished and left.
+    pub fn finished(&self, work: &Work, entries: &Arc<Vec<Entry>>, ix: usize) {
+        downloads::finished(self.clone(), work.clone(), entries.clone(), ix);
+        trackers::reached(self, work, [&entries[ix]]);
     }
 }
 

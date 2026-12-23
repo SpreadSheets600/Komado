@@ -217,7 +217,7 @@ async fn follow(
             }
         };
         if done {
-            downloads::finished(core.clone(), work.clone(), entries.clone(), ix);
+            core.finished(&work, &entries, ix);
         }
         let Some(other) = other else { return };
         ix = other;

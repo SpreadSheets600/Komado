@@ -11,9 +11,11 @@ use crate::pages::{
     browse::field,
     home::{save_button, works},
     library::lists_menu,
+    tracking::tracking_menu,
 };
 use crate::store::now;
 use crate::theme::{DISPLAY, palette};
+use crate::trackers;
 use crate::ui::*;
 use anyhow::Result;
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -495,6 +497,8 @@ impl TitlePage {
         let entries: Vec<&Entry> = which.iter().map(|ix| &self.entries[*ix]).collect();
         if let Err(error) = Core::get(cx).store.set_done(&self.work, &entries, done) {
             say(format!("That was not saved. {error}"), cx);
+        } else if done {
+            trackers::reached(&Core::get(cx), &self.work, entries);
         }
         self.refresh(cx);
     }
@@ -846,6 +850,11 @@ impl TitlePage {
         let lists = icon_button("lists", "tag", "Lists it is in", cx).bg(colors.raised).on_click(cx.listener(
             |page, event: &ClickEvent, window, cx| lists_menu(page.work.clone(), event.position(), window, cx),
         ));
+        let tracking = (!trackers::connected(&Core::get(cx), self.work.kind).is_empty()).then(|| {
+            icon_button("tracking", "flag", "Where it is on other sites", cx).bg(colors.raised).on_click(cx.listener(
+                |page, event: &ClickEvent, window, cx| tracking_menu(page.work.clone(), event.position(), window, cx),
+            ))
+        });
         let whole = self.whole_blurb;
         let blurb = self.work.blurb.clone().filter(|blurb| !blurb.is_empty()).map(|blurb| {
             pressable(div().id("blurb"), if whole { "Show less" } else { "Show all of it" }, cx)
@@ -885,7 +894,17 @@ impl TitlePage {
             .children(
                 self.work.credit.clone().map(|name| div().text_size(px(14.)).text_color(colors.muted).child(name)),
             )
-            .child(div().flex().flex_wrap().gap(px(10.)).py(px(3.)).children(start).child(save).child(lists))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(10.))
+                    .py(px(3.))
+                    .children(start)
+                    .child(save)
+                    .child(lists)
+                    .children(tracking),
+            )
             .children(blurb)
             .when(!self.work.genres.is_empty(), |el| {
                 el.child(

@@ -187,7 +187,7 @@ impl Reader {
             done: false,
             _closed: cx.on_release(|reader, cx| {
                 if reader.done {
-                    downloads::finished(Core::get(cx), reader.work.clone(), reader.entries.clone(), reader.ix);
+                    Core::get(cx).finished(&reader.work, &reader.entries, reader.ix);
                 }
             }),
             _awake: stay_awake("Reading", cx),

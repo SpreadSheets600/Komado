@@ -134,6 +134,11 @@ fn unnumbered() -> f64 {
 }
 
 impl Entry {
+    /// One known only by its number, until a source lists it.
+    pub fn numbered(number: f64) -> Self {
+        Self { url: String::new(), name: String::new(), number, uploaded: 0, scanlator: None, preview: None }
+    }
+
     /// Progress follows the number, so it survives switching to another source.
     pub fn key(&self) -> String {
         if self.number >= 0. { format!("n{}", self.number) } else { self.url.clone() }
@@ -238,7 +243,7 @@ mod tests {
     use super::*;
 
     fn entry(number: f64) -> Entry {
-        Entry { url: format!("/{number}"), name: String::new(), number, uploaded: 0, scanlator: None, preview: None }
+        Entry { url: format!("/{number}"), ..Entry::numbered(number) }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use crate::core::Core;
 use crate::downloads;
 use crate::overlay::say;
+use crate::pages::tracking::accounts;
 use crate::theme::palette;
 use crate::ui::*;
 use crate::updates::EVERY;
@@ -140,6 +141,7 @@ impl Render for Settings {
                         "en",
                         cx,
                     ))
+                    .child(accounts(cx))
                     .child(setting(
                         "reader.layout",
                         "Comic pages",

@@ -85,7 +85,7 @@ impl Player {
         let closed = cx.on_release(|player, cx| {
             player.save(cx);
             if is_finished(player.state.position, player.state.duration) {
-                downloads::finished(Core::get(cx), player.work.clone(), player.entries.clone(), player.ix);
+                Core::get(cx).finished(&player.work, &player.entries, player.ix);
             }
         });
         let key = entries[ix].key();

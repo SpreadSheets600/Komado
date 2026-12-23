@@ -3,6 +3,7 @@
 use crate::downloads::{Download, State};
 use crate::extensions::{Installed, Repo};
 use crate::model::{Entry, Kind, Link, Progress, Work};
+use crate::trackers::{Service, Track};
 use anyhow::{Context as _, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -73,6 +74,17 @@ const SCHEMA: &str = "
         total INTEGER NOT NULL DEFAULT 0,
         bytes INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (work, key)
+    );
+    CREATE TABLE IF NOT EXISTS tracks (
+        work TEXT NOT NULL REFERENCES works(key) ON DELETE CASCADE,
+        service TEXT NOT NULL,
+        id TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        mark TEXT,
+        off INTEGER NOT NULL DEFAULT 0,
+        -- The last one finished that the site has not heard of.
+        waiting INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (work, service)
     );
     CREATE TABLE IF NOT EXISTS repos (url TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS extensions (pkg TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -544,6 +556,80 @@ impl Store {
         Ok(())
     }
 
+    // Lists on other sites
+
+    pub fn tracks(&self, work: &str) -> Result<Vec<Track>> {
+        let db = self.db();
+        let mut statement = db.prepare("SELECT service, id, title, mark, off FROM tracks WHERE work = ?1")?;
+        let mut rows = statement.query([work])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let Some(service) = Service::named(&row.get::<_, String>(0)?) else { continue };
+            let mark: Option<String> = row.get(3)?;
+            out.push(Track {
+                service,
+                id: row.get(1)?,
+                title: row.get(2)?,
+                mark: mark.and_then(|mark| serde_json::from_str(&mark).ok()),
+                off: row.get(4)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn save_track(&self, work: &Work, track: &Track) -> Result<()> {
+        if self.work(&work.key)?.is_none() {
+            self.save_work(work)?;
+        }
+        let mark = track.mark.as_ref().map(serde_json::to_string).transpose()?;
+        self.db().execute(
+            "INSERT INTO tracks (work, service, id, title, mark, off) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(work, service) DO UPDATE SET id = excluded.id, title = excluded.title,
+                 mark = excluded.mark, off = excluded.off",
+            params![work.key, track.service.name(), track.id, track.title, mark, track.off],
+        )?;
+        Ok(())
+    }
+
+    /// A site has to hear that `number` was finished.
+    pub fn await_track(&self, work: &Work, service: Service, number: u32) -> Result<()> {
+        if self.work(&work.key)?.is_none() {
+            self.save_work(work)?;
+        }
+        self.db().execute(
+            "INSERT INTO tracks (work, service, waiting) VALUES (?1, ?2, ?3)
+             ON CONFLICT(work, service) DO UPDATE SET waiting = max(waiting, excluded.waiting) WHERE NOT off",
+            params![work.key, service.name(), number],
+        )?;
+        Ok(())
+    }
+
+    pub fn awaiting(&self) -> Result<Vec<(Work, Service, u32)>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT w.body, t.service, t.waiting FROM tracks t JOIN works w ON w.key = t.work
+             WHERE t.waiting > 0 AND NOT t.off",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let (body, service): (String, String) = (row.get(0)?, row.get(1)?);
+            if let (Ok(work), Some(service)) = (serde_json::from_str(&body), Service::named(&service)) {
+                out.push((work, service, row.get(2)?));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Unless a later one was finished while it was told.
+    pub fn heard(&self, work: &str, service: Service, number: u32) -> Result<()> {
+        self.db().execute(
+            "UPDATE tracks SET waiting = 0 WHERE work = ?1 AND service = ?2 AND waiting <= ?3",
+            params![work, service.name(), number],
+        )?;
+        Ok(())
+    }
+
     // Settings and cached answers
 
     pub fn setting(&self, key: &str) -> Option<String> {
@@ -673,6 +759,26 @@ mod tests {
         assert!(store.history(10).unwrap().is_empty(), "marking is not reading");
         store.set_done(&a, &[&chapter(1.)], false).unwrap();
         assert_eq!(store.library().unwrap()[0].left(), 2);
+    }
+
+    #[test]
+    fn sites_hear_of_everything_once() {
+        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
+        let (a, service) = (work("a"), Service::Kitsu);
+        store.await_track(&a, service, 4).unwrap();
+        store.await_track(&a, service, 3).unwrap();
+        assert_eq!(store.awaiting().unwrap()[0].2, 4);
+        let track = Track { service, id: "7".into(), title: "A".into(), mark: None, off: false };
+        store.save_track(&a, &track).unwrap();
+        store.await_track(&a, service, 5).unwrap();
+        store.heard("a", service, 4).unwrap();
+        assert_eq!(store.awaiting().unwrap().len(), 1, "5 was finished meanwhile");
+        store.heard("a", service, 5).unwrap();
+        assert!(store.awaiting().unwrap().is_empty());
+        assert_eq!(store.tracks("a").unwrap()[0].id, "7");
+        store.save_track(&a, &Track { off: true, ..track }).unwrap();
+        store.await_track(&a, service, 6).unwrap();
+        assert!(store.awaiting().unwrap().is_empty(), "not while it is off");
     }
 
     #[test]

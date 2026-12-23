@@ -442,7 +442,7 @@ pub async fn from_any<T>(
 }
 
 /// How alike two titles are: shared letter pairs, ignoring case and punctuation.
-fn similarity(a: &str, b: &str) -> f32 {
+pub fn similarity(a: &str, b: &str) -> f32 {
     let normal = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<Vec<_>>();
     let (a, b) = (normal(a), normal(b));
     if a == b {

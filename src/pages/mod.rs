@@ -9,6 +9,7 @@ pub mod player;
 pub mod reader;
 pub mod settings;
 pub mod title;
+pub mod tracking;
 
 use gpui::{App, AppContext, Task};
 

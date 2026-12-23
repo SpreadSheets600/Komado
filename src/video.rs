@@ -182,6 +182,7 @@ pub fn parts(core: &Core, work: &Work, entry: &Entry) -> Vec<Chapter> {
         return Vec::new();
     }
     let found = anilist::mal_id(core, work).and_then(|id| {
+        let Some(id) = id else { return Ok(Vec::new()) };
         let key = format!("skips:{id}:{}", entry.number);
         if let Some((parts, age)) = core.store.cached::<Vec<Chapter>>(&key)
             && age < 7 * 86_400

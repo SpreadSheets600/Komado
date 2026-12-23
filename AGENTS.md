@@ -35,6 +35,7 @@ those images after any UI change.
 | `src/store.rs` | SQLite: library, progress, settings |
 | `src/updates.rs` | Looking for new episodes and chapters |
 | `src/downloads.rs` | Episodes and chapters kept on the device |
+| `src/trackers.rs` | Lists on AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi |
 | `src/overlay.rs` | Menus, small forms and messages over the pages |
 | `src/video.rs` | From an episode to an address a player can open |
 | `src/mpv.rs` | libmpv, loaded at run time (desktop) |

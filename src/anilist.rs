@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
-const API: &str = "https://graphql.anilist.co";
+pub const API: &str = "https://graphql.anilist.co";
 
 const CARD: &str = "fragment card on Media {
     id type format status seasonYear startDate { year } episodes chapters averageScore genres
@@ -264,8 +264,13 @@ pub struct Details {
     pub similar: Vec<Work>,
 }
 
+/// A query that asks for `...card`, with what that is.
+pub fn with_card(query: &str) -> String {
+    format!("{query} {CARD}")
+}
+
 fn query(core: &Core, query: &str, variables: Value) -> Result<Value> {
-    let body = json!({ "query": format!("{query} {CARD}"), "variables": variables });
+    let body = json!({ "query": with_card(query), "variables": variables });
     let mut answer: Value = core
         .http
         .post(API)
@@ -280,7 +285,7 @@ fn query(core: &Core, query: &str, variables: Value) -> Result<Value> {
     Ok(answer["data"].take())
 }
 
-fn works(value: &Value) -> Vec<Work> {
+pub fn works(value: &Value) -> Vec<Work> {
     let rows = value.as_array().into_iter().flatten();
     rows.filter_map(|row| Some(Media::deserialize(row).ok()?.work())).collect()
 }
@@ -407,17 +412,37 @@ pub fn details(core: &Core, id: i64) -> Result<Details> {
 }
 
 /// The title's number on MyAnimeList, which AniSkip and others go by.
-pub fn mal_id(core: &Core, work: &Work) -> Result<i64> {
-    let id = work.anilist.ok_or_else(|| anyhow!("This title is not on AniList."))?;
+pub fn mal_id(core: &Core, work: &Work) -> Result<Option<i64>> {
+    let Some(id) = work.anilist else { return Ok(None) };
     let key = format!("mal:{id}");
-    if let Some((found, _)) = core.store.cached::<i64>(&key) {
+    if let Some((found, _)) = core.store.cached::<Option<i64>>(&key) {
         return Ok(found);
     }
     let body = json!({ "query": "query ($id: Int) { Media(id: $id) { idMal } }", "variables": { "id": id } });
     let answer: Value = core.http.post(API).send_json(&body)?.body_mut().read_json()?;
-    let found = answer["data"]["Media"]["idMal"].as_i64().ok_or_else(|| anyhow!("It is not on MyAnimeList."))?;
+    let found = answer["data"]["Media"]["idMal"].as_i64();
     core.store.cache(&key, &found)?;
     Ok(found)
+}
+
+/// The titles with these numbers on MyAnimeList.
+pub fn by_mal_ids(core: &Core, kind: Kind, ids: &[i64]) -> Result<Vec<(i64, Work)>> {
+    let mut out = Vec::new();
+    for (ix, some) in ids.chunks(50).enumerate() {
+        if ix > 0 {
+            // AniList answers 30 questions a minute.
+            std::thread::sleep(std::time::Duration::from_millis(2100));
+        }
+        let data = query(
+            core,
+            "query ($ids: [Int], $type: MediaType) { Page(perPage: 50) {
+                media(idMal_in: $ids, type: $type) { idMal ...card } } }",
+            json!({ "ids": some, "type": kind }),
+        )?;
+        let rows = data["Page"]["media"].as_array().into_iter().flatten();
+        out.extend(rows.filter_map(|row| Some((row["idMal"].as_i64()?, Media::deserialize(row).ok()?.work()))));
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

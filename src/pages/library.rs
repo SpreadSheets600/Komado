@@ -6,6 +6,7 @@ use crate::overlay::{Ask, Item, form, menu, say};
 use crate::pages::{browse::field, home::work_card};
 use crate::store::Saved;
 use crate::theme::palette;
+use crate::trackers;
 use crate::ui::*;
 use crate::updates;
 use gpui::{prelude::*, *};
@@ -387,6 +388,8 @@ pub fn work_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
                     let all: Vec<&Entry> = entries.iter().collect();
                     if let Err(error) = Core::get(cx).store.set_done(&own, &all, done) {
                         say(error.to_string(), cx);
+                    } else if done {
+                        trackers::reached(&Core::get(cx), &own, all);
                     }
                     refresh(cx);
                 }));
