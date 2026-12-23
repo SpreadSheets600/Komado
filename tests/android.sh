@@ -60,33 +60,18 @@ launch() {
     sleep 20
 }
 
-# A fresh system sets up its input devices again and again for a while, which cancels gestures.
-settle() {
-    for _ in $(seq 30); do
-        since=$(adb shell "date -d @\$((\$(date +%s) - 12)) '+%m-%d %H:%M:%S.000'" | tr -d '\r')
-        adb logcat -d -T "$since" | grep "Reconfiguring input devices" >/dev/null || return 0
-        sleep 5
-    done
-}
-down() {
-    settle
-    adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
-}
-
 sleep 45
 adb logcat -c
 launch
 shoot home 5
-down
-shoot continue 4
-tap 100 510
+# The first two cards under "Continue" show above the bar. Scrolling to them first is no good: a fresh
+# system sets up its input devices again and again for a while, which cancels gestures.
+tap 100 775
 shoot player 20 PlayerActivity
 tap 450 200
 shoot player-controls 1 PlayerActivity
 launch
-down
-sleep 3
-tap 360 510
+tap 360 775
 shoot reader 15
 tap 206 450
 shoot reader-controls 1
@@ -107,6 +92,8 @@ adb shell am start -W -n "$app/dev.gpui.mobile.GpuiActivity"
 shoot reopened 20
 adb shell settings put system font_scale 1.15
 shoot changed 5
+adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
+shoot scrolled 4
 adb logcat -d >"$out/logcat.txt"
 grep -E " (komado|AndroidRuntime|DEBUG|RustStdoutStderr) *:| [EF] " "$out/logcat.txt" | grep -iE "komado|FATAL|panic|scancore" | tail -60 || true
 exit $failed
