@@ -379,17 +379,19 @@ impl Browse {
             .flex_col()
             .gap(px(16.))
             .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .justify_between()
-                    .pr(right)
-                    .child(page_title("Browse", Some(about), window, cx))
-                    .child(
+                page_title(
+                    "Browse",
+                    Some(about),
+                    Some(
                         icon_button("extensions", "puzzle", "Extensions", cx)
                             .bg(colors.raised)
-                            .on_click(|_, window, cx| go(Route::Tab(Tab::Extensions), window, cx)),
+                            .on_click(|_, window, cx| go(Route::Tab(Tab::Extensions), window, cx))
+                            .into_any_element(),
                     ),
+                    window,
+                    cx,
+                )
+                .pr(right),
             )
             .child(
                 div()

@@ -913,7 +913,7 @@ impl TitlePage {
             pressable(div().id("blurb"), if whole { "Show less" } else { "Show all of it" }, cx)
                 // In line with the text around it, border and all.
                 .mx(px(-2.))
-                .max_w(px(760.))
+                .max_w(px(700.))
                 .rounded(RADIUS)
                 .text_size(px(15.))
                 .line_height(px(24.))
@@ -926,8 +926,11 @@ impl TitlePage {
                 }))
         });
         let mut facts = self.work.facts.iter();
-        let above = [Some(self.work.kind.shelf()), facts.next().map(String::as_str)];
-        let above = above.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let kind = self.work.kind.shelf();
+        let above = match facts.next() {
+            Some(form) if form != kind => format!("{kind} · {form}"),
+            _ => kind.to_owned(),
+        };
         // What was saved may be older than the episode.
         let next = self.details.next.filter(|(_, at)| *at > now());
         let next = next.map(|(episode, at)| format!("Episode {episode} {}", relative_time(at - now())));
@@ -1163,7 +1166,6 @@ impl TitlePage {
                     .flex()
                     .items_center()
                     .gap(px(if narrow { 10. } else { 20. }))
-                    .max_w(px(1000.))
                     .px(px(8.))
                     .py(px(8.))
                     .rounded(PANEL)

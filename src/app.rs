@@ -656,7 +656,7 @@ fn wallpaper(word: &'static str, narrow: bool, cx: &App) -> Div {
         linear_color_stop(colors.accent.opacity(0.1), 0.),
         linear_color_stop(colors.accent.opacity(0.), 1.),
     );
-    let (size, dots) = if narrow { (92., (220., 170.)) } else { (190., (520., 330.)) };
+    let (size, dots) = if narrow { (60., (220., 170.)) } else { (150., (520., 330.)) };
     div()
         .absolute()
         .inset_0()
@@ -670,8 +670,8 @@ fn wallpaper(word: &'static str, narrow: bool, cx: &App) -> Div {
         .child(
             div()
                 .absolute()
-                .top(px(size * 0.16))
-                .right(px(size * 0.1))
+                .top(px(if narrow { 44. } else { 48. }))
+                .right(px(if narrow { 12. } else { 30. }))
                 .font_family(DISPLAY)
                 .text_size(px(size))
                 .line_height(relative(1.))

@@ -156,7 +156,7 @@ impl Calendar {
             .flex_col()
             .gap(px(16.))
             .pb(px(16.))
-            .child(page_title("Calendar", Some("When episodes air, in your time."), window, cx).pl(left))
+            .child(page_title("Calendar", Some("When episodes air, in your time."), None, window, cx).pl(left))
             .child(
                 div()
                     .id("days")

@@ -147,13 +147,7 @@ impl Library {
                 action("activity", "history", "What is new, and history")
                     .on_click(|_, window, cx| go(Route::Tab(Tab::Activity), window, cx)),
             );
-        let title = div()
-            .flex()
-            .items_end()
-            .justify_between()
-            .pr(right)
-            .child(page_title("Library", about, window, cx))
-            .child(actions);
+        let title = page_title("Library", about, Some(actions.into_any_element()), window, cx).pr(right);
         if self.saved.is_empty() {
             return title;
         }

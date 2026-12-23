@@ -515,7 +515,7 @@ impl Render for Settings {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .pb(safe_bottom(window))
-            .child(page_title("Settings", None::<&str>, window, cx).px(left))
+            .child(page_title("Settings", None::<&str>, None, window, cx).px(left))
             .child(
                 div()
                     .id("parts")

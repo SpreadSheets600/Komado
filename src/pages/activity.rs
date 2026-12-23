@@ -141,15 +141,7 @@ impl Activity {
             .flex_col()
             .items_start()
             .gap(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .w_full()
-                    .items_end()
-                    .justify_between()
-                    .child(page_title("Activity", about, window, cx))
-                    .child(action.bg(colors.raised)),
-            )
+            .child(page_title("Activity", about, Some(action.bg(colors.raised).into_any_element()), window, cx))
             .child(parts)
     }
 

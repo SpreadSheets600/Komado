@@ -379,12 +379,12 @@ impl Extensions {
                 page.arrange(cx);
             }),
         );
-        let about = "Manga from MangaDex is here from the start. Everything else, all anime included, comes from repositories other people keep: paste a link to one for Mihon, Aniyomi or Mangayomi. Add only those you trust, extensions are programs.";
+        let about = "MangaDex is here from the start. For more manga, and for all anime, paste the link of a repository for Mihon, Aniyomi or Mangayomi. Extensions are programs: add only those you trust.";
         div()
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(page_title("Extensions", Some(about), window, cx))
+            .child(page_title("Extensions", Some(about), None, window, cx))
             .child(
                 div()
                     .flex()

@@ -358,7 +358,7 @@ impl Home {
                         div()
                             .h(px(7.))
                             .rounded_full()
-                            .bg(colors.text.opacity(if on { 0.95 } else { 0.35 }))
+                            .bg(if on { colors.accent } else { colors.text.opacity(0.3) })
                             .with_spring(
                                 ("dot-width", ix),
                                 SpringAnimation::new(SpringConfig::new(300., 32., 1.)).to(if on { 22f32 } else { 7. }),
@@ -658,6 +658,9 @@ fn resume_card(
         .h(width * 0.5625)
         .rounded(PANEL)
         .bg(own.surface)
+        // A border would show as a frame around the picture.
+        .border_0()
+        .focus_visible(move |s| s.shadow(vec![ring(own.accent)]))
         .active(|s| s.opacity(0.8))
         .hover(move |s| s.shadow(vec![ring(own.accent)]))
         .child(picture(art.as_ref(), PANEL, own.raised, window, cx))
@@ -665,9 +668,9 @@ fn resume_card(
         .child(
             div()
                 .absolute()
-                .left(px(14.))
-                .right(px(14.))
-                .bottom(px(13.))
+                .left(px(16.))
+                .right(px(16.))
+                .bottom(px(16.))
                 .flex()
                 .flex_col()
                 .gap(px(4.))

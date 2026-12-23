@@ -236,7 +236,8 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         .flex()
         .flex_none()
         .items_center()
-        .p(px(4.))
+        // With its buttons as high as a control.
+        .p(px(3.))
         .rounded_full()
         .bg(colors.raised)
         .border_1()
@@ -367,22 +368,31 @@ pub fn heading(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// A page's own name and a line about it, for the pages without artwork.
+/// A page's own name and a line about it, for the pages without artwork. `actions` end its line.
 pub fn page_title(
     text: impl Into<SharedString>,
     about: Option<impl Into<SharedString>>,
+    actions: Option<AnyElement>,
     window: &Window,
     cx: &App,
 ) -> Div {
     let colors = palette(cx);
     div()
-        .pt(safe_top(window) + px(if compact(window) { 22. } else { 36. }))
+        .w_full()
+        .pt(safe_top(window) + px(if compact(window) { 16. } else { 32. }))
         .child(
             div()
-                .font_family(DISPLAY)
-                .text_size(px(if compact(window) { 27. } else { 36. }))
-                .line_height(relative(1.25))
-                .child(text.into()),
+                .flex()
+                .items_center()
+                .justify_between()
+                .h(CONTROL)
+                .child(
+                    div()
+                        .font_family(DISPLAY)
+                        .text_size(px(if compact(window) { 27. } else { 36. }))
+                        .child(text.into()),
+                )
+                .children(actions),
         )
         .children(about.map(|about| {
             div().pt(px(4.)).text_size(px(14.)).line_height(px(21.)).text_color(colors.muted).child(about.into())

@@ -96,18 +96,14 @@ impl Downloads {
         let bytes: u64 = self.rows.iter().map(|row| if let Row::Kept(kept) = row { kept.bytes } else { 0 }).sum();
         let paused = core.flag("downloads.paused");
         let (name, label) = if paused { ("play", "Go on downloading") } else { ("pause", "Pause downloads") };
-        div()
-            .flex()
-            .items_end()
-            .justify_between()
-            .child(page_title("Downloads", (bytes > 0).then(|| format!("{} on this device", size(bytes))), window, cx))
-            .when(waiting, |el| {
-                el.child(
-                    icon_button("pause", name, label, cx)
-                        .bg(colors.raised)
-                        .on_click(move |_, _, cx| settle(downloads::set_paused(&Core::get(cx), !paused), cx)),
-                )
-            })
+        let about = (bytes > 0).then(|| format!("{} on this device", size(bytes)));
+        let pause = waiting.then(|| {
+            icon_button("pause", name, label, cx)
+                .bg(colors.raised)
+                .on_click(move |_, _, cx| settle(downloads::set_paused(&Core::get(cx), !paused), cx))
+                .into_any_element()
+        });
+        page_title("Downloads", about, pause, window, cx)
     }
 }
 
