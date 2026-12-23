@@ -72,7 +72,7 @@ impl Downloads {
     }
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (left, right) = gutters(window);
+        let (left, right) = column(window);
         let row = match self.rows[ix].clone() {
             Row::Top => self.top(window, cx),
             Row::Heading(name) => heading(name, cx).pt(px(24.)).pb(px(8.)),
@@ -86,7 +86,7 @@ impl Downloads {
                 if empty { end.pt(px(20.)).child(notice(Pose::Sleep, "Nothing downloaded", text, cx)) } else { end }
             }
         };
-        div().pl(left).pr(right).child(row.w_full().max_w(COLUMN)).into_any_element()
+        div().pl(left).pr(right).child(row.w_full()).into_any_element()
     }
 
     fn top(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -98,8 +98,7 @@ impl Downloads {
         let (name, label) = if paused { ("play", "Go on downloading") } else { ("pause", "Pause downloads") };
         let about = (bytes > 0).then(|| format!("{} on this device", size(bytes)));
         let pause = waiting.then(|| {
-            icon_button("pause", name, label, cx)
-                .bg(colors.raised)
+            filled_icon_button("pause", name, label, colors.raised, cx)
                 .on_click(move |_, _, cx| settle(downloads::set_paused(&Core::get(cx), !paused), cx))
                 .into_any_element()
         });

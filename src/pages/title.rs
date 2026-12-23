@@ -16,6 +16,7 @@ use crate::pages::{
     source::check_button,
     tracking::tracking_menu,
 };
+use crate::pixel::{self, stepped};
 use crate::store::now;
 use crate::theme::{DISPLAY, palette};
 use crate::trackers;
@@ -765,7 +766,9 @@ impl TitlePage {
                 let related = works("related", "Related", None, &self.shelves[0], &self.details.related, window, cx);
                 let similar =
                     works("similar", "More like this", None, &self.shelves[1], &self.details.similar, window, cx);
-                div().child(self.cast(window, cx)).child(related).child(similar).child(end).into_any_element()
+                let shelves = div().child(self.cast(window, cx)).child(related).child(similar);
+                // They begin where the rest of the page does, and go on to the edge.
+                div().child(shelves.pl(column(window).0 - gutters(window).0)).child(end).into_any_element()
             }
         }
     }
@@ -785,7 +788,7 @@ impl TitlePage {
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(div().size(size).child(picture(key.as_ref(), size / 2., colors.raised, window, cx)))
+                .child(div().size(size).child(picture(key.as_ref(), RADIUS, colors.raised, window, cx)))
                 .child(
                     div()
                         .pt(px(8.))
@@ -808,7 +811,7 @@ impl TitlePage {
     fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
         let narrow = compact(window);
-        let (left, right) = gutters(window);
+        let (left, right) = column(window);
         let height = px(if narrow { 440. } else { 520. });
         let art = if narrow {
             let haze = ArtKey::cover(&self.work, Fit::Haze);
@@ -839,11 +842,15 @@ impl TitlePage {
                     .child(art)
                     .child(scrim(0., colors.bg, if narrow { 1. } else { 0.9 }).top(relative(0.1)))
                     .when(!narrow, |el| el.child(scrim(90., colors.bg, 0.95)))
-                    .child(div().absolute().left_0().right_0().bottom_0().h(height * 0.3).child(halftone(
-                        colors.bg,
-                        if narrow { 8. } else { 11. },
-                        Dots::Down,
-                    ))),
+                    .child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom_0()
+                            .h(height * 0.3)
+                            .child(pixel::dissolve(colors.bg, if narrow { 8. } else { 12. })),
+                    ),
             )
             .child(
                 div()
@@ -864,11 +871,10 @@ impl TitlePage {
                     .child(info),
             )
             .child(
-                icon_button("back", "arrow-left", "Back", cx)
+                filled_icon_button("back", "arrow-left", "Back", colors.bg.opacity(0.7), cx)
                     .absolute()
                     .top(safe_top(window) + px(12.))
-                    .left(left)
-                    .bg(colors.bg.opacity(0.7))
+                    .left(if narrow { left } else { px(36.) })
                     .on_click(|_, window, cx| back(window, cx)),
             )
     }
@@ -895,18 +901,20 @@ impl TitlePage {
         // Phones have no room for its name beside the first.
         let save = if narrow && start.is_some() {
             let name = if self.saved { "bookmark-check" } else { "bookmark" };
-            icon_button("save", name, "Keep in library", cx).aria_selected(self.saved).bg(colors.raised)
+            filled_icon_button("save", name, "Keep in library", colors.raised, cx).aria_selected(self.saved)
         } else {
             save_button(self.saved, cx)
         };
         let save = save.on_click(cx.listener(|page, _, _, cx| page.toggle_saved(cx)));
-        let lists = icon_button("lists", "tag", "Lists it is in", cx).bg(colors.raised).on_click(cx.listener(
+        let lists = filled_icon_button("lists", "tag", "Lists it is in", colors.raised, cx).on_click(cx.listener(
             |page, event: &ClickEvent, window, cx| lists_menu(page.work.clone(), event.position(), window, cx),
         ));
         let tracking = (!trackers::connected(&Core::get(cx), self.work.kind).is_empty()).then(|| {
-            icon_button("tracking", "flag", "Where it is on other sites", cx).bg(colors.raised).on_click(cx.listener(
-                |page, event: &ClickEvent, window, cx| tracking_menu(page.work.clone(), event.position(), window, cx),
-            ))
+            filled_icon_button("tracking", "flag", "Where it is on other sites", colors.raised, cx).on_click(
+                cx.listener(|page, event: &ClickEvent, window, cx| {
+                    tracking_menu(page.work.clone(), event.position(), window, cx)
+                }),
+            )
         });
         let whole = self.whole_blurb;
         let blurb = self.work.blurb.clone().filter(|blurb| !blurb.is_empty()).map(|blurb| {
@@ -948,7 +956,7 @@ impl TitlePage {
             .when(!narrow, |el| el.flex_1().pt(px(10.)))
             .gap(px(12.))
             .child(label(above, cx))
-            .child(series_title(&self.work.title, if narrow { [28., 23., 19.] } else { [44., 34., 25.] }, cx))
+            .child(series_title(&self.work.title, if narrow { [44., 36., 29.] } else { [66., 52., 38.] }, cx))
             .when(!facts.is_empty(), |el| el.child(div().flex().flex_wrap().gap(px(8.)).children(facts)))
             .children(
                 self.work.credit.clone().map(|name| div().text_size(px(14.)).text_color(colors.muted).child(name)),
@@ -981,7 +989,7 @@ impl TitlePage {
 
     fn about(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
-        let (left, right) = gutters(window);
+        let (left, right) = column(window);
         let entries = match self.work.kind {
             Kind::Anime => "Episodes",
             Kind::Manga => "Chapters",
@@ -1024,7 +1032,7 @@ impl TitlePage {
                 el.child(
                     chip("source", if self.links.is_empty() { "Choose a source" } else { "Sources" }, false, cx)
                         .aria_expanded(self.picker.is_some())
-                        .child(icon("layers", 16., colors.muted))
+                        .child(icon("layers", 24., colors.muted))
                         .on_click(cx.listener(|page, _, window, cx| page.open_picker(window, cx))),
                 )
             })
@@ -1035,7 +1043,7 @@ impl TitlePage {
                 el.child(
                     chip("order", label, less, cx)
                         .aria_label("Arrange the list")
-                        .child(icon("sliders-horizontal", 15., color))
+                        .child(icon("sliders-horizontal", 24., color))
                         .on_click(cx.listener(|page, event: &ClickEvent, window, cx| {
                             page.list_menu(event.position(), window, cx)
                         })),
@@ -1100,17 +1108,14 @@ impl TitlePage {
         };
         let fraction = download.filter(|d| d.state == State::Waiting && d.bytes > 0).map(Download::fraction);
         let missing = download.is_none_or(|download| download.state == State::Failed);
-        pressable(div().id(("download", ix)), label, cx)
-            .relative()
+        stepped(pressable(div().id(("download", ix)), label, cx), transparent_black(), colors.text.opacity(0.1))
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
             .size(px(44.))
             .mr(px(-8.))
-            .rounded_full()
-            .hover(|s| s.bg(colors.text.opacity(0.1)))
-            .child(icon(name, 19., color))
+            .child(icon(name, 24., color))
             .children(fraction.map(|fraction| {
                 div().absolute().left(px(10.)).right(px(10.)).bottom(px(4.)).child(bar(fraction, &colors))
             }))
@@ -1123,7 +1128,7 @@ impl TitlePage {
     fn entry(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = palette(cx);
         let narrow = compact(window);
-        let (left, right) = gutters(window);
+        let (left, right) = column(window);
         let entry = &self.entries[ix];
         let progress = self.progress.get(&entry.key());
         let done = progress.is_some_and(|p| p.done);
@@ -1150,13 +1155,13 @@ impl TitlePage {
                     .child(if still.is_some() {
                         picture(still.as_ref(), RADIUS, colors.raised, window, cx)
                     } else {
-                        div().size_full().flex().items_center().justify_center().child(numeral(entry, 26., cx))
+                        div().size_full().flex().items_center().justify_center().child(numeral(entry, 40., cx))
                     })
                     .children(started.map(|fraction| {
                         div().absolute().left(px(8.)).right(px(8.)).bottom(px(8.)).child(bar(fraction, &colors))
                     }))
             }
-            Kind::Manga => div().flex_none().w(px(50.)).text_center().child(numeral(entry, 20., cx)),
+            Kind::Manga => div().flex_none().w(px(50.)).text_center().child(numeral(entry, 30., cx)),
         };
         div()
             .pl(left - px(10.))

@@ -3,6 +3,7 @@
 
 use crate::core::Core;
 use crate::model::Work;
+use crate::pixel::steps;
 use crate::ui::SLANT;
 use anyhow::{Context as _, Result};
 use gpui::{App, Asset, Global, Hsla, RenderImage, Rgba, SharedString, Window};
@@ -205,7 +206,7 @@ fn decode(path: &Path, fit: Fit) -> Result<Art> {
 
 /// Artwork comes back often and at a few sizes, so what was made of it is kept beside it.
 fn artwork(path: &Path, fit: Fit) -> Result<DynamicImage> {
-    let made = path.with_extension(format!("{fit:?}").to_lowercase());
+    let made = path.with_extension(format!("{fit:?}2").to_lowercase());
     if let Ok(image) = read(&made) {
         return Ok(image);
     }
@@ -247,16 +248,19 @@ fn smooth(image: DynamicImage) -> DynamicImage {
     image.resize_exact(image.width() * 3 / 2, image.height() * 3 / 2, FilterType::CatmullRom).fast_blur(0.9)
 }
 
-/// The middle of a picture between two leaning sides. The rest is clear.
+/// The middle of a picture between two sides that lean in steps, as `pixel::leaning` has them. The rest is clear.
 fn panel(image: &DynamicImage) -> DynamicImage {
     const SIZE: (u32, u32) = (258, 372);
+    // Shown at a third of this size.
+    const STEP: f32 = 12.;
+    let across = SIZE.1 as f32 * SLANT;
+    let steps = steps(across, STEP) as u32;
     let mut cut = image.resize_to_fill(SIZE.0, SIZE.1, FilterType::Triangle).into_rgba8();
     for (x, y, pixel) in cut.enumerate_pixels_mut() {
-        let left = (SIZE.1 - y) as f32 * SLANT;
-        let right = left + SIZE.0 as f32 - SIZE.1 as f32 * SLANT;
-        // How much of the pixel is inside, for edges without stairs.
-        let inside = (x as f32 + 1. - left).min(right - x as f32).clamp(0., 1.);
-        pixel.0[3] = (pixel.0[3] as f32 * inside) as u8;
+        let left = across * (1. - (y * steps / SIZE.1) as f32 / (steps - 1) as f32);
+        if (x as f32) < left || x as f32 >= left + SIZE.0 as f32 - across {
+            pixel.0[3] = 0;
+        }
     }
     cut.into()
 }

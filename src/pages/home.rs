@@ -6,8 +6,9 @@ use crate::core::Core;
 use crate::mascot::Pose;
 use crate::model::{Kind, Progress, Work};
 use crate::pages::library::work_menu;
+use crate::pixel;
 use crate::store::now;
-use crate::theme::{DIGITS, DISPLAY, palette, palette_of};
+use crate::theme::{DISPLAY, palette, palette_of};
 use crate::ui::*;
 use futures::stream::{self, StreamExt};
 use gpui::{prelude::*, *};
@@ -268,16 +269,18 @@ impl Home {
                 div()
                     .flex_1()
                     .font_family(DISPLAY)
-                    .text_size(px(20.))
+                    .text_size(px(32.))
                     .child(self.kind.map_or("Komado", |kind| kind.shelf())),
             )
-            .child(div().flex().mr(px(-8.)).rounded_full().bg(colors.bg.opacity(0.55)).children(
-                places.into_iter().map(|(label, name, tab)| {
-                    icon_button(label, name, label, cx)
-                        .w(px(42.))
-                        .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
-                }),
-            ))
+            .child(
+                div().relative().flex().mr(px(-8.)).child(pixel::block(colors.bg.opacity(0.55), pixel::STEP)).children(
+                    places.into_iter().map(|(label, name, tab)| {
+                        icon_button(label, name, label, cx)
+                            .w(px(42.))
+                            .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
+                    }),
+                ),
+            )
     }
 
     fn hero(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -286,7 +289,7 @@ impl Home {
         let (left, right) = gutters(window);
         let view = window.viewport_size().height;
         let height =
-            if narrow { (view * 0.72).clamp(px(460.), px(660.)) } else { (view * 0.7).clamp(px(460.), px(760.)) };
+            if narrow { (view * 0.72).clamp(px(460.), px(660.)) } else { (view * 0.78).clamp(px(560.), px(860.)) };
         let frame = div().relative().w_full().h(height).overflow_hidden();
         let shortcuts = narrow.then(|| self.shortcuts(window, cx));
 
@@ -345,7 +348,7 @@ impl Home {
                 cx.notify();
             }))
         };
-        let panels = page_width(window) >= px(1040.);
+        let panels = !narrow;
         let dots = (!panels).then(|| {
             div().flex().flex_none().ml(px(-4.)).children((0..self.heroes.len()).map(|ix| {
                 let on = ix == self.hero;
@@ -354,17 +357,11 @@ impl Home {
                     .items_center()
                     .h(px(24.))
                     .px(px(2.))
-                    .child(
-                        div()
-                            .h(px(7.))
-                            .rounded_full()
-                            .bg(if on { colors.accent } else { colors.text.opacity(0.3) })
-                            .with_spring(
-                                ("dot-width", ix),
-                                SpringAnimation::new(SpringConfig::new(300., 32., 1.)).to(if on { 22f32 } else { 7. }),
-                                |el, width| el.w(px(width.max(1.))),
-                            ),
-                    )
+                    .child(div().h(px(7.)).bg(if on { colors.accent } else { colors.text.opacity(0.3) }).with_spring(
+                        ("dot-width", ix),
+                        SpringAnimation::new(SpringConfig::new(300., 32., 1.)).to(if on { 22f32 } else { 7. }),
+                        |el, width| el.w(px(width.max(1.))),
+                    ))
                     .on_click(cx.listener(move |home, _, _, cx| {
                         home.turn(ix, cx);
                         home.rotate(cx);
@@ -381,10 +378,11 @@ impl Home {
         let about = div()
             .flex()
             .flex_col()
-            .flex_1()
-            .min_w_0()
-            .max_w(px(620.))
+            .w_full()
+            .max_w(px(820.))
             .gap(px(12.))
+            // A phone reads down its left side, a window from its middle.
+            .when(!narrow, |el| el.items_center().text_center())
             .child(rising(0, label(format!("No. {rank} trending"), cx).into_any_element()))
             .child(rising(
                 1,
@@ -392,7 +390,7 @@ impl Home {
                     // In line with the text around it, border and all.
                     .ml(px(-2.))
                     .rounded(RADIUS)
-                    .child(series_title(&work.title, if narrow { [34., 27., 21.] } else { [50., 38., 28.] }, cx))
+                    .child(series_title(&work.title, if narrow { [54., 42., 32.] } else { [84., 64., 48.] }, cx))
                     .on_click(open(false))
                     .into_any_element(),
             ))
@@ -411,7 +409,7 @@ impl Home {
                     rising(
                         3,
                         div()
-                            .max_w(px(560.))
+                            .max_w(px(620.))
                             .text_size(px(15.))
                             .line_height(px(23.))
                             .line_clamp(2)
@@ -424,22 +422,33 @@ impl Home {
             })
             .child(rising(
                 4,
-                div().flex().flex_wrap().gap(px(12.)).pt(px(4.)).child(start).child(save).into_any_element(),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .when(!narrow, |el| el.justify_center())
+                    .gap(px(12.))
+                    .pt(px(4.))
+                    .child(start)
+                    .child(save)
+                    .into_any_element(),
             ));
         frame
             .id("hero")
             .on_scroll(cx.listener(Self::pushed))
             .child(div().absolute().inset_0().children(under))
             .child(over)
-            .child(scrim(0., colors.bg, if narrow { 0.95 } else { 0.8 }).top(relative(if narrow { 0.3 } else { 0.4 })))
+            .child(scrim(0., colors.bg, 0.95).top(relative(if narrow { 0.3 } else { 0.2 })))
             .when(narrow, |el| el.child(scrim(180., colors.bg, 0.6).bottom(relative(0.75))))
-            .when(!narrow, |el| el.child(scrim(90., colors.bg, 0.92).right(relative(0.35))))
-            // The picture ends in the dots manga are shaded with.
-            .child(div().absolute().left_0().right_0().bottom_0().h(height * 0.24).child(halftone(
-                colors.bg,
-                if narrow { 8. } else { 11. },
-                Dots::Down,
-            )))
+            // The picture ends in squares.
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(height * 0.24)
+                    .child(pixel::dissolve(colors.bg, if narrow { 8. } else { 12. })),
+            )
             .child(
                 div()
                     .absolute()
@@ -447,7 +456,8 @@ impl Home {
                     .right(right)
                     .bottom(px(if narrow { 8. } else { 26. }))
                     .flex()
-                    .map(|el| if narrow { el.flex_col().gap(px(12.)) } else { el.items_end().justify_between() })
+                    .flex_col()
+                    .map(|el| if narrow { el.gap(px(12.)) } else { el.items_center().gap(px(20.)) })
                     .child(about)
                     .children(dots)
                     .children(panels),
@@ -468,7 +478,7 @@ impl Home {
                 let cover = ArtKey::cover(work, Fit::Panel);
                 let own = palette_of(tint(work), cx);
                 let time = on.then(|| {
-                    div().h_full().rounded_full().bg(colors.accent).with_animation(
+                    div().h_full().bg(colors.accent).with_animation(
                         ("time", self.hero),
                         // It crawls: more frames would not show.
                         Animation::new(HERO_TIME).with_max_fps(12.),
@@ -503,8 +513,7 @@ impl Home {
                             .bottom(px(3.))
                             .left(px(2.))
                             .w(px(WIDTH - HEIGHT * SLANT - 4.))
-                            .h(px(3.))
-                            .rounded_full()
+                            .h(px(4.))
                             .when(on, |el| el.bg(colors.text.opacity(0.2)))
                             .children(time),
                     )
@@ -603,8 +612,8 @@ fn top_ten(
             let place = div()
                 .absolute()
                 .left_0()
-                .top(width * 1.5 - px(size * 1.02))
-                .font_family(DIGITS)
+                .top(width * 1.5 - px(size * 0.86))
+                .font_family(DISPLAY)
                 .text_size(px(size))
                 .line_height(relative(1.))
                 .text_color(if ix < 3 { own.accent } else { colors.text.opacity(0.45) })

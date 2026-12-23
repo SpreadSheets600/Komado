@@ -27,6 +27,7 @@ those images after any UI change.
 | `src/app.rs` | Window, navigation, the colour the current title gives the app |
 | `src/theme.rs` | Every colour, derived from one accent and how light the app is. No other file names a colour |
 | `src/ui.rs` | Shared components (buttons, segmented controls, cards, shelves) |
+| `src/pixel.rs` | What makes it look like Komado: stepped corners, blocks, dissolves, the scenes behind pages |
 | `src/pages/` | One file per screen. `home.rs` is Home, Manga and Anime; `welcome.rs` is what someone new sees |
 | `src/mascot.rs` | The cat that plays while something loads. Drawn by `assets/mascot/draw.py` |
 | `src/art.rs` | Images: disk cache, decoding, memory budget |
@@ -50,6 +51,22 @@ those images after any UI change.
 | `host/` | The Kotlin host that runs Mihon, Aniyomi and Mangayomi extensions. From SCANCORE, see its README |
 | `android/` | The APK: manifest, icons, Media3 player. A module of the Gradle build in `host/` |
 | `vendor/gpui-mobile` | GPUI's Android backend, a pinned submodule |
+
+## Design
+
+Everything is made of squares, like an old game: this is the brand, and nothing new departs from it.
+
+- No circles and no smooth curves. What is pressed or holds other things has corners cut in steps
+  (`pixel::stepped`, `block`, `framed`). Pictures have nearly square ones (`RADIUS`).
+- Pictures arrive from behind squares and end by falling apart into them (`veil`, `dissolve`). What waits
+  twinkles, what counts fills blocks, and what takes long has the cat.
+- A page without artwork has a scene of its own in the top right, from `assets/pixels/draw.py`.
+- Icons are drawn on a grid of twelve and shown at 24 or 12 px. One that pixelarticons lacks goes into
+  `assets/pixels/icons.py`.
+- Titles and numerals are in Jersey 20, everything one reads in Bricolage Grotesque.
+- One colour, from the artwork, on neutral ground.
+- Pages are in the middle of the window: `ui::gutters`, or `ui::column` for pages of lines.
+- Changing something with several fields opens a dialog. Menus are for one choice.
 
 ## Rules
 

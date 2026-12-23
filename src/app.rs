@@ -11,9 +11,10 @@ use crate::pages::{
     self, activity::Activity, browse::Browse, calendar::Calendar, downloads::Downloads, extensions::Extensions,
     home::Home, library::Library, reader::Reader, settings::Settings, title::TitlePage, welcome::Welcome,
 };
+use crate::pixel::{self, LARGE, STEP, Scene, block, framed, stepped};
 use crate::theme::{DISPLAY, SANS, Theme, VERMILION, palette};
 use crate::ui::{
-    Dots, FOLDED, RAIL, SIDEBAR, SNAPPY, TITLEBAR, compact, halftone, has_titlebar, icon, icon_button, pressable, scrim,
+    FOLDED, SIDEBAR, SNAPPY, TITLEBAR, compact, has_titlebar, icon, icon_button, pressable, safe_top, scrim,
 };
 use gpui::{prelude::*, *};
 use std::{
@@ -93,18 +94,27 @@ const RUNNING: [Place; 2] = [(Tab::Extensions, "Extensions", "puzzle"), (Tab::Se
 const PLACE: f32 = 45.;
 const GROUP: f32 = 22.;
 
-/// The name of a page without artwork, in the large letters behind it.
-fn behind(tab: Tab) -> Option<&'static str> {
+/// The picture behind a page without artwork.
+fn behind(tab: Tab) -> Option<Scene> {
     Some(match tab {
         Tab::Home | Tab::Manga | Tab::Anime => return None,
-        Tab::Library => "本棚",
-        Tab::Calendar => "放送表",
-        Tab::Activity => "履歴",
-        Tab::Downloads => "保存",
-        Tab::Browse => "探す",
-        Tab::Extensions => "拡張",
-        Tab::Settings => "設定",
+        Tab::Library => Scene::Library,
+        Tab::Calendar => Scene::Calendar,
+        Tab::Activity => Scene::Activity,
+        Tab::Downloads => Scene::Downloads,
+        Tab::Browse => Scene::Browse,
+        Tab::Extensions => Scene::Extensions,
+        Tab::Settings => Scene::Settings,
     })
+}
+
+/// The sidebar while it is hidden. The pointer brings it at the edge of the window.
+#[derive(Clone, Copy, PartialEq)]
+enum Peek {
+    Away,
+    Out,
+    /// On its way back.
+    Leaving,
 }
 
 struct Nav {
@@ -202,6 +212,9 @@ pub struct Root {
     /// Which way the page on screen came in, in pixels.
     from: Point<Pixels>,
     folded: bool,
+    peek: Peek,
+    /// Takes the sidebar off once it is out of sight.
+    leaving: Task<()>,
     seed: Hsla,
     _subscriptions: [Subscription; 2],
 }
@@ -237,6 +250,8 @@ impl Root {
             visit: 0,
             from: point(px(0.), px(0.)),
             folded: Core::get(cx).flag("look.folded"),
+            peek: Peek::Away,
+            leaving: Task::ready(()),
             seed: VERMILION,
             _subscriptions: [focus_lost, returned],
         };
@@ -314,11 +329,29 @@ impl Root {
 
     fn fold(&mut self, cx: &mut Context<Self>) {
         self.folded = !self.folded;
+        self.peek = Peek::Away;
         FOLDED.store(self.folded, Ordering::Relaxed);
         if let Err(error) = Core::get(cx).store.set_setting("look.folded", if self.folded { "1" } else { "0" }) {
             log::error!("remembering the sidebar: {error}");
         }
         cx.refresh_windows();
+    }
+
+    fn peek(&mut self, out: bool, cx: &mut Context<Self>) {
+        self.peek = if out { Peek::Out } else { Peek::Leaving };
+        self.leaving = if out {
+            Task::ready(())
+        } else {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_millis(300)).await;
+                this.update(cx, |root, cx| {
+                    root.peek = Peek::Away;
+                    cx.notify();
+                })
+                .ok();
+            })
+        };
+        cx.notify();
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -393,7 +426,8 @@ impl Root {
     fn place(&self, (tab, label, name): Place, cx: &App) -> Stateful<Div> {
         let colors = palette(cx);
         let on = self.tab == tab;
-        pressable(div().id(label), label, cx)
+        let over = if on { transparent_black() } else { colors.text.opacity(0.06) };
+        stepped(pressable(div().id(label), label, cx), transparent_black(), over)
             .aria_selected(on)
             .flex()
             .flex_none()
@@ -401,43 +435,34 @@ impl Root {
             .gap(px(12.))
             .h(px(42.))
             .px(px(10.))
-            .overflow_hidden()
-            .rounded_full()
             .text_size(px(14.))
             .whitespace_nowrap()
             .font_weight(if on { FontWeight::BOLD } else { FontWeight::MEDIUM })
             .text_color(if on { colors.text } else { colors.muted })
-            .when(!on, |el| el.hover(|s| s.bg(colors.text.opacity(0.05)).text_color(colors.text)))
+            .when(!on, |el| el.hover(|s| s.text_color(colors.text)))
             .active(|s| s.opacity(0.7))
-            .child(icon(name, 18., if on { colors.accent } else { colors.muted }))
+            .child(icon(name, 24., if on { colors.accent } else { colors.muted }))
             .child(label)
-            .when(self.folded, |el| el.tooltip(move |_, cx| cx.new(|_| Tip(label)).into()))
             .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
     }
 
-    fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = palette(cx);
         let safe = window.insets().safe_area;
-        let folded = self.folded;
-        let search = pressable(div().id("search"), "Search", cx)
+        let search = stepped(pressable(div().id("search"), "Search", cx), colors.raised, colors.text.opacity(0.06))
             .flex()
             .flex_none()
             .items_center()
             .gap(px(12.))
             .h(px(42.))
             .px(px(10.))
-            .overflow_hidden()
-            .rounded_full()
-            .bg(colors.raised)
-            .hover(|s| s.bg(colors.line))
             .text_size(px(14.))
             .text_color(colors.muted)
-            .child(icon("search", 18., colors.muted))
+            .child(icon("search", 24., colors.muted))
             .child(div().flex_1().child("Search"))
             .child(
                 div()
                     .px(px(8.))
-                    .rounded_full()
                     .bg(colors.line)
                     .text_size(px(12.))
                     .line_height(px(20.))
@@ -445,12 +470,11 @@ impl Root {
                     .child(if cfg!(target_os = "macos") { "⌘F" } else { "Ctrl F" }),
             )
             .on_click(|_, window, cx| search(window, cx));
-        let toggle = |label: &'static str| {
-            icon_button("fold", "panel-left", label, cx)
-                .size(px(38.))
-                .occlude()
-                .on_click(cx.listener(|root, _, _, cx| root.fold(cx)))
-        };
+        let label = if self.folded { "Keep the sidebar" } else { "Hide the sidebar" };
+        let toggle = icon_button("fold", "panel-left", label, cx)
+            .size(px(38.))
+            .occlude()
+            .on_click(cx.listener(|root, _, _, cx| root.fold(cx)));
         // The mark behind the place one is on slides to the next.
         let groups: [&[Place]; 3] = [&TABS, &KEEPING, &RUNNING];
         let mut top = 0.;
@@ -465,7 +489,8 @@ impl Root {
             top += GROUP;
         }
         let mark = at.map(|at| {
-            div().absolute().left_0().right_0().h(px(42.)).rounded_full().bg(colors.accent.opacity(0.16)).with_spring(
+            let ground = block(colors.accent.opacity(0.16), STEP);
+            div().absolute().left_0().right_0().h(px(42.)).child(ground).with_spring(
                 "mark",
                 SpringAnimation::new(SNAPPY).to(at),
                 |el, at| el.top(px(at)),
@@ -486,52 +511,72 @@ impl Root {
             .items_center()
             .h(px(62.))
             .pl(px(8.))
-            .overflow_hidden()
-            .child(icon("komado", 26., colors.accent))
+            .child(icon("komado", 24., colors.accent))
             .child(
                 div()
                     .flex_1()
                     .pl(px(12.))
                     .font_family(DISPLAY)
-                    .text_size(px(18.))
+                    .text_size(px(30.))
+                    .line_height(px(30.))
                     .whitespace_nowrap()
                     .text_color(colors.text)
                     .child("Komado"),
             )
-            .when(!folded, |el| el.child(toggle("Fold the sidebar")));
+            .child(toggle);
         let name = if has_titlebar(window) { handle(name) } else { name };
         div()
             .id("sidebar")
             .flex_none()
+            .w(SIDEBAR)
             .h_full()
             .pt(safe.top + px(4.))
             .px(px(12.))
             .pb(px(16.))
             .flex()
             .flex_col()
-            .overflow_x_hidden()
             .overflow_y_scroll()
             .bg(colors.surface)
             .border_r_1()
             .border_color(colors.line)
             .child(name)
-            .when(folded, |el| el.child(div().pb(px(6.)).pl(px(2.)).child(toggle("Unfold the sidebar"))))
             .child(search)
             .child(div().flex_none().h(px(18.)))
             .child(places)
-            .with_spring("folding", SpringAnimation::new(SNAPPY).to(if folded { 0f32 } else { 1. }), |el, t| {
-                el.w(RAIL + (SIDEBAR - RAIL) * t.clamp(0., 1.))
-            })
+    }
+
+    /// The edge of the window while the sidebar is hidden, which slides it over the page.
+    fn edge(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = palette(cx);
+        let out = self.peek == Peek::Out;
+        let sidebar = (self.peek != Peek::Away).then(|| {
+            let shadow = BoxShadow::new(px(8.), px(0.), colors.shadow).blur_radius(px(32.));
+            let sidebar = self.sidebar(window, cx).occlude().shadow(vec![shadow]);
+            div().absolute().top_0().h_full().child(sidebar).with_spring(
+                "peek",
+                SpringAnimation::new(SNAPPY).from(0f32).to(if out { 1. } else { 0. }),
+                |el, t| el.left((SIDEBAR + px(40.)) * (t.min(1.) - 1.)),
+            )
+        });
+        // What says that something is there.
+        let grip = div().absolute().left(px(3.)).top(relative(0.5)).mt(px(-13.)).flex().flex_col().gap(px(4.));
+        let grip = grip.children((0..3).map(|_| div().size(px(4.)).bg(colors.text.opacity(0.3))));
+        div()
+            .id("edge")
+            .absolute()
+            .top_0()
+            .left_0()
+            .h_full()
+            .w(if out { SIDEBAR + px(28.) } else { px(12.) })
+            .child(grip)
+            .children(sidebar)
+            .on_hover(cx.listener(|root, over, _, cx| root.peek(*over, cx)))
     }
 
     /// The window's own buttons, and a strip to move it by.
     fn titlebar(&self, immersive: bool, narrow: bool, window: &Window, cx: &App) -> impl IntoElement {
         let colors = palette(cx);
-        let beside = match (immersive || narrow, self.folded) {
-            (true, _) => px(0.),
-            (_, true) => RAIL,
-            (_, false) => SIDEBAR,
-        };
+        let beside = if immersive || narrow || self.folded { px(0.) } else { SIDEBAR };
         let control = |label: &'static str, name: &'static str, area: WindowControlArea, act: fn(&mut Window)| {
             let closes = matches!(area, WindowControlArea::Close);
             div()
@@ -546,7 +591,7 @@ impl Root {
                 .occlude()
                 .window_control_area(area)
                 .hover(move |s| s.bg(if closes { VERMILION } else { colors.text.opacity(0.12) }))
-                .child(icon(name, 15., colors.text))
+                .child(icon(name, 24., colors.text))
                 // Windows presses its own.
                 .when(cfg!(not(target_os = "windows")), |el| el.on_click(move |_, window, _| act(window)))
         };
@@ -580,39 +625,37 @@ impl Root {
         let room = window.viewport_size().width - safe.left - safe.right - NAMED - HEIGHT - px(48.);
         let bare = (room / (TABS.len() - 1) as f32).clamp(px(40.), px(58.));
         let float = |el: Div| {
-            el.h(HEIGHT)
-                .rounded_full()
-                .bg(colors.surface)
-                .border_1()
-                .border_color(colors.line)
+            el.relative()
+                .h(HEIGHT)
                 .shadow(vec![BoxShadow::new(px(0.), px(8.), colors.shadow).blur_radius(px(28.))])
+                .child(framed(colors.surface, colors.line, LARGE))
         };
         let tabs = TABS.iter().enumerate().map(|(ix, place)| {
             let (tab, label, name) = *place;
             let on = self.tab == tab;
-            let accent = colors.accent;
-            pressable(div().id(label), label, cx)
+            let ground = if on { colors.accent } else { transparent_black() };
+            stepped(pressable(div().id(label), label, cx), ground, transparent_black())
                 .aria_selected(on)
                 .flex()
                 .items_center()
                 .justify_center()
                 .gap(px(8.))
                 .h_full()
-                .overflow_hidden()
-                .rounded_full()
                 .active(|s| s.opacity(0.8))
                 .text_size(px(14.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(colors.on_accent)
-                .child(icon(name, 21., if on { colors.on_accent } else { colors.muted }))
+                .child(icon(name, 24., if on { colors.on_accent } else { colors.muted }))
                 .when(on, |el| el.child(label))
                 .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
                 .with_spring(("tab", ix), SpringAnimation::new(SNAPPY).to(if on { 1f32 } else { 0. }), move |el, t| {
                     let t = t.clamp(0., 1.);
-                    el.w(bare + (NAMED - bare) * t).bg(accent.opacity(t))
+                    el.w(bare + (NAMED - bare) * t)
                 })
         });
         let searching = self.tab == SEARCH;
+        let search = pressable(div().id("search"), "Search", cx);
+        let search = stepped(search, if searching { colors.accent } else { transparent_black() }, transparent_black());
         div()
             .absolute()
             .left_0()
@@ -631,17 +674,15 @@ impl Root {
                     .gap(px(8.))
                     .child(float(div().flex().p(px(4.)).children(tabs)))
                     .child(
-                        float(div().relative().w(HEIGHT).p(px(4.))).child(
-                            pressable(div().id("search"), "Search", cx)
+                        float(div().w(HEIGHT).p(px(4.))).child(
+                            search
                                 .aria_selected(searching)
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .size_full()
-                                .rounded_full()
                                 .active(|s| s.opacity(0.8))
-                                .when(searching, |el| el.bg(colors.accent))
-                                .child(icon("search", 22., if searching { colors.on_accent } else { colors.text }))
+                                .child(icon("search", 24., if searching { colors.on_accent } else { colors.text }))
                                 .on_click(|_, window, cx| go(Route::Tab(SEARCH), window, cx)),
                         ),
                     ),
@@ -650,37 +691,20 @@ impl Root {
 }
 
 /// What is behind a page that has no artwork of its own.
-fn wallpaper(word: &'static str, narrow: bool, cx: &App) -> Div {
+fn wallpaper(scene: Scene, window: &Window, cx: &App) -> Div {
     let colors = palette(cx);
     let glow = linear_gradient(
         180.,
         linear_color_stop(colors.accent.opacity(0.1), 0.),
         linear_color_stop(colors.accent.opacity(0.), 1.),
     );
-    let (size, dots) = if narrow { (60., (220., 170.)) } else { (150., (520., 330.)) };
+    let cell = if compact(window) { 5. } else { 9. };
     div()
         .absolute()
         .inset_0()
         .overflow_hidden()
         .child(div().absolute().top_0().left_0().right_0().h(px(340.)).bg(glow))
-        .child(div().absolute().top_0().right_0().w(px(dots.0)).h(px(dots.1)).child(halftone(
-            colors.accent.opacity(0.32),
-            if narrow { 10. } else { 13. },
-            Dots::Corner,
-        )))
-        .child(
-            div()
-                .absolute()
-                .top(px(if narrow { 44. } else { 48. }))
-                .right(px(if narrow { 12. } else { 30. }))
-                .font_family(DISPLAY)
-                .text_size(px(size))
-                .line_height(relative(1.))
-                .whitespace_nowrap()
-                // Solid, or the dots behind make it hard to read.
-                .text_color(colors.bg.blend(colors.accent.opacity(0.13)))
-                .child(word),
-        )
+        .child(div().absolute().top(safe_top(window)).right_0().child(pixel::scene(scene, colors.accent, cell)))
 }
 
 /// Makes an element move the window.
@@ -729,27 +753,6 @@ fn first_screen(name: &str, cx: &App) -> Option<Route> {
     }))
 }
 
-/// The name of something that only shows its icon.
-struct Tip(&'static str);
-
-impl Render for Tip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = palette(cx);
-        div()
-            .ml(px(10.))
-            .px(px(12.))
-            .py(px(6.))
-            .rounded_full()
-            .bg(colors.raised)
-            .border_1()
-            .border_color(colors.line)
-            .font_family(SANS)
-            .text_size(px(13.))
-            .text_color(colors.text)
-            .child(self.0)
-    }
-}
-
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(seed) = self.page_seed(cx) {
@@ -771,7 +774,7 @@ impl Render for Root {
         let narrow = compact(window);
         let from = self.from;
         let wallpaper =
-            self.stack.is_empty().then(|| behind(self.tab)).flatten().map(|word| wallpaper(word, narrow, cx));
+            self.stack.is_empty().then(|| behind(self.tab)).flatten().map(|scene| wallpaper(scene, window, cx));
         // A field being typed in is worth more than the bar.
         let typing = window.insets().ime.bottom > px(0.);
         div()
@@ -802,7 +805,7 @@ impl Render for Root {
             .text_size(px(15.))
             .font_family(SANS)
             .flex()
-            .when(!immersive && !narrow, |el| el.child(self.sidebar(window, cx)))
+            .when(!immersive && !narrow && !self.folded, |el| el.child(self.sidebar(window, cx)))
             .child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().children(wallpaper).child(
                 div().relative().size_full().child(page).with_animation(
                     ("visit", self.visit),
@@ -812,6 +815,7 @@ impl Render for Root {
             ))
             .when(!immersive && narrow && !typing, |el| el.child(self.bar(window, cx)))
             .when(has_titlebar(window), |el| el.child(self.titlebar(immersive, narrow, window, cx)))
+            .when(!immersive && !narrow && self.folded, |el| el.child(self.edge(window, cx)))
             .child(self.overlay.clone())
     }
 }

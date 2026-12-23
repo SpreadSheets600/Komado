@@ -7,10 +7,8 @@ use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
 pub const SANS: &str = "Bricolage Grotesque";
-/// Titles, headings and numerals: the letters of posters. Latin, kana and the few kanji the app uses.
-pub const DISPLAY: &str = "Dela Gothic One";
-/// The places in a ranked shelf. Digits only.
-pub const DIGITS: &str = "Rampart One";
+/// Titles, headings and numerals, in the letters of old games. Low for its size: use it a third larger.
+pub const DISPLAY: &str = "Jersey 20";
 
 /// Seal-stamp vermilion, used until artwork sets another colour.
 pub const VERMILION: Hsla = hsla(0.028, 0.78, 0.58, 1.);

@@ -74,7 +74,7 @@ impl Activity {
     }
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (left, right) = gutters(window);
+        let (left, right) = column(window);
         let row = match self.rows[ix].clone() {
             Row::Top => self.top(window, cx),
             Row::Day(name) => heading(name, cx).pt(px(24.)).pb(px(8.)),
@@ -111,7 +111,7 @@ impl Activity {
             }
             Row::Bottom => self.bottom(cx).pb(safe_bottom(window)),
         };
-        div().pl(left).pr(right).child(row.w_full().max_w(COLUMN)).into_any_element()
+        div().pl(left).pr(right).child(row.w_full()).into_any_element()
     }
 
     fn top(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {

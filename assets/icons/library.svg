@@ -1,18 +1,1 @@
-<!-- @license lucide-static v1.95.0 - ISC -->
-<svg
-  class="lucide lucide-library"
-  xmlns="http://www.w3.org/2000/svg"
-  width="24"
-  height="24"
-  viewBox="0 0 24 24"
-  fill="none"
-  stroke="currentColor"
-  stroke-width="2"
-  stroke-linecap="round"
-  stroke-linejoin="round"
->
-  <path d="m16 6 4 14" />
-  <path d="M12 6v14" />
-  <path d="M8 8v12" />
-  <path d="M4 4v16" />
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M0 20H2V18V16V14V12V10V8V6V4V2H4H6H8V4V6V8V10V12V14V16V18V20H10V18V16V14V12V10V8V6V4V2H12H14H16V4V6V8V10V12V14V16V18V20H18H20V18V16V14V12V10H18V8V6H20H22V8V10H24V12V14V16V18V20V22H22H20H18H16H14H12H10H8H6H4H2H0V20zM4 4V6V8V10V12V14V16V18H6V16V14V12V10V8V6V4H4zM12 4V6V8V10V12V14V16V18H14V16V14V12V10V8V6V4H12z"/></svg>

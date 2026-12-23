@@ -4,6 +4,7 @@ use crate::downloads;
 use crate::extensions;
 use crate::overlay::say;
 use crate::pages::{keeping::backups, tracking::accounts};
+use crate::pixel::{STEP, block};
 use crate::theme::{ACCENTS, Base, Theme, palette, palette_in};
 use crate::ui::*;
 use crate::updates::EVERY;
@@ -149,7 +150,7 @@ pub fn look(cx: &App) -> Div {
             .min_w_0()
             .max_w(px(200.))
             .gap(px(8.))
-            .rounded(px(18.))
+            .rounded(PANEL)
             .p(px(4.))
             .active(|s| s.opacity(0.8))
             .child(sketch(own, on, cx))
@@ -170,18 +171,17 @@ pub fn look(cx: &App) -> Div {
             .aria_selected(on)
             .size(px(38.))
             .flex_none()
-            .rounded_full()
             .p(px(4.))
             .active(|s| s.opacity(0.7))
             .child(
                 div()
+                    .relative()
                     .size_full()
-                    .rounded_full()
-                    .bg(*color)
+                    .child(block(*color, STEP))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .when(on, |el| el.child(icon("check", 16., shown))),
+                    .when(on, |el| el.child(icon("check", 24., shown))),
             )
             .on_click(move |_, _, cx| save("look.accent", id, cx))
     });
@@ -206,11 +206,11 @@ pub fn look(cx: &App) -> Div {
 fn sketch(base: Base, on: bool, cx: &App) -> Div {
     let own = palette_in(base, cx);
     let covers = (0..4).map(|ix| {
-        div().flex_1().h(px(34.)).rounded(px(5.)).bg(if ix == 0 { own.accent.opacity(0.75) } else { own.raised })
+        div().flex_1().h(px(34.)).rounded(SMALL).bg(if ix == 0 { own.accent.opacity(0.75) } else { own.raised })
     });
     div()
         .h(px(104.))
-        .rounded(px(14.))
+        .rounded(PANEL)
         .overflow_hidden()
         .border_2()
         .border_color(if on { palette(cx).accent } else { palette(cx).line })
@@ -220,8 +220,8 @@ fn sketch(base: Base, on: bool, cx: &App) -> Div {
         .flex_col()
         .justify_end()
         .gap(px(8.))
-        .child(div().w(relative(0.62)).h(px(9.)).rounded_full().bg(own.text))
-        .child(div().w(relative(0.4)).h(px(6.)).rounded_full().bg(own.muted))
+        .child(div().w(relative(0.62)).h(px(9.)).bg(own.text))
+        .child(div().w(relative(0.4)).h(px(6.)).bg(own.muted))
         .child(div().flex().gap(px(6.)).pt(px(4.)).children(covers))
 }
 
@@ -237,7 +237,7 @@ fn keys(cx: &App) -> Div {
                 (search, "Search"),
                 ("Tab", "Next control"),
                 ("Esc", "Back"),
-                (sidebar, "Fold or unfold the sidebar"),
+                (sidebar, "Show or hide the sidebar"),
                 ("?", "This list"),
                 ("Right click", "More about a title"),
             ],
@@ -267,33 +267,31 @@ fn keys(cx: &App) -> Div {
             ],
         ),
     ];
-    panel(cx).flex().flex_col().gap(px(16.)).child(heading("Keyboard", cx).text_size(px(17.))).children(places.map(
-        |(place, keys)| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(div().text_size(px(13.)).text_color(colors.muted).child(place.to_owned()))
-                .children(keys.iter().map(|(key, does)| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(16.))
-                        .text_size(px(14.))
-                        .child(
-                            div().w(px(130.)).flex_none().flex().child(
-                                div()
-                                    .px(px(8.))
-                                    .rounded(px(7.))
-                                    .bg(colors.raised)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(key.to_string()),
-                            ),
-                        )
-                        .child(div().child(does.to_string()))
-                }))
-        },
-    ))
+    panel(cx).flex().flex_col().gap(px(16.)).child(heading("Keyboard", cx)).children(places.map(|(place, keys)| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(div().text_size(px(13.)).text_color(colors.muted).child(place.to_owned()))
+            .children(keys.iter().map(|(key, does)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.))
+                    .text_size(px(14.))
+                    .child(
+                        div().w(px(130.)).flex_none().flex().child(
+                            div()
+                                .px(px(8.))
+                                .rounded(SMALL)
+                                .bg(colors.raised)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(key.to_string()),
+                        ),
+                    )
+                    .child(div().child(does.to_string()))
+            }))
+    }))
 }
 
 /// Where downloads go.
@@ -350,13 +348,13 @@ fn folder(cx: &mut Context<Settings>) -> Div {
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = palette(cx);
-        let (left, right) = gutters(window);
+        let (left, right) = column(window);
         let parts = PARTS.map(|(part, label, name)| {
             let on = part == self.part;
             let color = if on { colors.on_accent } else { colors.muted };
             chip(label, label, on, cx)
                 .flex_row_reverse()
-                .child(icon(name, 15., color))
+                .child(icon(name, 24., color))
                 .on_click(cx.listener(move |page, _, _, cx| page.show(part, cx)))
         });
         let shown = match self.part {
@@ -493,7 +491,7 @@ impl Render for Settings {
                             .flex_col()
                             .items_start()
                             .gap(px(12.))
-                            .child(heading("About", cx).text_size(px(17.)))
+                            .child(heading("About", cx))
                             .child(
                                 div().text_size(px(14.)).line_height(px(21.)).text_color(colors.muted).child(concat!(
                                     "Komado ",
@@ -534,7 +532,7 @@ impl Render for Settings {
                     if ix % 2 == 0 { first.push(one) } else { second.push(one) }
                 }
                 let side = |shown| div().flex_1().min_w_0().flex().flex_col().gap(px(12.)).children(shown);
-                div().flex().items_start().gap(px(12.)).max_w(COLUMN).child(side(first)).child(side(second))
+                div().flex().items_start().gap(px(12.)).child(side(first)).child(side(second))
             } else {
                 div().flex().flex_col().gap(px(12.)).children(shown)
             }))

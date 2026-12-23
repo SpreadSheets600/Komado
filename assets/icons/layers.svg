@@ -1,17 +1,1 @@
-<!-- @license lucide-static v1.95.0 - ISC -->
-<svg
-  class="lucide lucide-layers"
-  xmlns="http://www.w3.org/2000/svg"
-  width="24"
-  height="24"
-  viewBox="0 0 24 24"
-  fill="none"
-  stroke="currentColor"
-  stroke-width="2"
-  stroke-linecap="round"
-  stroke-linejoin="round"
->
-  <path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" />
-  <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" />
-  <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" />
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"><path d="M2 6H4H6V8H4H2V6zM2 10H4H6V12H8H10V10H12H14V12H16H18V14H20H22V16H20H18V18H16H14V16H16H18V14H16H14V12H12H10V14H12H14V16H12H10V18H12H14V20H12H10V18H8H6V16H8H10V14H8H6V16H4H2V14H4H6V12H4H2V10zM6 4H8H10V6H8H6V4zM6 8H8H10V10H8H6V8zM10 2H12H14V4H16H18V6H20H22V8H20H18V6H16H14V4H12H10V2zM14 8H16H18V10H16H14V8zM18 10H20H22V12H20H18V10z"/></svg>

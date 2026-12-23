@@ -133,7 +133,7 @@ impl Library {
             (_, count) => Some(format!("{count} titles")),
         };
         let action = |id: &'static str, name: &'static str, label: &'static str| {
-            icon_button(id, name, label, cx).bg(colors.raised)
+            filled_icon_button(id, name, label, colors.raised, cx)
         };
         let actions = div()
             .flex()
@@ -167,7 +167,7 @@ impl Library {
         let filtered = FILTERS.iter().any(|(key, _)| core.flag(key));
         let arrange = chip("arrange", order, filtered, cx)
             .aria_label("Sort and filter")
-            .child(icon("sliders-horizontal", 15., if filtered { colors.on_accent } else { colors.muted }))
+            .child(icon("sliders-horizontal", 24., if filtered { colors.on_accent } else { colors.muted }))
             .on_click(|event, window, cx| arrange_menu(event.position(), window, cx));
         let categories = self.categories.iter().map(|(id, name)| {
             let (id, name) = (*id, name.clone());
@@ -182,7 +182,7 @@ impl Library {
                 })
         });
         let new = chip("new-category", "New list", false, cx)
-            .child(icon("plus", 15., colors.muted))
+            .child(icon("plus", 24., colors.muted))
             .on_click(|_, window, cx| new_category(None, window, cx));
         div()
             .pb(px(24.))

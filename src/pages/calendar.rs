@@ -4,6 +4,7 @@ use crate::art::{ArtKey, Fit};
 use crate::core::Core;
 use crate::mascot::Pose;
 use crate::pages::library::work_menu;
+use crate::pixel::stepped;
 use crate::store::now;
 use crate::theme::{DISPLAY, palette};
 use crate::ui::*;
@@ -101,7 +102,7 @@ impl Calendar {
 
     fn top(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
-        let (left, right) = gutters(window);
+        let (left, right) = column(window);
         let days = (-1..=6).map(|day| {
             let at = self.start(day) + self.offset;
             let name = match day {
@@ -115,7 +116,8 @@ impl Calendar {
                 (colors.raised, colors.muted, colors.text)
             };
             let (_, _, number) = civil(at);
-            pressable(div().id(("day", (day + 1) as usize)), format!("{name} {number}"), cx)
+            let el = pressable(div().id(("day", (day + 1) as usize)), format!("{name} {number}"), cx);
+            stepped(el, bg, colors.text.opacity(if on { 0. } else { 0.06 }))
                 .aria_selected(on)
                 .flex()
                 .flex_col()
@@ -124,15 +126,13 @@ impl Calendar {
                 .justify_center()
                 .w(px(68.))
                 .h(px(76.))
-                .rounded(PANEL)
-                .bg(bg)
                 .active(|s| s.opacity(0.8))
                 .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(name_color).child(name))
                 .child(
                     div()
                         .font_family(DISPLAY)
-                        .text_size(px(22.))
-                        .line_height(px(30.))
+                        .text_size(px(34.))
+                        .line_height(px(32.))
                         .text_color(color)
                         .child(number.to_string()),
                 )
@@ -175,7 +175,7 @@ impl Calendar {
         if ix == 0 {
             return self.top(window, cx).w_full().into_any_element();
         }
-        let (left, right) = gutters(window);
+        let (left, right) = column(window);
         let shown = self.shown();
         let abreast = if two_abreast(window) { 2 } else { 1 };
         let from = (ix - 1) * abreast;
@@ -192,7 +192,7 @@ impl Calendar {
         } else {
             self.bottom(shown.is_empty(), cx).pb(safe_bottom(window))
         };
-        div().w_full().pl(left).pr(right).child(row.max_w(COLUMN)).into_any_element()
+        div().w_full().pl(left).pr(right).child(row).into_any_element()
     }
 
     fn airing(&self, ix: usize, airing: Airing, first: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -240,7 +240,7 @@ impl Calendar {
                             .child(format!("Episode {episode} · {when}")),
                     ),
             )
-            .when(kept, |el| el.child(icon("bookmark-check", 18., colors.accent)))
+            .when(kept, |el| el.child(icon("bookmark-check", 24., colors.accent)))
             .on_click(move |_, window, cx| go(Route::Title { work: target.clone(), resume: false }, window, cx))
             .on_aux_click(move |event, window, cx| work_menu(held.clone(), event.position(), window, cx));
         div()

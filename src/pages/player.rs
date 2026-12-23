@@ -7,6 +7,7 @@ use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::mpv::{Mpv, State, Track};
 use crate::pages::stay_awake;
+use crate::pixel::stepped;
 use crate::theme::{DISPLAY, palette};
 use crate::ui::*;
 use crate::video::{self, Chapter, Found, Stream, Video, clock, is_finished, near_end, preferred};
@@ -459,7 +460,14 @@ impl Player {
                     .flex()
                     .flex_col()
                     .min_w_0()
-                    .child(div().font_family(DISPLAY).text_size(px(18.)).truncate().child(self.work.title.clone()))
+                    .child(
+                        div()
+                            .font_family(DISPLAY)
+                            .text_size(px(28.))
+                            .line_height(px(28.))
+                            .truncate()
+                            .child(self.work.title.clone()),
+                    )
                     .child(
                         div()
                             .text_size(px(13.))
@@ -489,17 +497,15 @@ impl Player {
         let time = |text: String| {
             div().flex_none().min_w(px(44.)).text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(text)
         };
-        let play = pressable(div().id("pause"), pause_label, cx)
+        let over = colors.text.opacity(0.15);
+        let play = stepped(pressable(div().id("pause"), pause_label, cx), colors.accent, over)
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
             .size(px(56.))
-            .rounded_full()
-            .bg(colors.accent)
-            .hover(|s| s.bg(colors.accent.blend(colors.text.opacity(0.1))))
             .active(|s| s.opacity(0.7))
-            .child(icon(pause, 22., colors.on_accent))
+            .child(icon(pause, 24., colors.on_accent))
             .on_click(Self::then_keys(cx, |player, _, cx| player.toggle_pause(cx)));
         let previous = self.control("previous", "skip-back", "Previous episode", cx, |player, window, cx| {
             player.open_beside(false, window, cx)

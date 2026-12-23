@@ -1,20 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- lucide picture-in-picture-2 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:pathData="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"
-        android:strokeWidth="2"
-        android:strokeColor="@color/text"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
-    <path
-        android:pathData="M14,13h6a2,2 0 0 1 2,2v3a2,2 0 0 1 -2,2h-6a2,2 0 0 1 -2,-2v-3a2,2 0 0 1 2,-2z"
-        android:strokeWidth="2"
-        android:strokeColor="@color/text"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+        android:fillColor="@color/text"
+        android:pathData="M2 4h20v16H2V4zm2 2v12h16V6H4zm6 2h8v6h-8V8zm2 2v2h4v-2h-4z" />
 </vector>

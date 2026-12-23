@@ -1008,6 +1008,7 @@ impl Reader {
                         .on_click(|_, window, _| window.toggle_fullscreen()),
                 )
             });
+        let ground = if self.settings { colors.text.opacity(0.14) } else { transparent_black() };
         let row = div()
             .child(beside("previous", "skip-back", "Previous chapter", false))
             .child(track.flex_1().mx(px(8.)))
@@ -1026,9 +1027,8 @@ impl Reader {
                     .on_click(cx.listener(|reader, _, window, cx| reader.toggle_auto(window, cx))),
             )
             .child(
-                icon_button("look", "sliders-horizontal", "How pages look", cx)
+                filled_icon_button("look", "sliders-horizontal", "How pages look", ground, cx)
                     .aria_expanded(self.settings)
-                    .when(self.settings, |el| el.bg(colors.text.opacity(0.14)))
                     .on_click(cx.listener(|reader, _, _, cx| {
                         reader.settings = !reader.settings;
                         reader.show_controls(true, cx);

@@ -122,7 +122,7 @@ class PlayerActivity : Activity() {
         setContentView(R.layout.player)
         val texts = listOf(R.id.message, R.id.hint, R.id.episode, R.id.position, R.id.duration, R.id.skip)
         for (id in texts) findViewById<TextView>(id).typeface = bold
-        findViewById<TextView>(R.id.series).typeface = Typeface.createFromAsset(assets, "DelaGothicOne-Subset.ttf")
+        findViewById<TextView>(R.id.series).typeface = Typeface.createFromAsset(assets, "Jersey20-Regular.ttf")
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         hideSystemBars()

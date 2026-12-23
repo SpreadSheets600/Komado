@@ -3,6 +3,7 @@
 use crate::app;
 use crate::input::{FieldEvent, TextField};
 use crate::pages::browse::field;
+use crate::pixel::{LARGE, framed};
 use crate::theme::palette;
 use crate::ui::*;
 use gpui::{prelude::*, *};
@@ -196,14 +197,14 @@ impl Overlay {
                 .gap(px(12.))
                 .h(px(if narrow { 50. } else { 42. }))
                 .px(px(12.))
-                .rounded(px(14.))
+                .rounded(RADIUS)
                 .hover(|s| s.bg(colors.raised))
                 .active(|s| s.opacity(0.7))
                 .text_size(px(15.))
                 .font_weight(FontWeight::MEDIUM)
-                .when(!name.is_empty(), |el| el.child(icon(name, 18., colors.muted)))
+                .when(!name.is_empty(), |el| el.child(icon(name, 24., colors.muted)))
                 .child(div().flex_1().min_w_0().truncate().child(label))
-                .when(on, |el| el.child(icon("check", 18., colors.accent)))
+                .when(on, |el| el.child(icon("check", 24., colors.accent)))
                 .on_click(cx.listener(move |overlay, _, window, cx| {
                     if !stays {
                         overlay.close(window, cx);
@@ -216,6 +217,7 @@ impl Overlay {
         div()
             .flex()
             .flex_col()
+            .min_h_0()
             .child(
                 div()
                     .px(px(16.))
@@ -268,12 +270,15 @@ impl Render for Overlay {
         let colors = palette(cx);
         let narrow = compact(window);
         let insets = window.insets().effective();
-        let surface = |el: Div| {
-            el.occlude()
-                .bg(colors.surface)
-                .border_1()
-                .border_color(colors.line)
+        let surface = |body: Div| {
+            div()
+                .occlude()
+                .relative()
+                .flex()
+                .flex_col()
                 .shadow(vec![BoxShadow::new(px(0.), px(12.), colors.shadow).blur_radius(px(40.))])
+                .child(framed(colors.surface, colors.line, LARGE))
+                .child(body)
         };
         let enter = Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint());
         let layer = self.layer.as_ref().map(|layer| {
@@ -306,20 +311,14 @@ impl Render for Overlay {
                     .right_0()
                     .bottom_0()
                     .child(moved(
-                        surface(body)
-                            .relative()
-                            .max_h(room * 0.75)
-                            .rounded_t(PANEL)
-                            .px(px(10.))
-                            .pt(px(10.))
-                            .pb(insets.bottom + px(14.)),
+                        surface(body).max_h(room * 0.75).px(px(10.)).pt(px(10.)).pb(insets.bottom + px(14.)),
                         40.,
                     ))
                     .into_any_element(),
                 Layer::Menu(menu) => anchored()
                     .position(menu.at)
                     .snap_to_window_with_margin(px(12.))
-                    .child(moved(surface(body).relative().w(px(270.)).max_h(room * 0.6).rounded(PANEL).p(px(6.)), -6.))
+                    .child(moved(surface(body).w(px(270.)).max_h(room * 0.6).p(px(6.)), -6.))
                     .into_any_element(),
                 Layer::Form(_) => div()
                     .absolute()
@@ -329,7 +328,7 @@ impl Render for Overlay {
                     .flex()
                     .justify_center()
                     .px(px(16.))
-                    .child(moved(surface(body).relative().w_full().max_w(px(440.)).rounded(PANEL).p(px(12.)), -10.))
+                    .child(moved(surface(body).w_full().max_w(px(440.)).p(px(12.)), -10.))
                     .into_any_element(),
             };
             div().absolute().inset_0().child(shade).child(placed)
@@ -344,17 +343,15 @@ impl Render for Overlay {
                 .justify_center()
                 .px(px(20.))
                 .child(
-                    surface(div())
+                    surface(div().child(text.clone()))
                         .id("said")
                         .role(Role::Status)
                         .max_w(px(520.))
-                        .rounded(PANEL)
                         .px(px(20.))
                         .py(px(12.))
                         .text_size(px(14.))
                         .line_height(px(20.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(text.clone()),
+                        .font_weight(FontWeight::MEDIUM),
                 )
                 .with_animation(ElementId::Name(text), enter.clone(), |el, t| el.opacity(t))
         });
