@@ -10,7 +10,7 @@ pub mod reader;
 pub mod settings;
 pub mod title;
 
-use gpui::{App, Task};
+use gpui::{App, AppContext, Task};
 
 /// Keeps the screen on for as long as the task is held.
 pub fn stay_awake(reason: &str, cx: &App) -> Task<()> {

@@ -380,7 +380,7 @@ impl Reader {
             self.pulled = Point::default();
             self.spent = false;
         }
-        if self.pages.is_empty() || event.modifiers.secondary() {
+        if self.pages.is_empty() || event.modifiers.secondary(cx) {
             return;
         }
         let room = window.viewport_size();
@@ -734,7 +734,7 @@ impl Reader {
         } * self.zoom;
         let width = height * shape;
         let place = |room: Pixels, size: Pixels, pan: &mut Pixels| {
-            *pan = pan.clamp(px(0.), (size - room).max(px(0.)));
+            *pan = (*pan).clamp(px(0.), (size - room).max(px(0.)));
             if size > room { -*pan } else { (room - size) / 2. }
         };
         let left = place(room.width, width, &mut self.pan.x);
@@ -1157,7 +1157,7 @@ impl Render for Reader {
         let over = |color: Hsla, percent: u8| div().absolute().inset_0().bg(color.opacity(percent as f32 / 100.));
         let (dim, warm) = (self.look.dim, self.look.warm);
         // The strip would scroll along while the wheel zooms.
-        let zooming = window.modifiers().secondary() && !self.pages.is_empty();
+        let zooming = window.modifiers().secondary(cx) && !self.pages.is_empty();
         div()
             .id("reader")
             .track_focus(&self.focus)

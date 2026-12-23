@@ -144,7 +144,7 @@ impl Render for Settings {
                         "reader.layout",
                         "Comic pages",
                         "Komado picks one from the shape of the pages. A series keeps what you choose while reading it.",
-                        &[("", "Automatic"), ("pages", "One at a time"), ("strip", "One long strip")],
+                        &[("", "Automatic"), ("pages", "One at a time"), ("double", "Two at a time"), ("strip", "One long strip")],
                         "",
                         cx,
                     ))
