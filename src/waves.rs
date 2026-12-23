@@ -232,7 +232,7 @@ impl Render for Waves {
                 let scale = window.scale_factor();
                 own.update(cx, |waves, cx| waves.fit(bounds.size, scale, cx));
             },
-            move |bounds, _, window, cx| {
+            move |bounds, _, window, _| {
                 if let Some((image, size)) = picture {
                     let whole = Bounds::new(bounds.origin, size);
                     if let Err(error) = window.paint_image(bounds, whole, Corners::default(), image, 0, false) {
@@ -251,7 +251,7 @@ impl Render for Waves {
                         seen.update(cx, |waves, cx| waves.pressed(event.position - bounds.origin, cx));
                     }
                 });
-                window.on_mouse_event(move |_: &ScrollWheelEvent, phase, _, cx| {
+                window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
                         waves.update(cx, |waves, cx| waves.touch(cx));
                     }
