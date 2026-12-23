@@ -247,7 +247,13 @@ impl Extensions {
             .flex_col()
             .gap(px(16.))
             .child(page_title("Extensions", Some(about), window, cx))
-            .child(div().flex().gap(px(10.)).child(div().flex_1().min_w_0().child(field(&self.address, cx))).child(add))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .child(div().flex_1().min_w_0().child(field("puzzle", &self.address, cx)))
+                    .child(add),
+            )
             .children(self.error.clone().map(|error| {
                 panel(cx)
                     .flex()
@@ -266,31 +272,32 @@ impl Extensions {
                         .gap(px(10.))
                         .when(narrow, |el| el.flex_col())
                         .child(kinds)
-                        .child(div().when(!narrow, |el| el.flex_1()).child(field(&self.filter, cx))),
+                        .child(div().when(!narrow, |el| el.flex_1()).child(field("search", &self.filter, cx))),
                 )
             })
     }
 
     fn line(&self, package: &Package, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
-        let badge = (!package.icon.is_empty()).then(|| ArtKey::url(package.icon.clone(), Fit::Thumb));
+        let badge = div().size(px(44.)).flex_none();
+        let badge = if package.icon.is_empty() {
+            let symbol = icon("puzzle", 20., colors.muted);
+            badge.flex().items_center().justify_center().rounded(RADIUS).bg(colors.raised).child(symbol)
+        } else {
+            let art = ArtKey::url(package.icon.clone(), Fit::Thumb);
+            badge.child(picture(Some(&art), RADIUS, colors.raised, window, cx))
+        };
         let mut about = vec![package.lang.to_uppercase(), package.version.clone()];
         if package.adult {
             about.push("18+".into());
         }
-        panel(cx)
-            .flex()
-            .items_center()
-            .gap(px(13.))
-            .p(px(11.))
-            .child(div().size(px(44.)).flex_none().child(picture(badge.as_ref(), RADIUS, colors.raised, window, cx)))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(package.name.clone()))
-                    .child(div().text_size(px(13.)).truncate().text_color(colors.muted).child(about.join(" · "))),
-            )
+        panel(cx).flex().items_center().gap(px(13.)).p(px(11.)).child(badge).child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(package.name.clone()))
+                .child(div().text_size(px(13.)).truncate().text_color(colors.muted).child(about.join(" · "))),
+        )
     }
 
     fn installed(

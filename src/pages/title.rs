@@ -399,7 +399,7 @@ impl TitlePage {
             .flex_col()
             .gap(px(16.))
             .child(div().flex().flex_wrap().gap(px(8.)).children(chips))
-            .child(div().max_w(px(520.)).child(field(&self.field, cx)))
+            .child(div().max_w(px(520.)).child(field("search", &self.field, cx)))
             .child(if let Some(error) = &picker.error {
                 div().text_color(colors.muted).child(error.clone()).into_any_element()
             } else if picker.loading {
