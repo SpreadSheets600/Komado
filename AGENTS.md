@@ -42,6 +42,7 @@ those images after any UI change.
 | `src/backup.rs` | The library as a file, and other apps' backups |
 | `src/browser.rs` | Passing a site's check in the installed browser (desktop). `CheckActivity` on Android |
 | `src/overlay.rs` | Menus, small forms and messages over the pages |
+| `src/ahead.rs` | The next chapter or episode, got ready while this one is on screen |
 | `src/video.rs` | From an episode to an address a player can open |
 | `src/mpv.rs` | libmpv, loaded at run time (desktop) |
 | `src/android.rs` | Android's entry point, and the bridge to its player |

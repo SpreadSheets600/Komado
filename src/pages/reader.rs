@@ -2,7 +2,7 @@ use crate::app::{Route, back, swap};
 use crate::art::{self, Art, ArtKey, Fit, Origin};
 use crate::core::Core;
 use crate::downloads;
-use crate::extensions::from_any;
+use crate::extensions::from_fastest;
 use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour, story_order};
 use crate::overlay::{Item, menu, say};
@@ -17,6 +17,8 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 
 /// Pages fetched ahead of the one being read.
 const AHEAD: usize = 4;
+/// Pages from the end at which the next chapter is got ready.
+const NEAR_END: usize = 6;
 /// Pages this much taller than wide belong to a strip.
 const STRIP_RATIO: f32 = 2.2;
 /// The shape of a page nobody has seen yet.
@@ -129,6 +131,8 @@ pub struct Reader {
     /// Moves on by itself.
     auto: Option<Task<()>>,
     hiding: Task<()>,
+    /// Getting the next chapter ready.
+    ahead: Option<Task<()>>,
     list: ListState,
     /// The end was reached.
     done: bool,
@@ -184,6 +188,7 @@ impl Reader {
             settings: false,
             auto: None,
             hiding: Task::ready(()),
+            ahead: None,
             list,
             done: false,
             _closed: cx.on_release(|reader, cx| {
@@ -219,9 +224,13 @@ impl Reader {
             self.loading = false;
             return self.show(pages.into_iter().map(|path| Origin::File(path.into())).collect(), cx);
         }
+        if let Some(pages) = core.pages.take(&work, &entry) {
+            self.loading = false;
+            return self.show(pages, cx);
+        }
         cx.spawn(async move |this, cx| {
             let ask = async |work: &Work, entry: &Entry| fetch_pages(&core, work, entry).await;
-            let found = from_any(&core, &work, &entry, ask).await;
+            let found = from_fastest(&core, &work, &entry, ask).await;
             this.update(cx, |reader, cx| {
                 reader.loading = false;
                 match found {
@@ -233,6 +242,25 @@ impl Reader {
             .ok();
         })
         .detach();
+    }
+
+    /// The next chapter's pages, and the pictures of its first ones.
+    fn prepare_next(&self, cx: &mut Context<Self>) -> Option<Task<()>> {
+        let (core, work, fit) = (Core::get(cx), self.work.clone(), self.fit());
+        let entry = self.entries[neighbour(&self.entries, self.ix, true)?].clone();
+        if downloads::pages(&core, &work, &entry).is_some() {
+            return Some(Task::ready(()));
+        }
+        Some(cx.spawn(async move |_, cx| {
+            let ask = async |work: &Work, entry: &Entry| fetch_pages(&core, work, entry).await;
+            let Ok(pages) = from_fastest(&core, &work, &entry, ask).await else { return };
+            cx.update(|cx| {
+                for origin in pages.iter().take(2) {
+                    art::preload(&ArtKey { origin: origin.clone(), fit }, cx);
+                }
+            });
+            core.pages.keep(&work, &entry, pages);
+        }))
     }
 
     fn show(&mut self, pages: Vec<Origin>, cx: &mut Context<Self>) {
@@ -280,6 +308,9 @@ impl Reader {
         self.done |= end;
         for key in self.pages.iter().skip(page).take(AHEAD) {
             art::preload(key, cx);
+        }
+        if page + NEAR_END >= self.pages.len() && self.ahead.is_none() {
+            self.ahead = self.prepare_next(cx);
         }
         let progress = Progress {
             entry: self.entry().key(),

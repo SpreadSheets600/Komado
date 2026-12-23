@@ -1,3 +1,4 @@
+mod ahead;
 #[cfg(target_os = "android")]
 mod android;
 mod anilist;

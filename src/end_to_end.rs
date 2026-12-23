@@ -8,11 +8,13 @@ use crate::anilist::{self, listings};
 use crate::art::{ArtKey, Fit, Origin, load};
 use crate::core::Core;
 use crate::downloads::{self, State};
-use crate::extensions::{Installed, Item, Items, Package, entries, find, from_any, install, sources, uninstall};
+use crate::extensions::{
+    Installed, Item, Items, Package, entries, find, from_any, from_fastest, install, sources, uninstall,
+};
 use crate::model::{Entry, Kind, Progress, Work};
 use crate::trial;
 use crate::updates::look;
-use crate::video::Stream;
+use crate::video::{self, Stream};
 use futures::executor::block_on;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -195,8 +197,9 @@ fn extensions_give_pages_and_video() {
             }
         }
         download(&core, &work, &episode).await;
-        let stream = Stream::open(core.clone(), &work, &episode).await.unwrap();
-        let (_, videos) = stream.first().await.unwrap();
+        video::prepare(core.clone(), Work { key: "other".into(), ..work.clone() }, episode.clone()).await;
+        let (stream, _, videos) =
+            core.videos.take(&Work { key: "other".into(), ..work.clone() }, &episode).expect("it was got ready");
         assert_eq!(videos.len(), 2);
         let video = stream.resolve(videos.iter().find(|v| v.title == "Alpha 720p").unwrap()).await.unwrap();
         assert!(video.url.ends_with("/video/index.m3u8"), "{}", video.url);
@@ -216,6 +219,12 @@ fn extensions_give_pages_and_video() {
         };
         let found = from_any(&core, &elsewhere, &gone, ask).await.unwrap();
         assert_eq!(found, (extension.package.pkg.clone(), 8));
+        // Nor is a source waited for that says nothing.
+        let ask = async |work: &Work, _: &Entry| {
+            let own = work.link == elsewhere.link;
+            if own { std::future::pending().await } else { anyhow::Ok(work.link.clone()) }
+        };
+        assert_eq!(from_fastest(&core, &elsewhere, &chapter, ask).await.unwrap(), work.link);
         let link = work.link.unwrap();
         let source = link.source.clone();
         let params = json!({ "url": chapter.url, "name": chapter.name });

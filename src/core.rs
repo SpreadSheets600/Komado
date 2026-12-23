@@ -1,11 +1,14 @@
 //! What every screen shares: storage, network, the extension host.
 
 use crate::{
+    ahead::Ahead,
+    art::Origin,
     downloads::{self, Queue},
     host::Host,
     model::{Entry, Work},
     store::Store,
     trackers,
+    video::Found,
 };
 use anyhow::Result;
 use gpui::{App, Global};
@@ -19,6 +22,9 @@ pub struct Inner {
     pub host: Host,
     pub http: ureq::Agent,
     pub queue: Queue,
+    /// The next chapter's pages, and the next episode's videos.
+    pub pages: Ahead<Vec<Origin>>,
+    pub videos: Ahead<Found>,
     pub data: PathBuf,
     pub art: PathBuf,
 }
@@ -52,6 +58,8 @@ impl Core {
             host: Host::new(data.join("host")),
             http,
             queue: Queue::default(),
+            pages: Ahead::default(),
+            videos: Ahead::default(),
             data,
             art,
         })))
@@ -71,7 +79,14 @@ impl Core {
 impl Inner {
     /// Downloads into memory. Blocks.
     pub fn get(&self, url: &str, limit: u64) -> Result<Vec<u8>> {
-        Ok(self.http.get(url).call()?.body_mut().with_config().limit(limit).read_to_vec()?)
+        let ask = || self.http.get(url).call()?.body_mut().with_config().limit(limit).read_to_vec();
+        for wait in [500, 1500] {
+            match ask() {
+                Err(error) if may_pass(&error) => std::thread::sleep(Duration::from_millis(wait)),
+                body => return Ok(body?),
+            }
+        }
+        Ok(ask()?)
     }
 
     /// The language sources are shown in, as a code such as "en".
@@ -81,5 +96,43 @@ impl Inner {
 
     pub fn flag(&self, key: &str) -> bool {
         self.store.setting(key).as_deref() == Some("1")
+    }
+}
+
+/// Whether the same question may get an answer in a moment.
+fn may_pass(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::StatusCode(code) => *code == 429 || *code >= 500,
+        ureq::Error::Io(_) | ureq::Error::ConnectionFailed => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Core;
+    use std::io::{Read, Write};
+
+    #[test]
+    fn a_dropped_connection_is_not_the_end() {
+        let site = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/", site.local_addr().unwrap());
+        let answers = std::thread::spawn(move || {
+            for answer in [
+                "",
+                "HTTP/1.1 503 Busy\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi",
+            ] {
+                let (mut one, _) = site.accept().unwrap();
+                let _ = one.read(&mut [0; 1024]).unwrap();
+                one.write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        let folder = std::env::temp_dir().join(format!("komado-core-{}", std::process::id()));
+        let core = Core::open(folder.join("data"), folder.join("cache")).unwrap();
+        assert_eq!(core.get(&address, 9).unwrap(), b"hi");
+        answers.join().unwrap();
+        drop(core);
+        std::fs::remove_dir_all(folder).ok();
     }
 }
