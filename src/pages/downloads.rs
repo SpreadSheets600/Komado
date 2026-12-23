@@ -2,6 +2,7 @@ use crate::app::{Route, go, refresh};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
 use crate::downloads::{self, Download, State, size};
+use crate::mascot::Pose;
 use crate::model::Work;
 use crate::overlay::{Item, menu, say};
 use crate::theme::palette;
@@ -82,7 +83,7 @@ impl Downloads {
                 let text = "Use the arrow beside a chapter or an episode, and it can be read or watched without a \
                             connection.";
                 let end = div().pb(safe_bottom(window));
-                if empty { end.pt(px(20.)).child(notice("download", "Nothing downloaded", text, cx)) } else { end }
+                if empty { end.pt(px(20.)).child(notice(Pose::Sleep, "Nothing downloaded", text, cx)) } else { end }
             }
         };
         div().pl(left).pr(right).child(row.w_full().max_w(px(860.))).into_any_element()

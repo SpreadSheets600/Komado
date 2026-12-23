@@ -51,7 +51,7 @@ pub fn accounts(cx: &mut Context<Settings>) -> Div {
                     None => format!("Connected as {}", account.name),
                 },
                 Some(account) => format!("Connected as {}", account.name),
-                None if service == Service::MangaUpdates => "Comics only".into(),
+                None if service == Service::MangaUpdates => "Manga only".into(),
                 None => "Not connected".into(),
             };
             let (label, icon, tone) = if account.is_some() {

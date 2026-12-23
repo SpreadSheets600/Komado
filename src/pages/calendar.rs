@@ -2,6 +2,7 @@ use crate::anilist::{self, Airing, civil};
 use crate::app::{Route, go};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
+use crate::mascot::Pose;
 use crate::pages::library::work_menu;
 use crate::store::now;
 use crate::theme::{DISPLAY, palette};
@@ -130,8 +131,7 @@ impl Calendar {
                 .child(
                     div()
                         .font_family(DISPLAY)
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(px(24.))
+                        .text_size(px(22.))
                         .line_height(px(30.))
                         .text_color(color)
                         .child(number.to_string()),
@@ -253,8 +253,8 @@ impl Calendar {
 
     fn bottom(&self, empty: bool, cx: &mut Context<Self>) -> Div {
         if let Some(error) = self.error.clone() {
-            return div().child(notice("triangle-alert", "The calendar did not load", error, cx)).child(
-                div().flex().child(
+            return div().child(
+                notice(Pose::Worry, "The calendar did not load", error, cx).child(
                     button("retry", "Try again", Some("refresh-cw"), Tone::Quiet, cx)
                         .on_click(cx.listener(|page, _, _, cx| page.show(page.day, cx))),
                 ),
@@ -264,7 +264,7 @@ impl Calendar {
             return div().child(loading("calendar-loading", cx));
         }
         let text = if self.own { "Nothing in your library airs this day." } else { "Nothing airs this day." };
-        div().when(empty, |el| el.child(notice("calendar", "A quiet day", text, cx)))
+        div().when(empty, |el| el.child(notice(Pose::Sleep, "A quiet day", text, cx)))
     }
 }
 

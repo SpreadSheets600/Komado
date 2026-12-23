@@ -3,10 +3,7 @@ use crate::core::Core;
 use crate::downloads;
 use crate::extensions;
 use crate::overlay::say;
-use crate::pages::{
-    keeping::{backups, syncing},
-    tracking::accounts,
-};
+use crate::pages::{keeping::backups, tracking::accounts};
 use crate::theme::{ACCENTS, Base, Theme, palette, palette_in};
 use crate::ui::*;
 use crate::updates::EVERY;
@@ -232,19 +229,21 @@ fn sketch(base: Base, on: bool, cx: &App) -> Div {
 fn keys(cx: &App) -> Div {
     let colors = palette(cx);
     let search = if cfg!(target_os = "macos") { "⌘F or /" } else { "Ctrl F or /" };
-    let places: [(&str, &[(&str, &str)]); 4] = [
+    let sidebar = if cfg!(target_os = "macos") { "⌘B" } else { "Ctrl B" };
+    let places: [(&str, &[(&str, &str)]); 3] = [
         (
             "Everywhere",
             &[
                 (search, "Search"),
                 ("Tab", "Next control"),
                 ("Esc", "Back"),
+                (sidebar, "Fold or unfold the sidebar"),
                 ("?", "This list"),
                 ("Right click", "More about a title"),
             ],
         ),
         (
-            "Comics",
+            "Manga",
             &[
                 ("← →", "Turn the page"),
                 ("Space, ↑ ↓", "Go down and up"),
@@ -256,17 +255,7 @@ fn keys(cx: &App) -> Div {
             ],
         ),
         (
-            "Novels",
-            &[
-                ("Space, ← →", "A screen on and back"),
-                ("N, P", "Next and previous chapter"),
-                ("+ −", "Size of the letters"),
-                ("A", "Scroll by itself"),
-                ("S", "Settings"),
-            ],
-        ),
-        (
-            "Shows",
+            "Anime",
             &[
                 ("Space or K", "Play and pause"),
                 ("← →", "5 seconds back and on"),
@@ -394,7 +383,7 @@ impl Render for Settings {
             Part::Reading => vec![
                 setting(
                     "reader.layout",
-                    "Comic pages",
+                    "Manga pages",
                     "Komado picks one from the shape of the pages. A series keeps what you choose while reading it.",
                     &[
                         ("", "Automatic"),
@@ -496,7 +485,7 @@ impl Render for Settings {
                 }
                 shown
             }
-            Part::Accounts => vec![accounts(cx), syncing(cx), backups(cx)],
+            Part::Accounts => vec![accounts(cx), backups(cx)],
             Part::About => {
                 let about =
                         panel(cx)

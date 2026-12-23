@@ -1,17 +1,35 @@
 //! The parts every screen is built from.
 
 use crate::art::{Art, ArtKey, Fit, Loaded, art};
+use crate::mascot::{Pose, koma};
 use crate::model::Work;
 use crate::theme::{DISPLAY, Palette, palette, palette_of, parse_hex};
 use gpui::{prelude::*, *};
-use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    sync::{
+        Arc, LazyLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 /// Corners of covers and pictures.
 pub const RADIUS: Pixels = px(10.);
 /// Corners of panels holding other things.
 pub const PANEL: Pixels = px(16.);
-/// The navigation beside the page in wide windows.
+/// The navigation beside the page in wide windows, and what is left of it when it is folded.
 pub const SIDEBAR: Pixels = px(228.);
+pub const RAIL: Pixels = px(66.);
+/// Whether it is folded. Everything that measures a page asks.
+pub static FOLDED: AtomicBool = AtomicBool::new(false);
+/// The strip with the window's own buttons, over the top of every page.
+pub const TITLEBAR: Pixels = px(36.);
+/// How far things that are cut like a manga's panels lean, across for each pixel down.
+pub const SLANT: f32 = 0.2;
+/// Quick, and settles without swinging.
+pub const SNAPPY: SpringConfig = SpringConfig::new(420., 36., 1.);
 
 /// Phones and narrow windows.
 pub fn compact(window: &Window) -> bool {
@@ -20,7 +38,20 @@ pub fn compact(window: &Window) -> bool {
 
 /// How wide a page is next to the sidebar.
 pub fn page_width(window: &Window) -> Pixels {
-    window.viewport_size().width - if compact(window) { px(0.) } else { SIDEBAR }
+    let sidebar = if FOLDED.load(Ordering::Relaxed) { RAIL } else { SIDEBAR };
+    window.viewport_size().width - if compact(window) { px(0.) } else { sidebar }
+}
+
+/// Whether the window asks for our title bar whatever the system does.
+pub fn wants_own_frame() -> bool {
+    static ASKED: LazyLock<bool> = LazyLock::new(|| std::env::var("KOMADO_FRAME").is_ok_and(|frame| frame == "own"));
+    cfg!(target_os = "windows") || *ASKED
+}
+
+/// Whether the title bar is ours to draw: on Windows, and on desktops that leave it to apps.
+pub fn has_titlebar(window: &Window) -> bool {
+    let left_to_us = cfg!(target_os = "linux") && matches!(window.window_decorations(), Decorations::Client { .. });
+    (wants_own_frame() || left_to_us) && !window.is_fullscreen()
 }
 
 /// Space on the left and right of a page.
@@ -30,7 +61,7 @@ pub fn gutters(window: &Window) -> (Pixels, Pixels) {
 }
 
 pub fn safe_top(window: &Window) -> Pixels {
-    window.insets().safe_area.top
+    window.insets().safe_area.top + if has_titlebar(window) { TITLEBAR } else { px(0.) }
 }
 
 /// Room to leave under a page for the phone's navigation bar.
@@ -92,6 +123,9 @@ pub fn button(
         .px(px(18.))
         .rounded_full()
         .bg(bg)
+        .when(tone == Tone::Primary, |el| {
+            el.shadow(vec![BoxShadow::new(px(0.), px(6.), colors.accent.opacity(0.32)).blur_radius(px(22.))])
+        })
         .hover(|s| s.bg(bg.blend(colors.text.opacity(0.1))))
         .active(|s| s.opacity(0.8))
         .text_color(fg)
@@ -163,29 +197,45 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
 ) -> Div {
     let colors = palette(cx);
     let on_pick = Rc::new(on_pick);
-    div().flex().flex_none().p(px(3.)).rounded_full().bg(colors.raised).border_1().border_color(colors.line).children(
-        choices.iter().enumerate().map(|(ix, (value, label))| {
-            let (value, on_pick) = (*value, on_pick.clone());
-            let on = value == chosen;
-            pressable(div().id((id, ix)), *label, cx)
-                .aria_selected(on)
-                .flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .h(px(36.))
-                .px(px(18.))
-                .rounded_full()
-                .text_size(px(14.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .whitespace_nowrap()
-                .text_color(if on { colors.text } else { colors.muted })
-                .when(on, |el| el.bg(colors.text.opacity(0.13)))
-                .hover(|s| s.text_color(colors.text))
-                .child(*label)
-                .on_click(move |_, window, cx| on_pick(&value, window, cx))
-        }),
-    )
+    let at = choices.iter().position(|(value, _)| *value == chosen);
+    let share = 1. / choices.len().max(1) as f32;
+    let buttons = choices.iter().enumerate().map(|(ix, (value, label))| {
+        let (value, on_pick) = (*value, on_pick.clone());
+        let on = value == chosen;
+        pressable(div().id((id, ix)), *label, cx)
+            .aria_selected(on)
+            .relative()
+            .flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .h(px(36.))
+            .px(px(18.))
+            .rounded_full()
+            .text_size(px(14.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .whitespace_nowrap()
+            .text_color(if on { colors.on_accent } else { colors.muted })
+            .when(!on, |el| el.hover(|s| s.text_color(colors.text)))
+            .child(*label)
+            .on_click(move |_, window, cx| on_pick(&value, window, cx))
+    });
+    // One pill that slides to what is chosen.
+    let pill = at.map(|at| {
+        div().absolute().top_0().h_full().w(relative(share)).rounded_full().bg(colors.accent).with_spring(
+            (id, choices.len()),
+            SpringAnimation::new(SNAPPY).to(at as f32).with_epsilon(0.002),
+            move |el, at| el.left(relative(at * share)),
+        )
+    });
+    div()
+        .flex_none()
+        .p(px(3.))
+        .rounded_full()
+        .bg(colors.raised)
+        .border_1()
+        .border_color(colors.line)
+        .child(div().relative().flex().children(pill).children(buttons))
 }
 
 /// A short fact in a pill of its own.
@@ -210,28 +260,103 @@ pub fn fact(text: &str, cx: &App) -> Div {
         .child(text.to_owned())
 }
 
-/// A small line above a title, in spaced capitals.
-pub fn kicker(text: &str, cx: &App) -> Div {
-    div()
-        .flex()
-        .gap(px(1.5))
-        .text_size(px(11.))
-        .font_weight(FontWeight::BOLD)
-        .text_color(palette(cx).text.opacity(0.72))
-        // GPUI has no letter spacing.
-        .children(text.to_uppercase().chars().map(|c| match c {
-            ' ' => div().w(px(3.)),
-            c => div().child(c.to_string()),
-        }))
+/// A shape cut like a panel, filling its parent: its sides lean.
+pub fn leaning(color: Hsla, outline: Option<Hsla>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let lean = bounds.size.height * SLANT;
+            let corners = [
+                point(bounds.left() + lean, bounds.top()),
+                bounds.top_right(),
+                point(bounds.right() - lean, bounds.bottom()),
+                bounds.bottom_left(),
+            ];
+            let mut paint = |mut shape: PathBuilder, color: Hsla| {
+                shape.add_polygon(&corners, true);
+                if let Ok(shape) = shape.build() {
+                    window.paint_path(shape, color);
+                }
+            };
+            if color.a > 0. {
+                paint(PathBuilder::fill(), color);
+            }
+            if let Some(outline) = outline {
+                paint(PathBuilder::stroke(px(2.5)), outline);
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
+/// How a screen of dots changes over the area it fills.
+#[derive(Clone, Copy)]
+pub enum Dots {
+    /// From nothing at the top to solid at the bottom.
+    Down,
+    /// Largest in the top right corner.
+    Corner,
+}
+
+/// Dots of one colour, as manga are shaded with. Fills its parent.
+pub fn halftone(color: Hsla, step: f32, way: Dots) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let rows = (height / step * 2.).ceil() as usize;
+            for row in 0..=rows {
+                let y = row as f32 * step / 2.;
+                let shift = if row % 2 == 0 { 0. } else { step / 2. };
+                for column in 0..=(width / step).ceil() as usize {
+                    let x = column as f32 * step + shift;
+                    let size = match way {
+                        Dots::Down => (y / height).powf(1.3) * 1.5,
+                        Dots::Corner => (1. - ((width - x) / width).hypot(y / height)).max(0.) * 0.72,
+                    } * step;
+                    if size < 0.7 {
+                        continue;
+                    }
+                    let dot = Bounds::centered_at(bounds.origin + point(px(x), px(y)), gpui::size(px(size), px(size)));
+                    window.paint_quad(fill(dot, color).corner_radii(px(size / 2.)));
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
+/// A few words on a leaning label of the accent, above a title.
+pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
+    let colors = palette(cx);
+    div().flex().child(
+        div().relative().h(px(24.)).px(px(14.)).flex().items_center().child(leaning(colors.accent, None)).child(
+            div()
+                .relative()
+                .font_family(DISPLAY)
+                .text_size(px(12.))
+                .whitespace_nowrap()
+                .text_color(colors.on_accent)
+                .child(text.into()),
+        ),
+    )
 }
 
 pub fn heading(text: impl Into<SharedString>, cx: &App) -> Div {
+    let colors = palette(cx);
     div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
         .font_family(DISPLAY)
-        .text_size(px(20.))
+        .text_size(px(18.))
         .line_height(px(26.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(palette(cx).text)
+        .text_color(colors.text)
+        .child(div().relative().flex_none().w(px(9.)).h(px(18.)).child(leaning(colors.accent, None)))
         .child(text.into())
 }
 
@@ -248,13 +373,12 @@ pub fn page_title(
         .child(
             div()
                 .font_family(DISPLAY)
-                .font_weight(FontWeight::BOLD)
-                .text_size(px(if compact(window) { 28. } else { 34. }))
+                .text_size(px(if compact(window) { 27. } else { 36. }))
                 .line_height(relative(1.25))
                 .child(text.into()),
         )
         .children(about.map(|about| {
-            div().pt(px(2.)).text_size(px(14.)).line_height(px(21.)).text_color(colors.muted).child(about.into())
+            div().pt(px(4.)).text_size(px(14.)).line_height(px(21.)).text_color(colors.muted).child(about.into())
         }))
 }
 
@@ -267,9 +391,8 @@ pub fn series_title(title: &str, sizes: [f32; 3], cx: &App) -> Div {
     };
     div()
         .font_family(DISPLAY)
-        .font_weight(FontWeight::BOLD)
         .text_size(px(size))
-        .line_height(relative(1.12))
+        .line_height(relative(1.14))
         .line_clamp(3)
         .text_ellipsis()
         // The clamp cuts at the box, and the tails of letters hang below the last line.
@@ -289,7 +412,7 @@ pub fn tint(work: &Work) -> Option<Hsla> {
     work.color.as_deref().and_then(parse_hex)
 }
 
-fn fill(art: &Arc<Art>, fit: ObjectFit, radius: Pixels) -> Img {
+fn filling(art: &Arc<Art>, fit: ObjectFit, radius: Pixels) -> Img {
     // Absolute, because in the flow an image is never shorter than its own proportions.
     img(art.slices[0].clone()).absolute().inset_0().size_full().object_fit(fit).rounded(radius)
 }
@@ -297,15 +420,30 @@ fn fill(art: &Arc<Art>, fit: ObjectFit, radius: Pixels) -> Img {
 /// An image filling its parent, fading in over a plain colour.
 pub fn picture(key: Option<&ArtKey>, radius: Pixels, placeholder: Hsla, window: &mut Window, cx: &mut App) -> Div {
     let frame = div().relative().size_full().rounded(radius);
+    let light = palette(cx).text;
     let loaded: Option<Loaded> = key.and_then(|key| art(key, window, cx));
     match loaded {
-        Some(Ok(art)) => frame.child(div().size_full().child(fill(&art, ObjectFit::Cover, radius)).with_animation(
+        Some(Ok(art)) => frame.child(div().size_full().child(filling(&art, ObjectFit::Cover, radius)).with_animation(
             ElementId::Integer(art.slices[0].id.0 as u64),
             Animation::new(Duration::from_millis(320)).with_easing(ease_out_quint()),
             |el, t| el.opacity(t),
         )),
+        None if key.is_some() => frame.bg(placeholder).overflow_hidden().child(shimmer(light)),
         _ => frame.bg(placeholder),
     }
+}
+
+/// Light passing over something that is on its way.
+fn shimmer(color: Hsla) -> impl IntoElement {
+    let half = |angle: f32| {
+        let (from, to) = (linear_color_stop(color.opacity(0.), 0.), linear_color_stop(color.opacity(0.07), 1.));
+        div().flex_1().h_full().bg(linear_gradient(angle, from, to))
+    };
+    div().absolute().top_0().h_full().w(relative(0.8)).flex().child(half(90.)).child(half(270.)).with_animation(
+        "shimmer",
+        Animation::new(Duration::from_millis(1500)).repeat_synced().with_max_fps(30.),
+        |el, t| el.left(relative(t * 2.2 - 0.9)),
+    )
 }
 
 /// A picture lifted off the page.
@@ -446,16 +584,33 @@ pub fn appear(el: Div, id: &'static str) -> AnyElement {
     .into_any_element()
 }
 
+/// Comes up into its place, a little after those before it.
+pub fn rise(el: impl IntoElement, id: impl Into<ElementId>, ix: usize) -> impl IntoElement {
+    const EACH: f32 = 45.;
+    const TIME: f32 = 460.;
+    let wait = EACH * ix.min(9) as f32;
+    let whole = wait + TIME;
+    div().relative().flex_none().child(el).with_animation(
+        id,
+        Animation::new(Duration::from_millis(whole as u64)),
+        move |el, t| {
+            let left = 1. - ((t * whole - wait) / TIME).clamp(0., 1.);
+            el.opacity(1. - left.powi(3)).top(px(18. * left.powi(4)))
+        },
+    )
+}
+
 /// The outline of a card under the pointer.
 pub fn ring(accent: Hsla) -> BoxShadow {
     BoxShadow::new(px(0.), px(0.), accent).spread_radius(px(2.))
 }
 
-/// A cover with its title. `note` replaces the facts underneath.
+/// A cover with its title. `note` replaces the facts underneath, `badge` counts something on it.
 pub fn card(
     id: impl Into<ElementId>,
     work: &Work,
     note: Option<String>,
+    badge: Option<usize>,
     width: Pixels,
     window: &mut Window,
     cx: &mut App,
@@ -463,10 +618,69 @@ pub fn card(
     let colors = palette(cx);
     let own = palette_of(tint(work), cx);
     let key = ArtKey::cover(work, Fit::Thumb);
-    let ring = move |s: StyleRefinement| s.shadow(vec![ring(own.accent)]);
     let note = note.or_else(|| Some(work.facts.iter().take(2).cloned().collect::<Vec<_>>().join(" · ")));
+    let id = id.into();
+    // Several shelves can have the same title.
+    let hovered = window.use_keyed_state((id.clone(), format!("hover-{}", work.key)), cx, |_, _| false);
+    let on = *hovered.read(cx);
+    let badge = badge.map(|count| {
+        div()
+            .absolute()
+            .top(px(8.))
+            .left(px(6.))
+            .h(px(22.))
+            .min_w(px(28.))
+            .px(px(10.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(leaning(colors.accent, None))
+            .child(
+                div()
+                    .relative()
+                    .font_family(DISPLAY)
+                    .text_size(px(12.))
+                    .text_color(colors.on_accent)
+                    .child(count.to_string()),
+            )
+    });
+    let open = div()
+        .absolute()
+        .right(px(10.))
+        .size(px(38.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(own.accent)
+        .child(icon(work.kind.icon(), 17., own.on_accent));
+    let cover = div()
+        .relative()
+        .size_full()
+        .rounded(RADIUS)
+        .bg(own.surface)
+        .child(picture(key.as_ref(), RADIUS, own.raised, window, cx))
+        .children(badge)
+        .with_spring("lift", SpringAnimation::new(SNAPPY).to(if on { 1f32 } else { 0. }), move |el, t| {
+            let t = t.clamp(0., 1.2);
+            el.top(px(-7. * t))
+                .shadow(vec![
+                    BoxShadow::new(px(0.), px(0.), own.accent.opacity(t.min(1.))).spread_radius(px(2.)),
+                    BoxShadow::new(px(0.), px(14. * t), own.accent.opacity(0.35 * t.min(1.))).blur_radius(px(26.)),
+                ])
+                .when(t > 0.01, |el| {
+                    el.child(scrim(0., own.bg, 0.75 * t.min(1.)).top(relative(0.55)).rounded_b(RADIUS))
+                        .child(open.bottom(px(2. + 8. * t)).opacity(t.min(1.)))
+                })
+        });
     div()
         .id(id)
+        .on_hover(move |on, _, cx| {
+            hovered.update(cx, |hovered, cx| {
+                *hovered = *on;
+                cx.notify();
+            })
+        })
         .group("card")
         .role(Role::Button)
         .aria_label(work.title.clone())
@@ -477,15 +691,9 @@ pub fn card(
         .flex_none()
         .w(width)
         .rounded(RADIUS)
-        .focus_visible(ring)
+        .focus_visible(move |s| s.shadow(vec![ring(own.accent)]))
         .active(|s| s.opacity(0.8))
-        .child(div().w(width).h(width * 1.5).rounded(RADIUS).bg(own.surface).group_hover("card", ring).child(picture(
-            key.as_ref(),
-            RADIUS,
-            own.raised,
-            window,
-            cx,
-        )))
+        .child(div().w(width).h(width * 1.5).child(cover))
         .child(
             div()
                 .pt(px(10.))
@@ -505,7 +713,7 @@ pub fn card(
 }
 
 pub fn card_width(window: &Window) -> Pixels {
-    if compact(window) { px(116.) } else { px(158.) }
+    if compact(window) { px(118.) } else { px(168.) }
 }
 
 /// A row that scrolls sideways, to the edges of the page. `more` leads to the rest of it.
@@ -557,12 +765,12 @@ pub fn shelf(
                 .flex()
                 .w_full()
                 .gap(gap)
-                .py(px(8.))
+                .py(px(12.))
                 .overflow_x_scroll()
                 .restrict_scroll_to_axis()
                 .track_scroll(handle)
                 .child(div().flex_none().w(left - gap))
-                .children(items)
+                .children(items.into_iter().enumerate().map(|(ix, item)| rise(item, ("rise", ix), ix)))
                 .child(div().flex_none().w(right - gap)),
         )
 }
@@ -588,38 +796,84 @@ pub fn columns(window: &Window) -> (usize, Pixels, Pixels) {
     (count, (room - gap * (count - 1) as f32) / count as f32, gap)
 }
 
-/// What a page says when it has nothing to show.
-pub fn notice(name: &'static str, title: impl Into<SharedString>, body: impl Into<SharedString>, cx: &App) -> Div {
+/// What a page says when it has nothing to show, and what Koma makes of it.
+pub fn notice(pose: Pose, title: impl Into<SharedString>, body: impl Into<SharedString>, cx: &App) -> Div {
     let colors = palette(cx);
     div()
+        .w_full()
         .flex()
         .flex_col()
-        .items_start()
-        .gap(px(8.))
-        .max_w(px(460.))
+        .items_center()
+        .gap(px(6.))
         .py(px(20.))
-        .child(div().flex().items_center().justify_center().size(px(48.)).rounded_full().bg(colors.raised).child(icon(
-            name,
-            21.,
-            colors.accent,
-        )))
-        .child(heading(title, cx).pt(px(6.)))
-        .child(div().pb(px(6.)).text_size(px(15.)).line_height(px(23.)).text_color(colors.muted).child(body.into()))
+        .child(koma(pose, 168.))
+        .child(div().pt(px(8.)).font_family(DISPLAY).text_size(px(20.)).text_center().child(title.into()))
+        .child(
+            div()
+                .max_w(px(440.))
+                .pb(px(12.))
+                .text_size(px(15.))
+                .line_height(px(23.))
+                .text_center()
+                .text_color(colors.muted)
+                .child(body.into()),
+        )
 }
 
-/// Three bars that breathe while something loads.
-pub fn loading(id: impl Into<ElementId>, cx: &App) -> impl IntoElement {
-    let accent = palette(cx).accent;
+/// Koma running through the wind, in the middle of where something will be.
+pub fn loading(id: impl Into<ElementId>, cx: &App) -> Div {
+    const ROOM: f32 = 210.;
+    // How high, how long, how often it passes and when.
+    const WIND: [(f32, f32, f32, f32); 5] =
+        [(34., 34., 1., 0.1), (62., 22., 2., 0.55), (92., 44., 1., 0.7), (118., 26., 2., 0.2), (22., 20., 1., 0.45)];
+    let colors = palette(cx);
+    let streak = |y: f32, long: f32, thick: f32, color: Hsla, at: f32| {
+        // Nothing appears or ends at once at the edges.
+        let fade = (at.min(1. - at) * 5.).min(1.);
+        div()
+            .absolute()
+            .top(px(y))
+            .left(px(ROOM - at * ROOM))
+            .w(px(long))
+            .h(px(thick))
+            .rounded_full()
+            .bg(color.opacity(color.a * fade))
+    };
+    let wind = div().absolute().inset_0().with_animation(
+        id,
+        Animation::new(Duration::from_millis(1300)).repeat(),
+        move |el, t| {
+            el.children(WIND.map(|(y, long, often, from)| {
+                streak(y, long, 2.5, colors.text.opacity(0.22), (t * often + from).fract())
+            }))
+            .children(
+                (0..6).map(|ix| streak(140., 20., 4., colors.accent.opacity(0.75), (t * 2. + ix as f32 / 6.).fract())),
+            )
+        },
+    );
     div()
+        .w_full()
         .flex()
-        .gap(px(5.))
-        .py(px(12.))
-        .children((0..3).map(|ix| div().w(px(4.)).h(px(18. + 5. * (ix % 2) as f32)).rounded_full().bg(accent)))
-        .with_animation(
-            id,
-            Animation::new(Duration::from_millis(1100)).repeat().with_easing(pulsating_between(0.25, 1.)),
-            |el, t| el.opacity(t),
+        .flex_col()
+        .items_center()
+        .gap(px(6.))
+        .py(px(20.))
+        .child(
+            div()
+                .relative()
+                .w(px(ROOM + 20.))
+                .h(px(148.))
+                .child(wind)
+                .child(div().absolute().top_0().left(px(ROOM / 2. - 62.)).child(koma(Pose::Run, 148.))),
         )
+        .child(div().font_family(DISPLAY).text_size(px(13.)).text_color(colors.muted).child("読み込み中 · Loading"))
+}
+
+/// For something that takes a moment inside a row.
+pub fn spinner(id: impl Into<ElementId>, cx: &App) -> impl IntoElement {
+    let turning = Animation::new(Duration::from_millis(900)).repeat();
+    icon("loader-circle", 20., palette(cx).accent)
+        .with_animation(id, turning, |el, t| el.with_transformation(Transformation::rotate(percentage(t))))
 }
 
 /// "Just now", "3 h ago", "12 May"-like distances, both ways.

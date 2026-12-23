@@ -4,8 +4,9 @@ use crate::app::{Route, Tab, back, go};
 use crate::art::{self, ArtKey, Fit};
 use crate::core::Core;
 use crate::downloads::{self, Download, State};
-use crate::extensions::{Installed, Item, Items, Source, entries, find, sources};
+use crate::extensions::{About, Installed, Item, Items, Source, about, entries, find, sources};
 use crate::input::{FieldEvent, TextField};
+use crate::mascot::Pose;
 use crate::model::{Entry, Kind, Link, Progress, Work, resume_index, story_order};
 use crate::overlay::{Item as MenuItem, menu, say};
 use crate::pages::{
@@ -22,7 +23,6 @@ use crate::ui::*;
 use anyhow::Result;
 use futures::stream::{FuturesUnordered, StreamExt};
 use gpui::{prelude::*, *};
-use serde::Deserialize;
 use serde_json::json;
 use std::{collections::HashMap, sync::Arc};
 
@@ -232,41 +232,40 @@ impl TitlePage {
 
     /// Titles opened from a source have only what that source says about them.
     fn load_source_details(&mut self, cx: &mut Context<Self>) {
-        #[derive(Deserialize)]
-        struct Found {
-            cover: Option<String>,
-            background: Option<String>,
-            description: Option<String>,
-            author: Option<String>,
-            #[serde(default)]
-            genres: Vec<String>,
-        }
         let core = Core::get(cx);
         let Some(link) = self.work.origin().cloned() else { return };
-        cx.spawn(async move |this, cx| {
-            let found: Result<Found> = async {
-                let extension = core.store.extension(&link.pkg)?;
-                let params = json!({ "url": link.url, "title": link.title });
-                core.host.source(&extension, &link.source, "details", params).await
+        let key = format!("about:{}", self.work.key);
+        if let Some((known, age)) = core.store.cached::<About>(&key) {
+            self.show_about(known, cx);
+            if age < DETAILS_FRESH {
+                return;
             }
-            .await;
-            this.update(cx, |page, cx| {
-                let found = match found {
-                    Ok(found) => found,
-                    Err(error) => return log::warn!("details of {}: {error}", page.work.title),
-                };
-                let work = &mut page.work;
-                work.cover = found.cover.or(work.cover.take());
-                work.banner = found.background;
-                work.blurb = found.description.as_deref().map(anilist::plain_text);
-                work.genres = found.genres;
-                work.genres.retain(|genre| genre.chars().any(char::is_alphanumeric));
-                work.credit = found.author;
-                cx.notify();
+        }
+        cx.spawn(async move |this, cx| {
+            let found = about(&core, &link).await;
+            if let Ok(found) = &found
+                && let Err(error) = core.store.cache(&key, found)
+            {
+                log::warn!("keeping {key}: {error}");
+            }
+            this.update(cx, |page, cx| match found {
+                Ok(found) => page.show_about(found, cx),
+                Err(error) => log::warn!("details of {}: {error}", page.work.title),
             })
             .ok();
         })
         .detach();
+    }
+
+    fn show_about(&mut self, found: About, cx: &mut Context<Self>) {
+        let work = &mut self.work;
+        work.cover = found.cover.or(work.cover.take());
+        work.banner = found.background;
+        work.blurb = found.description.as_deref().map(anilist::plain_text);
+        work.genres = found.genres;
+        work.genres.retain(|genre| genre.chars().any(char::is_alphanumeric));
+        work.credit = found.author;
+        cx.notify();
     }
 
     /// Lists the title's episodes or chapters, after finding it in a source if it has none.
@@ -578,7 +577,7 @@ impl TitlePage {
         let this = cx.weak_entity();
         let title = match self.work.kind {
             Kind::Anime => "Episodes",
-            Kind::Manga | Kind::Novel => "Chapters",
+            Kind::Manga => "Chapters",
         };
         menu(title, at, window, cx, move |cx| {
             let Some(page) = this.upgrade() else { return Vec::new() };
@@ -721,7 +720,7 @@ impl TitlePage {
             .enumerate()
             .map(|(ix, item)| {
                 let link = extension.link(source, item);
-                card(("match", ix), &extension.work(source, item), Some(String::new()), px(112.), window, cx)
+                card(("match", ix), &extension.work(source, item), Some(String::new()), None, px(112.), window, cx)
                     .on_click(cx.listener(move |page, _, _, cx| page.choose(link.clone(), cx)))
             })
             .collect();
@@ -735,7 +734,7 @@ impl TitlePage {
             .child(if let Some(error) = &picker.error {
                 div().text_color(colors.muted).child(error.clone()).into_any_element()
             } else if picker.loading {
-                loading("picker-loading", cx).into_any_element()
+                spinner("picker-loading", cx).into_any_element()
             } else if empty {
                 div().text_color(colors.muted).child("Nothing by that name here.").into_any_element()
             } else {
@@ -838,8 +837,13 @@ impl TitlePage {
                     .right_0()
                     .h(height)
                     .child(art)
-                    .child(scrim(0., colors.bg, 1.).top(relative(0.1)))
-                    .when(!narrow, |el| el.child(scrim(0., colors.bg, 0.5)).child(scrim(90., colors.bg, 0.8))),
+                    .child(scrim(0., colors.bg, if narrow { 1. } else { 0.85 }).top(relative(0.1)))
+                    .when(!narrow, |el| el.child(scrim(90., colors.bg, 0.85)))
+                    .child(div().absolute().left_0().right_0().bottom_0().h(height * 0.3).child(halftone(
+                        colors.bg,
+                        if narrow { 8. } else { 11. },
+                        Dots::Down,
+                    ))),
             )
             .child(
                 div()
@@ -940,8 +944,8 @@ impl TitlePage {
             .min_w_0()
             .when(!narrow, |el| el.flex_1().pt(px(10.)))
             .gap(px(13.))
-            .child(kicker(&above, cx))
-            .child(series_title(&self.work.title, if narrow { [32., 27., 23.] } else { [46., 38., 30.] }, cx))
+            .child(label(above, cx))
+            .child(series_title(&self.work.title, if narrow { [28., 23., 19.] } else { [44., 34., 25.] }, cx))
             .when(!facts.is_empty(), |el| el.child(div().flex().flex_wrap().gap(px(7.)).children(facts)))
             .children(
                 self.work.credit.clone().map(|name| div().text_size(px(14.)).text_color(colors.muted).child(name)),
@@ -977,7 +981,7 @@ impl TitlePage {
         let (left, right) = gutters(window);
         let entries = match self.work.kind {
             Kind::Anime => "Episodes",
-            Kind::Manga | Kind::Novel => "Chapters",
+            Kind::Manga => "Chapters",
         };
         let more = [&self.details.related, &self.details.similar].iter().any(|works| !works.is_empty());
         let related = more || !self.details.cast.is_empty();
@@ -1052,15 +1056,15 @@ impl TitlePage {
         let (note, action) = match &self.stage {
             Stage::Looking | Stage::Loading => return Some(loading("entries-loading", cx).into_any_element()),
             Stage::Ready if self.entries.is_empty() => (
-                notice("list", format!("No {unit}s here"), "This source has the title but nothing in it yet.", cx),
+                notice(Pose::Sleep, format!("No {unit}s here"), "This source has the title but nothing in it yet.", cx),
                 None,
             ),
             Stage::Ready => return None,
             Stage::NoSources => (
                 notice(
-                    "puzzle",
+                    Pose::Read,
                     format!("No sources for {} yet", kind.shelf().to_lowercase()),
-                    format!("Komado comes without any. Add an extension repository and its {unit}s show up here."),
+                    format!("Add the link of an extension repository, install from it, and its {unit}s show up here."),
                     cx,
                 ),
                 Some(
@@ -1069,14 +1073,14 @@ impl TitlePage {
                 ),
             ),
             Stage::NotFound => (
-                notice("search", "Not in your sources", "Choose a source above to look for it by another name.", cx),
+                notice(Pose::Worry, "Not in your sources", "Choose a source above to look for it by another name.", cx),
                 None,
             ),
             Stage::Failed(error) => {
                 let error = error.clone();
                 let pass = check_button(&error, cx, |page, cx| page.connect(cx));
-                let both = div().flex().flex_wrap().gap(px(10.)).children(pass).child(again(cx));
-                return Some(notice("triangle-alert", "That did not load", error, cx).child(both).into_any_element());
+                let both = div().flex().flex_wrap().justify_center().gap(px(10.)).children(pass).child(again(cx));
+                return Some(notice(Pose::Worry, "That did not load", error, cx).child(both).into_any_element());
             }
         };
         Some(note.children(action).into_any_element())
@@ -1149,7 +1153,7 @@ impl TitlePage {
                         div().absolute().left(px(8.)).right(px(8.)).bottom(px(8.)).child(bar(fraction, &colors))
                     }))
             }
-            Kind::Manga | Kind::Novel => div().flex_none().w(px(50.)).text_center().child(numeral(entry, 20., cx)),
+            Kind::Manga => div().flex_none().w(px(50.)).text_center().child(numeral(entry, 20., cx)),
         };
         div()
             .pl(left - px(10.))
@@ -1225,12 +1229,7 @@ impl TitlePage {
 }
 
 fn numeral(entry: &Entry, size: f32, cx: &App) -> Div {
-    div()
-        .font_family(DISPLAY)
-        .font_weight(FontWeight::BOLD)
-        .text_size(px(size))
-        .text_color(palette(cx).accent)
-        .child(entry.number_label())
+    div().font_family(DISPLAY).text_size(px(size)).text_color(palette(cx).accent).child(entry.number_label())
 }
 
 impl Render for TitlePage {

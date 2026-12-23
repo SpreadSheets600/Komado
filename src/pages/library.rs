@@ -2,6 +2,7 @@ use crate::anilist_sync;
 use crate::app::{Route, Tab, go, refresh};
 use crate::core::Core;
 use crate::input::{FieldEvent, TextField};
+use crate::mascot::Pose;
 use crate::model::{Entry, Kind, Work};
 use crate::overlay::{Ask, Item, form, menu, say};
 use crate::pages::{browse::field, home::work_card};
@@ -109,34 +110,12 @@ impl Library {
         if start >= self.shown.len() {
             return self.footer(window, cx).pl(left).pr(right).pb(safe_bottom(window)).into_any_element();
         }
-        let colors = palette(cx);
         let cards: Vec<_> = self.shown[start..(start + count).min(self.shown.len())]
             .iter()
             .map(|ix| {
                 let saved = &self.saved[*ix];
-                let left = saved.left();
-                let badge = (left > 0).then(|| {
-                    div()
-                        .absolute()
-                        .top(px(8.))
-                        .left(px(8.))
-                        .h(px(22.))
-                        .min_w(px(22.))
-                        .px(px(7.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(colors.accent)
-                        .text_color(colors.on_accent)
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::BOLD)
-                        .child(left.to_string())
-                });
-                div()
-                    .relative()
-                    .child(work_card(saved.work.key.clone(), &saved.work, width, window, cx))
-                    .children(badge)
+                let badge = Some(saved.left()).filter(|left| *left > 0);
+                work_card(saved.work.key.clone(), &saved.work, badge, width, window, cx)
             })
             .collect();
         div().flex().gap(gap).pl(left).pr(right).pb(px(26.)).children(cards).into_any_element()
@@ -251,18 +230,15 @@ impl Library {
         }
         if !self.saved.is_empty() {
             let text = "Nothing in your library is like that. Take a filter off, or look in another list.";
-            return div().child(notice("list-filter", "Nothing to show", text, cx));
+            return div().child(notice(Pose::Sleep, "Nothing to show", text, cx));
         }
         let text = "Add a series from its page to keep it here, with the episodes and chapters you are on.";
-        div()
-            .pt(px(if compact(window) { 10. } else { 20. }))
-            .child(notice("bookmark", "Nothing saved yet", text, cx))
-            .child(
-                div().flex().child(
-                    button("find", "Find something", Some("search"), Tone::Quiet, cx)
-                        .on_click(|_, window, cx| go(Route::Tab(Tab::Browse), window, cx)),
-                ),
-            )
+        div().pt(px(if compact(window) { 10. } else { 20. })).child(
+            notice(Pose::Read, "Nothing saved yet", text, cx).child(
+                button("find", "Find something", Some("search"), Tone::Primary, cx)
+                    .on_click(|_, window, cx| go(Route::Tab(Tab::Browse), window, cx)),
+            ),
+        )
     }
 }
 

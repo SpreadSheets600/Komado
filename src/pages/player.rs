@@ -4,6 +4,7 @@ use crate::app::{Back, Route, back, swap};
 use crate::core::Core;
 use crate::downloads;
 use crate::extensions::from_any;
+use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::mpv::{Mpv, State, Track};
 use crate::pages::stay_awake;
@@ -694,11 +695,7 @@ impl Render for Player {
                     .occlude()
                     .on_click(cx.listener(|player, _, _, cx| player.open(cx)))
             });
-            Some(
-                centre
-                    .p(px(24.))
-                    .child(notice("triangle-alert", "This episode did not open", error, cx).children(again)),
-            )
+            Some(centre.p(px(24.)).child(notice(Pose::Worry, "This episode did not open", error, cx).children(again)))
         } else if self.opening || self.state.waiting {
             Some(centre.child(loading("player-loading", cx)))
         } else {

@@ -1,6 +1,7 @@
 use crate::app::{Route, Tab, go};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
+use crate::mascot::{Pose, koma};
 use crate::pages::{
     home::Home,
     keeping::bring_in,
@@ -87,7 +88,7 @@ impl Render for Welcome {
                     bring_in(cx);
                 },
             ));
-        let about = "Comics are ready to read. Shows, novels and more comics come from extensions, which you add from repositories other people keep: those for Mihon, Aniyomi, Mangayomi and LNReader all work.";
+        let about = "Manga is ready to read. Anime and more manga come from extensions, which you add from repositories other people keep: those for Mihon, Aniyomi and Mangayomi all work.";
         div()
             .relative()
             .size_full()
@@ -107,16 +108,15 @@ impl Render for Welcome {
                         .w_full()
                         .max_w(px(620.))
                         .px(px(if narrow { 18. } else { 48. }))
-                        .pt(safe.top + px(if narrow { 120. } else { 56. }))
+                        .pt(safe.top + px(if narrow { 60. } else { 44. }))
                         .pb(safe.bottom + px(32.))
-                        .child(icon("komado", 44., colors.accent))
+                        .child(koma(Pose::Read, if narrow { 150. } else { 190. }))
                         .child(
                             div()
                                 .font_family(DISPLAY)
-                                .font_weight(FontWeight::BOLD)
-                                .text_size(px(if narrow { 34. } else { 46. }))
+                                .text_size(px(if narrow { 29. } else { 40. }))
                                 .line_height(relative(1.08))
-                                .child("Shows, comics and novels in one place"),
+                                .child("All your anime and manga, in one window"),
                         )
                         .child(
                             div()

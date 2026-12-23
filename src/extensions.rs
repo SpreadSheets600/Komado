@@ -18,6 +18,7 @@ pub struct Repo {
     pub url: String,
     pub name: String,
     pub signer: Option<String>,
+    #[serde(deserialize_with = "crate::backup::known")]
     pub packages: Vec<Package>,
 }
 
@@ -152,13 +153,6 @@ pub fn fetch_repo(core: &Core, address: &str) -> Result<Repo> {
             .ok()
             .and_then(|meta| core.get(meta.as_str(), MAX_INDEX).ok())
             .and_then(|body| serde_json::from_slice::<Value>(&body).ok());
-        if rows.iter().any(|row| row["site"].is_string()) {
-            let packages: Vec<_> = rows.iter().filter_map(|row| lnreader_package(row, &url)).collect();
-            ensure!(!packages.is_empty(), "There is nothing in this repository that Komado can use.");
-            let name = url.path_segments().and_then(|mut parts| parts.next()).filter(|name| !name.is_empty());
-            let name = name.or(url.host_str()).unwrap_or("Repository").to_owned();
-            return Ok(Repo { url: url.to_string(), name, signer: None, packages });
-        }
         if rows.iter().all(|row| row["pkg"].is_null()) {
             return mangayomi_repo(core, &url, meta.as_ref());
         }
@@ -195,12 +189,11 @@ fn mangayomi_repo(core: &Core, url: &Url, meta: Option<&Value>) -> Result<Repo> 
     Ok(Repo { url: url.to_string(), name, signer: None, packages })
 }
 
-/// None for extensions written in Dart.
+/// None for novels, and for extensions written in Dart.
 fn mangayomi_package(row: &Value, from: &Url) -> Option<Package> {
     let kind = match (row["itemType"].as_i64(), row["isManga"].as_bool()) {
         (Some(0), _) | (None, Some(true)) => Kind::Manga,
         (Some(1), _) | (None, Some(false)) => Kind::Anime,
-        (Some(2), _) => Kind::Novel,
         _ => return None,
     };
     if row["sourceCodeLanguage"].as_i64() != Some(1) {
@@ -227,53 +220,6 @@ fn mangayomi_package(row: &Value, from: &Url) -> Option<Package> {
 
 fn version_code(version: &str) -> i64 {
     version.split('.').fold(0, |code, part| code * 1000 + part.parse::<i64>().unwrap_or(0).min(999))
-}
-
-/// LNReader's index has one flat list of plugins, with languages by their own names.
-fn lnreader_package(row: &Value, from: &Url) -> Option<Package> {
-    let version = text(&row["version"])?;
-    let id = text(&row["id"])?;
-    let safe = |c: char| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' };
-    let lang = language_code(row["lang"].as_str().unwrap_or_default());
-    let mut script = row.clone();
-    script["lang"] = json!(lang);
-    Some(Package {
-        pkg: format!("lnreader.{}", id.chars().map(safe).collect::<String>()),
-        name: text(&row["name"])?,
-        code: version_code(&version),
-        version,
-        lang: lang.into(),
-        adult: false,
-        apk: link(from, row["url"].as_str()?)?,
-        icon: row["iconUrl"].as_str().and_then(|icon| link(from, icon)).unwrap_or_default(),
-        kind: Kind::Novel,
-        signer: None,
-        script: Some(script),
-    })
-    .filter(|package| valid_pkg(&package.pkg))
-}
-
-fn language_code(name: &str) -> &'static str {
-    const NAMES: [(&str, &str); 15] = [
-        ("English", "en"),
-        ("العربية", "ar"),
-        ("中文", "zh"),
-        ("Français", "fr"),
-        ("Bahasa Indonesia", "id"),
-        ("日本語", "ja"),
-        ("조선말", "ko"),
-        ("한국어", "ko"),
-        ("Polski", "pl"),
-        ("Português", "pt"),
-        ("Русский", "ru"),
-        ("Español", "es"),
-        ("ไทย", "th"),
-        ("Türkçe", "tr"),
-        ("Українська", "uk"),
-    ];
-    // Their site's lists begin some with marks that turn the text around.
-    let found = NAMES.iter().find(|(own, _)| name.contains(own)).map(|(_, code)| *code);
-    found.unwrap_or(if name.contains("Việt") { "vi" } else { "all" })
 }
 
 fn parse_index(index: &Value, meta: Option<&Value>, from: &Url, address: &str) -> Result<Repo> {
@@ -513,6 +459,23 @@ pub async fn find(core: &Core, work: &Work, extension: &Installed, source: &Sour
     Ok(best.filter(|(score, _)| *score >= 0.6))
 }
 
+/// What a source says about a title.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct About {
+    pub cover: Option<String>,
+    pub background: Option<String>,
+    pub description: Option<String>,
+    pub author: Option<String>,
+    #[serde(default)]
+    pub genres: Vec<String>,
+}
+
+pub async fn about(core: &Core, link: &Link) -> Result<About> {
+    let extension = core.store.extension(&link.pkg)?;
+    let params = json!({ "url": link.url, "title": link.title });
+    core.host.source(&extension, &link.source, "details", params).await
+}
+
 /// A title's episodes or chapters in a source, as the source orders them.
 pub async fn entries(core: &Core, kind: Kind, link: &Link) -> Result<Vec<Entry>> {
     let extension = core.store.extension(&link.pkg)?;
@@ -523,12 +486,6 @@ pub async fn entries(core: &Core, kind: Kind, link: &Link) -> Result<Vec<Entry>>
         let mut entries: Vec<Entry> = ask(method, params).await?;
         for entry in entries.iter_mut().filter(|entry| entry.number < 0.) {
             entry.number = number_in(&entry.name, &link.title).unwrap_or(-1.);
-        }
-        // Many novels count anew in every volume: the numbers do not tell their chapters apart then.
-        // A few that are there twice are only that.
-        let numbers: HashSet<_> = entries.iter().map(|entry| entry.number.to_bits()).collect();
-        if kind == Kind::Novel && numbers.len() * 10 < entries.len() * 9 {
-            entries.iter_mut().for_each(|entry| entry.number = -1.);
         }
         return Ok(entries);
     }
@@ -661,20 +618,6 @@ mod tests {
         let index = github_index(&page).unwrap();
         assert_eq!(index.as_str(), "https://raw.githubusercontent.com/someone/extensions/HEAD/index.json");
         assert_eq!(github_index(&from), None);
-    }
-
-    #[test]
-    fn reads_lnreader_entries() {
-        let from = Url::parse("https://example.org/plugins.min.json").unwrap();
-        let row = json!({
-            "id": "some-site", "name": "Some Site", "site": "https://some.example/", "lang": "\u{200e}English",
-            "version": "2.1.0", "url": "https://example.org/js/some.js", "iconUrl": "https://example.org/i.png"
-        });
-        let package = lnreader_package(&row, &from).unwrap();
-        assert_eq!((package.pkg.as_str(), package.lang.as_str()), ("lnreader.some_site", "en"));
-        assert_eq!((package.kind, package.code), (Kind::Novel, 2001000));
-        assert_eq!(language_code("中文, 汉语, 漢語"), "zh");
-        assert_eq!(language_code("Multi"), "all");
     }
 
     #[test]

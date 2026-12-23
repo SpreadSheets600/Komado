@@ -3,6 +3,7 @@ use crate::art::{self, Art, ArtKey, Fit, Origin};
 use crate::core::Core;
 use crate::downloads;
 use crate::extensions::from_any;
+use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour, story_order};
 use crate::overlay::{Item, menu, say};
 use crate::pages::stay_awake;
@@ -1074,7 +1075,7 @@ fn stack(art: &Art, width: Pixels, grey: bool) -> Div {
     }))
 }
 
-async fn fetch_pages(core: &Core, work: &Work, entry: &Entry) -> Result<Vec<Origin>> {
+pub async fn fetch_pages(core: &Core, work: &Work, entry: &Entry) -> Result<Vec<Origin>> {
     let link = work.link.as_ref().ok_or_else(|| anyhow::anyhow!("This series has no source."))?;
     let extension = core.store.extension(&link.pkg)?;
     let params = json!({ "url": entry.url, "name": entry.name });
@@ -1097,7 +1098,7 @@ impl Render for Reader {
                 .items_center()
                 .justify_center()
                 .p(px(24.))
-                .child(notice("triangle-alert", "This chapter did not load", error, cx).child(again))
+                .child(notice(Pose::Worry, "This chapter did not load", error, cx).child(again))
                 .into_any_element()
         } else if self.loading {
             let waiting = loading("pages-loading", cx);

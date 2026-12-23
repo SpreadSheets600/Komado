@@ -14,7 +14,6 @@ android {
         consumerProguardFiles("consumer-rules.pro")
     }
     sourceSets["main"].kotlin.directories += listOf("../api/src/main/kotlin", "../core/src/main/kotlin", "../compat/src/main/java/app/cash")
-    sourceSets["main"].resources.directories += "../core/src/main/resources"
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

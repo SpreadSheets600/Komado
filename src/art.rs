@@ -3,9 +3,12 @@
 
 use crate::core::Core;
 use crate::model::Work;
+use crate::ui::SLANT;
 use anyhow::{Context as _, Result};
 use gpui::{App, Asset, Global, Hsla, RenderImage, Rgba, SharedString, Window};
-use image::{DynamicImage, Frame, ImageReader, RgbaImage, imageops::FilterType};
+use image::{
+    DynamicImage, Frame, ImageFormat, ImageReader, RgbaImage, codecs::jpeg::JpegEncoder, imageops::FilterType,
+};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use smallvec::smallvec;
@@ -35,6 +38,8 @@ pub enum Fit {
     Wide,
     /// A small cover blurred into a backdrop.
     Haze,
+    /// A cover cut like a panel of a manga, with leaning sides.
+    Panel,
     /// A manga page, at its own size.
     Page,
     /// The same without its empty borders.
@@ -138,9 +143,21 @@ pub fn file(core: &Core, key: &ArtKey) -> PathBuf {
 
 pub async fn load(core: Core, key: ArtKey) -> Result<Art> {
     let path = file(&core, &key);
-    if let Origin::File(_) = key.origin {
-        return blocking::unblock(move || decode(&path, key.fit)).await;
-    }
+    fetch(&core, &key).await?;
+    blocking::unblock(move || {
+        decode(&path, key.fit).inspect_err(|_| {
+            // It may have come broken. A download is not ours to delete.
+            if !matches!(key.origin, Origin::File(_)) {
+                std::fs::remove_file(&path).ok();
+            }
+        })
+    })
+    .await
+}
+
+/// Brings an image to the disk, if it is not there.
+pub async fn fetch(core: &Core, key: &ArtKey) -> Result<()> {
+    let path = file(core, key);
     if !path.exists() {
         match &key.origin {
             Origin::Url(url) => {
@@ -165,26 +182,53 @@ pub async fn load(core: Core, key: ArtKey) -> Result<Art> {
             Origin::File(_) => {}
         }
     }
-    let fit = key.fit;
-    blocking::unblock(move || {
-        decode(&path, fit).inspect_err(|_| {
-            std::fs::remove_file(&path).ok();
-        })
-    })
-    .await
+    Ok(())
+}
+
+fn read(path: &Path) -> Result<DynamicImage> {
+    ImageReader::open(path)?.with_guessed_format()?.decode().context("This image could not be read.")
 }
 
 fn decode(path: &Path, fit: Fit) -> Result<Art> {
-    let image = ImageReader::open(path)?.with_guessed_format()?.decode().context("This image could not be read.")?;
-    let image = match fit {
+    let image = if matches!(fit, Fit::Page | Fit::Trimmed) { fitted(read(path)?, fit) } else { artwork(path, fit)? };
+    let accent = accent(&image);
+    Ok(render(image.into_rgba8(), accent))
+}
+
+/// Artwork comes back often and at a few sizes, so what was made of it is kept beside it.
+fn artwork(path: &Path, fit: Fit) -> Result<DynamicImage> {
+    let made = path.with_extension(format!("{fit:?}").to_lowercase());
+    if let Ok(image) = read(&made) {
+        return Ok(image);
+    }
+    let image = fitted(read(path)?, fit);
+    if let Err(error) = keep(&image, &made) {
+        log::warn!("keeping {}: {error}", made.display());
+    }
+    Ok(image)
+}
+
+fn keep(image: &DynamicImage, path: &Path) -> Result<()> {
+    let mut file = std::io::Cursor::new(Vec::new());
+    if image.color().has_alpha() {
+        image.write_to(&mut file, ImageFormat::Png)?;
+    } else {
+        image.write_with_encoder(JpegEncoder::new_with_quality(&mut file, 90))?;
+    }
+    let part = path.with_extension(format!("{:?}.part", std::thread::current().id()));
+    std::fs::write(&part, file.into_inner())?;
+    Ok(std::fs::rename(part, path)?)
+}
+
+fn fitted(image: DynamicImage, fit: Fit) -> DynamicImage {
+    match fit {
         Fit::Thumb => shrink(image, 420),
         Fit::Wide => smooth(shrink(image, 1920)),
         Fit::Haze => shrink(image, 48).resize_exact(480, 270, FilterType::CatmullRom).fast_blur(14.),
+        Fit::Panel => panel(&image),
         Fit::Page => shrink(image, 2000),
         Fit::Trimmed => trim(shrink(image, 2000)),
-    };
-    let accent = accent(&image);
-    Ok(render(image.into_rgba8(), accent))
+    }
 }
 
 /// Banners come 400 pixels tall and are shown at twice that, which makes stairs of every outline.
@@ -193,6 +237,20 @@ fn smooth(image: DynamicImage) -> DynamicImage {
         return image;
     }
     image.resize_exact(image.width() * 2, image.height() * 2, FilterType::CatmullRom).fast_blur(1.2)
+}
+
+/// The middle of a picture between two leaning sides. The rest is clear.
+fn panel(image: &DynamicImage) -> DynamicImage {
+    const SIZE: (u32, u32) = (258, 372);
+    let mut cut = image.resize_to_fill(SIZE.0, SIZE.1, FilterType::Triangle).into_rgba8();
+    for (x, y, pixel) in cut.enumerate_pixels_mut() {
+        let left = (SIZE.1 - y) as f32 * SLANT;
+        let right = left + SIZE.0 as f32 - SIZE.1 as f32 * SLANT;
+        // How much of the pixel is inside, for edges without stairs.
+        let inside = (x as f32 + 1. - left).min(right - x as f32).clamp(0., 1.);
+        pixel.0[3] = (pixel.0[3] as f32 * inside) as u8;
+    }
+    cut.into()
 }
 
 /// Cuts borders of one colour off a page. Never more than a third of a side.
@@ -355,6 +413,32 @@ mod tests {
         assert!((0.55..0.72).contains(&mostly_blue.h), "{mostly_blue:?}");
         let grey = accent(&picture(|x| [x as u8, x as u8, x as u8, 255]));
         assert_eq!(grey.s, 0.);
+    }
+
+    #[test]
+    fn artwork_is_kept_at_its_size() {
+        let folder = std::env::temp_dir().join(format!("komado-art-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("cover");
+        let cover = DynamicImage::from(RgbaImage::from_pixel(840, 1200, image::Rgba([20, 60, 220, 255]))).into_rgb8();
+        cover.save_with_format(&path, ImageFormat::Png).unwrap();
+        let first = decode(&path, Fit::Thumb).unwrap();
+        assert_eq!((first.width, first.height), (420, 600));
+        // The second time what was made is enough.
+        std::fs::remove_file(&path).unwrap();
+        let again = decode(&path, Fit::Thumb).unwrap();
+        assert_eq!((again.width, again.height), (420, 600));
+        assert!((first.accent.h - again.accent.h).abs() < 0.02);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn panels_lean() {
+        let cut = panel(&RgbaImage::from_pixel(500, 700, image::Rgba([9, 9, 9, 255])).into()).into_rgba8();
+        let clear = |x, y| cut.get_pixel(x, y).0[3] == 0;
+        let (right, bottom) = (cut.width() - 1, cut.height() - 1);
+        assert!(clear(0, 0) && clear(right, bottom) && !clear(0, bottom) && !clear(right, 0));
+        assert!(!clear(right / 2, bottom / 2));
     }
 
     #[test]

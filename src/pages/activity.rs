@@ -1,6 +1,7 @@
 use crate::app::{Route, Tab, go, refresh};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
+use crate::mascot::Pose;
 use crate::model::{Progress, Work};
 use crate::overlay::{Item, menu};
 use crate::pages::library::work_menu;
@@ -158,23 +159,21 @@ impl Activity {
             return div();
         }
         match self.part {
-            Part::New => div()
-                .pt(px(20.))
-                .child(notice(
-                    "bell",
+            Part::New => div().pt(px(20.)).child(
+                notice(
+                    Pose::Sleep,
                     "Nothing new yet",
                     "Komado looks for new episodes and chapters of the titles in your library, and lists them here.",
                     cx,
-                ))
+                )
                 .child(
-                    div().flex().child(
-                        button("library", "Open library", Some("library"), Tone::Quiet, cx)
-                            .on_click(|_, window, cx| go(Route::Tab(Tab::Library), window, cx)),
-                    ),
+                    button("library", "Open library", Some("library"), Tone::Quiet, cx)
+                        .on_click(|_, window, cx| go(Route::Tab(Tab::Library), window, cx)),
                 ),
+            ),
             Part::History => {
                 let text = "What you read and watch shows up here, so you can go back to it.";
-                div().pt(px(20.)).child(notice("history", "No history", text, cx))
+                div().pt(px(20.)).child(notice(Pose::Read, "No history", text, cx))
             }
         }
     }
