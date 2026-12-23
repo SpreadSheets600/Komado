@@ -49,5 +49,5 @@ where.
 ## Licence
 
 GPL-3.0-or-later, because the extension host in [`host/`](host/README.md) comes from SCANCORE.
-Fonts: Zen Old Mincho and Zen Kaku Gothic New (OFL). Icons: Lucide (ISC). `vendor/gpui-mobile` has its
+Fonts: Space Grotesk and DM Sans (OFL). Icons: Lucide (ISC). `vendor/gpui-mobile` has its
 own licences.

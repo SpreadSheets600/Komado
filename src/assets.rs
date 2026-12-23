@@ -11,9 +11,10 @@ macro_rules! icons {
 
 icons![
     "arrow-left",
-    "blocks",
+    "arrow-up-down",
     "book-open",
     "bookmark",
+    "bookmark-check",
     "check",
     "chevron-down",
     "chevron-left",
@@ -23,18 +24,22 @@ icons![
     "download",
     "external-link",
     "house",
+    "komado",
+    "layers",
     "library",
     "list",
     "maximize",
     "pause",
     "play",
     "plus",
+    "puzzle",
     "refresh-cw",
     "scroll-text",
     "search",
     "settings",
     "skip-back",
     "skip-forward",
+    "star",
     "subtitles",
     "trash-2",
     "triangle-alert",
@@ -56,9 +61,11 @@ impl AssetSource for Assets {
 
 pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     vec![
-        Cow::Borrowed(include_bytes!("../assets/fonts/ZenKakuGothicNew-Regular.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/ZenKakuGothicNew-Medium.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/ZenKakuGothicNew-Bold.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/ZenOldMincho-Black.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-SemiBold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/SpaceGrotesk-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf")),
     ]
 }

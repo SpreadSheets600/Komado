@@ -6,6 +6,7 @@ use crate::store::now;
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 const API: &str = "https://graphql.anilist.co";
 
@@ -13,7 +14,37 @@ const CARD: &str = "fragment card on Media {
     id type format status seasonYear startDate { year } episodes chapters averageScore genres
     title { romaji english native } synonyms
     coverImage { extraLarge color } bannerImage description(asHtml: false)
+    studios(isMain: true) { nodes { name } } staff(perPage: 1, sort: RELEVANCE) { nodes { name { full } } }
 }";
+
+/// A list of titles AniList keeps: a shelf, and the whole of it behind "See all".
+pub struct Listing {
+    pub id: &'static str,
+    pub title: &'static str,
+    pub kind: Kind,
+    /// What its query asks for, besides the kind.
+    filter: &'static str,
+}
+
+const fn listing(id: &'static str, title: &'static str, kind: Kind, filter: &'static str) -> Listing {
+    Listing { id, title, kind, filter }
+}
+
+/// The first of each kind is what the app opens with.
+pub const LISTINGS: &[Listing] = &[
+    listing("shows", "Trending shows", Kind::Anime, "sort: TRENDING_DESC"),
+    listing("season", "This season", Kind::Anime, "sort: POPULARITY_DESC, season: $season, seasonYear: $year"),
+    listing("films", "Popular films", Kind::Anime, "sort: POPULARITY_DESC, format: MOVIE"),
+    listing("best-shows", "Best-rated shows", Kind::Anime, "sort: SCORE_DESC"),
+    listing("comics", "Trending comics", Kind::Manga, "sort: TRENDING_DESC, format_not: NOVEL"),
+    listing("ongoing", "Popular ongoing", Kind::Manga, "sort: POPULARITY_DESC, format_not: NOVEL, status: RELEASING"),
+    listing("manhwa", "Trending manhwa", Kind::Manga, "sort: TRENDING_DESC, format_not: NOVEL, countryOfOrigin: KR"),
+    listing("best-comics", "Best-rated comics", Kind::Manga, "sort: SCORE_DESC, format_not: NOVEL"),
+];
+
+pub fn listings(kind: Kind) -> impl Iterator<Item = &'static Listing> {
+    LISTINGS.iter().filter(move |listing| listing.kind == kind)
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +67,8 @@ struct Media {
     cover_image: Option<Cover>,
     banner_image: Option<String>,
     description: Option<String>,
+    studios: Option<Studios>,
+    staff: Option<Staff>,
     // Only the title page asks for these.
     #[serde(default, deserialize_with = "nullable")]
     streaming_episodes: Vec<Still>,
@@ -60,6 +93,31 @@ struct Names {
 struct Cover {
     extra_large: Option<String>,
     color: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Studios {
+    nodes: Vec<Studio>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Studio {
+    name: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Staff {
+    nodes: Vec<Person>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Person {
+    name: PersonName,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct PersonName {
+    full: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -108,6 +166,10 @@ impl Media {
             Some("CANCELLED") => Some("Cancelled"),
             _ => None,
         };
+        let credit = match self.kind {
+            Kind::Anime => self.studios.as_ref().and_then(|studios| Some(studios.nodes.first()?.name.clone())),
+            Kind::Manga => self.staff.as_ref().and_then(|staff| staff.nodes.first()?.name.full.clone()),
+        };
         let cover = self.cover_image.as_ref();
         Work {
             key: format!("al:{}", self.id),
@@ -119,6 +181,7 @@ impl Media {
             banner: self.banner_image.clone(),
             color: cover.and_then(|c| c.color.clone()),
             blurb: self.description.as_deref().map(plain_text),
+            credit,
             facts: [
                 self.format.as_deref().map(format_name),
                 year.map(|year| year.to_string()),
@@ -181,10 +244,14 @@ pub struct Airing {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Discover {
     pub airing: Vec<Airing>,
-    pub anime: Vec<Work>,
-    pub manga: Vec<Work>,
-    pub season: Vec<Work>,
-    pub loved: Vec<Work>,
+    /// The start of each listing, by its id.
+    pub lists: HashMap<String, Vec<Work>>,
+}
+
+impl Discover {
+    pub fn list(&self, listing: &Listing) -> &[Work] {
+        self.lists.get(listing.id).map_or(&[], Vec::as_slice)
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -240,19 +307,30 @@ fn season(at: i64) -> (&'static str, i64) {
 pub fn discover(core: &Core) -> Result<Discover> {
     let at = now();
     let (season, year) = season(at);
+    let lists: String = LISTINGS
+        .iter()
+        .enumerate()
+        .map(|(ix, listing)| {
+            let kind = json!(listing.kind);
+            let kind = kind.as_str().unwrap_or_default();
+            format!(
+                "list{ix}: Page(perPage: 24) {{ media(type: {kind}, isAdult: false, {}) {{ ...card }} }}\n",
+                listing.filter
+            )
+        })
+        .collect();
     let data = query(
         core,
-        "query ($season: MediaSeason, $year: Int, $from: Int, $to: Int) {
-            airing: Page(perPage: 40) { airingSchedules(airingAt_greater: $from, airingAt_lesser: $to, sort: TIME) {
-                episode airingAt media { ...card isAdult countryOfOrigin } } }
-            anime: Page(perPage: 24) { media(type: ANIME, sort: TRENDING_DESC, isAdult: false) { ...card } }
-            manga: Page(perPage: 24) { media(type: MANGA, sort: TRENDING_DESC, isAdult: false, format_not: NOVEL) { ...card } }
-            season: Page(perPage: 24) { media(type: ANIME, sort: POPULARITY_DESC, isAdult: false, season: $season, seasonYear: $year) { ...card } }
-            loved: Page(perPage: 24) { media(type: MANGA, sort: SCORE_DESC, isAdult: false, format_not: NOVEL) { ...card } }
-        }",
+        &format!(
+            "query ($season: MediaSeason, $year: Int, $from: Int, $to: Int) {{
+                airing: Page(perPage: 40) {{ airingSchedules(airingAt_greater: $from, airingAt_lesser: $to, sort: TIME) {{
+                    episode airingAt media {{ ...card isAdult }} }} }}
+                {lists} }}"
+        ),
         json!({ "season": season, "year": year, "from": at - 3_600, "to": at + 86_400 }),
     )?;
     let airing = data["airing"]["airingSchedules"].as_array().into_iter().flatten();
+    let list = |(ix, listing): (usize, &Listing)| (listing.id.to_owned(), works(&data[format!("list{ix}")]["media"]));
     Ok(Discover {
         airing: airing
             .filter(|row| row["media"]["isAdult"] != true)
@@ -265,31 +343,33 @@ pub fn discover(core: &Core) -> Result<Discover> {
             })
             .take(24)
             .collect(),
-        anime: works(&data["anime"]["media"]),
-        manga: works(&data["manga"]["media"]),
-        season: works(&data["season"]["media"]),
-        loved: works(&data["loved"]["media"]),
+        lists: LISTINGS.iter().enumerate().map(list).collect(),
     })
 }
 
-/// A page of results, and whether there are more. An empty search lists what is popular.
+/// A page of a listing, and whether there are more.
+pub fn browse(core: &Core, listing: &Listing, page: usize) -> Result<(Vec<Work>, bool)> {
+    let (season, year) = season(now());
+    let variables = json!({ "page": page, "type": listing.kind, "season": season, "year": year });
+    // GraphQL refuses variables a query declares and does not use.
+    let seasonal = if listing.filter.contains("$season") { ", $season: MediaSeason, $year: Int" } else { "" };
+    results(core, &format!("$page: Int, $type: MediaType{seasonal}"), listing.filter, variables)
+}
+
+/// A page of results, and whether there are more.
 pub fn search(core: &Core, kind: Kind, text: &str, page: usize) -> Result<(Vec<Work>, bool)> {
-    let text = text.trim();
-    let mut variables = json!({
-        "page": page,
-        "type": kind,
-        "sort": if text.is_empty() { "TRENDING_DESC" } else { "SEARCH_MATCH" },
-    });
-    // AniList treats an explicit null search as "matches nothing".
-    if !text.is_empty() {
-        variables["search"] = json!(text);
-    }
+    let variables = json!({ "page": page, "type": kind, "search": text });
+    let declared = "$page: Int, $type: MediaType, $search: String";
+    results(core, declared, "search: $search, sort: SEARCH_MATCH", variables)
+}
+
+fn results(core: &Core, declared: &str, filter: &str, variables: Value) -> Result<(Vec<Work>, bool)> {
     let data = query(
         core,
-        "query ($page: Int, $type: MediaType, $search: String, $sort: [MediaSort]) {
-            Page(page: $page, perPage: 40) { pageInfo { hasNextPage }
-                media(type: $type, search: $search, sort: $sort, isAdult: false) { ...card } }
-        }",
+        &format!(
+            "query ({declared}) {{ Page(page: $page, perPage: 40) {{ pageInfo {{ hasNextPage }}
+                media(type: $type, isAdult: false, {filter}) {{ ...card }} }} }}"
+        ),
         variables,
     )?;
     Ok((works(&data["Page"]["media"]), data["Page"]["pageInfo"]["hasNextPage"] == true))

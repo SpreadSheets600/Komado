@@ -1,4 +1,4 @@
-use crate::anilist;
+use crate::anilist::{self, Listing, listings};
 use crate::app::{Route, Tab, go};
 use crate::core::Core;
 use crate::extensions::{Installed, Items, Source, sources};
@@ -15,6 +15,8 @@ use std::time::Duration;
 pub struct Browse {
     field: Entity<TextField>,
     kind: Kind,
+    /// What AniList shows while nothing is searched for.
+    listing: &'static Listing,
     sources: Vec<(Installed, Source)>,
     /// The source being browsed, or AniList.
     source: Option<(Installed, Source)>,
@@ -31,7 +33,7 @@ pub struct Browse {
 
 impl Browse {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextField::new("Search by title", cx));
+        let field = cx.new(|cx| TextField::new("Search", cx));
         let typed = cx.subscribe_in(&field, window, |browse, _, event, _, cx| match event {
             FieldEvent::Changed => browse.start(Duration::from_millis(350), cx),
             FieldEvent::Submitted => browse.start(Duration::ZERO, cx),
@@ -39,6 +41,7 @@ impl Browse {
         Self {
             field,
             kind: Kind::Anime,
+            listing: first_listing(Kind::Anime),
             sources: Vec::new(),
             source: None,
             found: Vec::new(),
@@ -70,11 +73,18 @@ impl Browse {
         window.focus(&focus, cx);
     }
 
+    pub fn show_listing(&mut self, listing: &'static Listing, window: &mut Window, cx: &mut Context<Self>) {
+        self.field.update(cx, |field, cx| field.set_text("", window, cx));
+        self.kind = listing.kind;
+        self.listing = listing;
+        self.show_source(None, cx);
+    }
+
     fn show_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
         self.kind = kind;
-        self.source = None;
+        self.listing = first_listing(kind);
         self.sources = sources(&Core::get(cx), kind);
-        self.start(Duration::ZERO, cx);
+        self.show_source(None, cx);
     }
 
     fn show_source(&mut self, source: Option<(Installed, Source)>, cx: &mut Context<Self>) {
@@ -101,7 +111,8 @@ impl Browse {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         let page = self.page + 1;
-        let request = find(Core::get(cx), self.kind, self.source.clone(), self.field.read(cx).text().to_owned(), page);
+        let text = self.field.read(cx).text().trim().to_owned();
+        let request = find(Core::get(cx), self.listing, self.source.clone(), text, page);
         self.loading = true;
         self.error = None;
         self.search = cx.spawn(async move |this, cx| {
@@ -146,60 +157,70 @@ impl Browse {
 
     fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let (_, right) = gutters(window);
-        let kinds = [("Anime", Kind::Anime), ("Manga", Kind::Manga)];
+        let colors = palette(cx);
+        let narrow = compact(window);
+        let searching = !self.field.read(cx).text().trim().is_empty();
+        let count = self.sources.len();
+        let about = match count {
+            0 => "From AniList. No sources yet".to_owned(),
+            1 => "From AniList and 1 source".to_owned(),
+            _ => format!("From AniList and {count} sources"),
+        };
+        let kinds = [Kind::Manga, Kind::Anime].map(|kind| (kind, kind.shelf()));
+        let kinds =
+            segmented("kind", &kinds, self.kind, cx, cx.listener(|browse, kind, _, cx| browse.show_kind(*kind, cx)));
+        let row = |id: &'static str| {
+            div().id(id).flex().w_full().gap(px(8.)).overflow_x_scroll().restrict_scroll_to_axis().pr(right)
+        };
         let from_anilist = chip("anilist", "AniList", self.source.is_none(), cx)
             .on_click(cx.listener(|browse, _, _, cx| browse.show_source(None, cx)));
-        let from_sources: Vec<_> = self
-            .sources
-            .iter()
-            .enumerate()
-            .map(|(ix, entry)| {
-                let chosen = entry.clone();
-                let label = if entry.1.lang.is_empty() || entry.1.lang == "all" {
-                    entry.1.name.clone()
-                } else {
-                    format!("{} {}", entry.1.name, entry.1.lang.to_uppercase())
-                };
-                chip(("source", ix), label, self.source.as_ref() == Some(entry), cx)
-                    .on_click(cx.listener(move |browse, _, _, cx| browse.show_source(Some(chosen.clone()), cx)))
-            })
-            .collect();
+        let from_sources = self.sources.iter().enumerate().map(|(ix, entry)| {
+            let chosen = entry.clone();
+            let label = if entry.1.lang.is_empty() || entry.1.lang == "all" {
+                entry.1.name.clone()
+            } else {
+                format!("{} {}", entry.1.name, entry.1.lang.to_uppercase())
+            };
+            chip(("source", ix), label, self.source.as_ref() == Some(entry), cx)
+                .on_click(cx.listener(move |browse, _, _, cx| browse.show_source(Some(chosen.clone()), cx)))
+        });
+        let listed = listings(self.kind).enumerate().map(|(ix, listing)| {
+            chip(("listing", ix), listing.title, self.listing.id == listing.id, cx).on_click(cx.listener(
+                move |browse, _, _, cx| {
+                    browse.listing = listing;
+                    browse.start(Duration::ZERO, cx);
+                },
+            ))
+        });
         div()
-            .pt(safe_top(window) + px(44.))
-            .pb(px(28.))
+            .pb(px(24.))
             .flex()
             .flex_col()
             .gap(px(14.))
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(14.))
+                    .items_end()
+                    .justify_between()
                     .pr(right)
-                    .child(div().flex_1().min_w(px(240.)).max_w(px(620.)).child(field(&self.field, cx)))
-                    .child(div().flex().gap(px(8.)).children(kinds.map(|(label, kind)| {
-                        chip(label, label, self.kind == kind, cx)
-                            .on_click(cx.listener(move |browse, _, _, cx| browse.show_kind(kind, cx)))
-                    }))),
+                    .child(page_title("Browse", Some(about), window, cx))
+                    .child(
+                        icon_button("extensions", "puzzle", "Extensions", cx)
+                            .bg(colors.raised)
+                            .on_click(|_, window, cx| go(Route::Tab(Tab::Extensions), window, cx)),
+                    ),
             )
             .child(
                 div()
-                    .id("sources")
                     .flex()
-                    .gap(px(8.))
-                    .overflow_x_scroll()
-                    .restrict_scroll_to_axis()
-                    .child(from_anilist)
-                    .children(from_sources)
-                    .when(self.sources.is_empty(), |el| {
-                        el.child(
-                            chip("add-source", "Add sources", false, cx)
-                                .on_click(|_, window, cx| go(Route::Tab(Tab::Extensions), window, cx)),
-                        )
-                    })
-                    .child(div().flex_none().w(right - px(8.))),
+                    .pr(right)
+                    .gap(px(12.))
+                    .when(narrow, |el| el.flex_col())
+                    .child(div().when(!narrow, |el| el.flex_1().max_w(px(520.))).child(field(&self.field, cx)))
+                    .child(kinds),
             )
+            .when(count > 0, |el| el.child(row("sources").child(from_anilist).children(from_sources)))
+            .when(self.source.is_none() && !searching, |el| el.child(row("listings").children(listed)))
     }
 
     fn footer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -231,28 +252,42 @@ pub fn field(field: &Entity<TextField>, cx: &App) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(10.))
-        .h(px(48.))
-        .px(px(14.))
-        .rounded(RADIUS)
-        .bg(colors.text.opacity(0.08))
+        .gap(px(11.))
+        .h(px(50.))
+        .px(px(17.))
+        .rounded_full()
+        .bg(colors.raised)
+        .border_1()
+        .border_color(colors.line)
         .text_size(px(16.))
         .child(icon("search", 18., colors.muted))
         .child(div().flex_1().min_w_0().child(field.clone()))
 }
 
+fn first_listing(kind: Kind) -> &'static Listing {
+    listings(kind).next().expect("each kind has listings")
+}
+
+/// What was searched for. With no text, a source shows what is popular and AniList the listing.
 async fn find(
     core: Core,
-    kind: Kind,
+    listing: &'static Listing,
     source: Option<(Installed, Source)>,
     text: String,
     page: usize,
 ) -> Result<(Vec<Work>, bool)> {
     let Some((extension, source)) = source else {
-        return blocking::unblock(move || anilist::search(&core, kind, &text, page)).await;
+        return blocking::unblock(move || {
+            if text.is_empty() {
+                anilist::browse(&core, listing, page)
+            } else {
+                anilist::search(&core, listing.kind, &text, page)
+            }
+        })
+        .await;
     };
-    let method = if text.trim().is_empty() { "popular" } else { "search" };
-    let params = json!({ "query": text.trim(), "page": page });
+    let method = if text.is_empty() { "popular" } else { "search" };
+    let params = json!({ "query": text, "page": page });
     let found: Items = core.host.source(&extension, &source.id, method, params).await?;
     let works = found.items.iter().map(|item| extension.work(&source, item)).collect();
     Ok((works, found.has_next_page))
