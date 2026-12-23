@@ -13,7 +13,11 @@ use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 /// Pages fetched ahead of the one being read.
 const AHEAD: usize = 4;
@@ -21,12 +25,20 @@ const AHEAD: usize = 4;
 const NEAR_END: usize = 6;
 /// Pages this much taller than wide belong to a strip.
 const STRIP_RATIO: f32 = 2.2;
+/// A strip may open with a cover of the usual shape, so this many pages are looked at.
+const LOOKED_AT: usize = 3;
 /// The shape of a page nobody has seen yet.
 const USUAL_RATIO: f32 = 0.69;
 const MAX_ZOOM: f32 = 5.;
 /// How far a finger or a wheel goes to turn a page, and past the end of a strip to open the next.
 const TURN: Pixels = px(56.);
 pub const PAST_END: Pixels = px(320.);
+/// A touchpad rolls on after the fingers left it. Only what comes after a pause is meant anew.
+const PAUSE: Duration = Duration::from_millis(250);
+/// And only after a rest does it leave the chapter.
+const REST: Duration = Duration::from_millis(500);
+/// The least time between two pages turned by the notches of a wheel.
+const NOTCH: Duration = Duration::from_millis(180);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Layout {
@@ -97,6 +109,55 @@ struct Look {
     pace: u8,
 }
 
+/// One movement of a wheel, a touchpad or a finger, however many events it comes in.
+struct Pull {
+    far: Point<Pixels>,
+    /// It has turned its page.
+    spent: bool,
+    /// It began after a rest.
+    rested: bool,
+    /// It began at the end of the strip.
+    from_end: bool,
+    seen: Instant,
+    turned: Instant,
+}
+
+impl Pull {
+    /// What moves already when a chapter opens was not meant for it.
+    fn new(now: Instant) -> Self {
+        Self { far: Point::default(), spent: true, rested: false, from_end: false, seen: now, turned: now }
+    }
+
+    /// Takes in the time of an event. True if a new movement begins with it.
+    fn begins(&mut self, started: bool, now: Instant) -> bool {
+        let quiet = now - std::mem::replace(&mut self.seen, now);
+        let begins = started || quiet > PAUSE;
+        if begins {
+            *self = Self { far: Point::default(), spent: false, rested: quiet > REST, ..*self };
+        }
+        begins
+    }
+
+    /// Adds to the movement and says whether a page turns: one for a movement, or for each notch of a wheel.
+    fn turns(&mut self, delta: Point<Pixels>, notch: bool, now: Instant) -> bool {
+        self.far = if notch { delta } else { self.far + delta };
+        let turns = if notch {
+            now - self.turned >= NOTCH
+        } else {
+            !self.spent && self.far.x.abs().max(self.far.y.abs()) > TURN
+        };
+        if turns {
+            self.used(now);
+        }
+        turns
+    }
+
+    fn used(&mut self, now: Instant) {
+        self.spent = true;
+        self.turned = now;
+    }
+}
+
 pub struct Reader {
     pub focus: FocusHandle,
     work: Work,
@@ -107,7 +168,7 @@ pub struct Reader {
     error: Option<String>,
     at: usize,
     layout: Layout,
-    /// Nobody chose a layout for this title, so its first page may.
+    /// Nobody chose a layout for this title, so its first pages may.
     undecided: bool,
     right_to_left: bool,
     look: Look,
@@ -123,9 +184,9 @@ pub struct Reader {
     /// Which side a turned page comes from, and how many were turned.
     from: f32,
     turns: usize,
-    /// How far the gesture going on has gone, and whether it has turned a page.
-    pulled: Point<Pixels>,
-    spent: bool,
+    pull: Pull,
+    /// Scrolling this way once more leaves the chapter.
+    leaving: Option<bool>,
     controls: bool,
     settings: bool,
     /// Moves on by itself.
@@ -164,8 +225,8 @@ impl Reader {
         });
         let mut reader = Self {
             focus: cx.focus_handle(),
-            layout: layout.unwrap_or(Layout::Page),
-            undecided: layout.is_none(),
+            layout: layout.unwrap_or(if work.is_strip() { Layout::Strip } else { Layout::Page }),
+            undecided: layout.is_none() && !work.is_strip(),
             right_to_left: either("direction").as_deref() != Some("ltr"),
             look: look.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default(),
             own,
@@ -182,8 +243,8 @@ impl Reader {
             drawn: Bounds::default(),
             from: 0.,
             turns: 0,
-            pulled: Point::default(),
-            spent: false,
+            pull: Pull::new(Instant::now()),
+            leaving: None,
             controls: true,
             settings: false,
             auto: None,
@@ -305,6 +366,7 @@ impl Reader {
 
     fn reached(&mut self, page: usize, end: bool, cx: &mut Context<Self>) {
         self.at = page;
+        self.leaving = None;
         self.done |= end;
         for key in self.pages.iter().skip(page).take(AHEAD) {
             art::preload(key, cx);
@@ -400,18 +462,18 @@ impl Reader {
 
     fn pinched(&mut self, event: &PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
         // The second finger may have counted as a pull before.
-        self.spent = true;
+        self.pull.spent = true;
         self.zoom_to(self.zoom * (1. + event.delta), event.position, cx);
     }
 
     /// A wheel, a trackpad or a finger. The strip scrolls by itself, so only what it lacks is here.
     fn pulled(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
         let delta = event.delta.pixel_delta(px(24.));
         let touch = event.source == ScrollSource::Touch;
-        if event.touch_phase == TouchPhase::Started || !touch && delta.x.signum() != self.pulled.x.signum() {
-            self.pulled = Point::default();
-            self.spent = false;
-        }
+        // Touchpads report parts of a line, and wheels whole ones.
+        let notch = matches!(event.delta, ScrollDelta::Lines(lines) if lines.x.abs().max(lines.y.abs()) >= 1.);
+        let began = self.pull.begins(event.touch_phase == TouchPhase::Started, now);
         if self.pages.is_empty() || event.modifiers.secondary(cx) {
             return;
         }
@@ -419,9 +481,11 @@ impl Reader {
         self.pan.x -= delta.x;
         if self.strip() {
             let at_end = self.list.is_scrolled_to_end() == Some(true);
-            self.pulled.y = if at_end { self.pulled.y - delta.y } else { px(0.) };
-            // Not with what is left of a fling through the chapter.
-            if self.pulled.y > PAST_END && !std::mem::replace(&mut self.spent, true) {
+            if began {
+                self.pull.from_end = at_end;
+            }
+            self.pull.far.y = if at_end && self.pull.from_end { self.pull.far.y - delta.y } else { px(0.) };
+            if self.pull.far.y > PAST_END && !std::mem::replace(&mut self.pull.spent, true) {
                 self.open_beside(true, window, cx);
             }
             return cx.notify();
@@ -430,20 +494,36 @@ impl Reader {
         let before = self.pan.y;
         self.pan.y = (self.pan.y - delta.y).clamp(px(0.), (self.drawn.size.height - room.height).max(px(0.)));
         cx.notify();
-        if self.zoom > 1. || self.spent && touch || larger && self.pan.y != before {
+        if self.zoom > 1. {
             return;
         }
-        self.pulled += delta;
-        let across = self.pulled.x.abs() > self.pulled.y.abs();
-        let (far, forward) = if across {
-            (self.pulled.x.abs(), (self.pulled.x > px(0.)) == self.right_to_left)
-        } else {
-            (self.pulled.y.abs(), self.pulled.y < px(0.))
-        };
-        if far > TURN && (across || !touch) {
-            self.pulled = Point::default();
-            self.spent = true;
-            self.step(forward, window, cx);
+        if larger && self.pan.y != before {
+            // Arriving at the foot of a page does not turn it as well.
+            return self.pull.used(now);
+        }
+        if !self.pull.turns(delta, notch, now) {
+            return;
+        }
+        let far = self.pull.far;
+        let across = far.x.abs() > far.y.abs();
+        if touch && !across {
+            return;
+        }
+        let forward = if across { (far.x > px(0.)) == self.right_to_left } else { far.y < px(0.) };
+        let shown = self.together(self.at);
+        let leaves = if forward { *shown.end() + 1 >= self.pages.len() } else { *shown.start() == 0 };
+        if !leaves || touch || self.leaving == Some(forward) && self.pull.rested {
+            return self.step(forward, window, cx);
+        }
+        self.leaving = Some(forward);
+        self.pull.rested = false;
+        match neighbour(&self.entries, self.ix, forward) {
+            Some(ix) => {
+                let next = self.entries[ix].label(self.work.kind).to_lowercase();
+                say(format!("Scroll once more for {next}"), cx)
+            }
+            None if forward => say("That was the last chapter. Scroll once more to go back to the series", cx),
+            None => {}
         }
     }
 
@@ -558,6 +638,11 @@ impl Reader {
         if !self.focus.is_focused(window) || event.keystroke.modifiers.modified() || self.pages.is_empty() {
             return;
         }
+        // A key held down goes through a chapter, and stops at its end.
+        let shown = self.together(self.at);
+        if event.is_held && (*shown.start() == 0 || *shown.end() + 1 >= self.pages.len()) {
+            return cx.stop_propagation();
+        }
         let forward_is_left = self.right_to_left && !self.strip();
         let size = window.viewport_size();
         let middle = point(size.width / 2., size.height / 2.);
@@ -634,16 +719,7 @@ impl Reader {
         let key = self.pages[ix].clone();
         let blank = div().w(width).h(width / USUAL_RATIO).flex().items_center().justify_center().bg(colors.surface);
         match art::art(&key, window, cx) {
-            Some(Ok(art)) => {
-                if ix == self.at && self.undecided {
-                    self.undecided = false;
-                    if art.height as f32 > art.width as f32 * STRIP_RATIO {
-                        self.layout = Layout::Strip;
-                        window.request_animation_frame();
-                    }
-                }
-                stack(&art, width, self.look.grey)
-            }
+            Some(Ok(art)) => stack(&art, width, self.look.grey),
             Some(Err(error)) => blank.child(
                 div()
                     .flex()
@@ -661,6 +737,24 @@ impl Reader {
                     )),
             ),
             None => blank.child(loading(("page-loading", ix), cx)),
+        }
+    }
+
+    /// Chooses the strip once one of the first pages looks like a part of one.
+    fn decide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let first = self.pages.iter().take(LOOKED_AT);
+        let tall: Vec<Option<bool>> = first
+            .map(|key| {
+                let art = art::art(key, window, cx)?;
+                Some(art.is_ok_and(|art| art.height as f32 > art.width as f32 * STRIP_RATIO))
+            })
+            .collect();
+        if tall.contains(&Some(true)) {
+            self.undecided = false;
+            self.layout = Layout::Strip;
+            window.request_animation_frame();
+        } else if !tall.contains(&None) || self.at >= LOOKED_AT {
+            self.undecided = false;
         }
     }
 
@@ -709,6 +803,9 @@ impl Reader {
 
     /// One page, or two side by side, at the size asked for.
     fn paged(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.undecided {
+            self.decide(window, cx);
+        }
         let room = window.viewport_size();
         // A page found to be wide changes which ones go together.
         let mut shown: Vec<usize> = self.together(self.at).collect();
@@ -1188,8 +1285,38 @@ impl Render for Reader {
 
 #[cfg(test)]
 mod tests {
-    use super::{Taps, spread, zone};
+    use super::{Pull, Taps, spread, zone};
+    use gpui::{point, px};
     use std::collections::HashSet;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn one_movement_turns_one_page() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let down = |by: f32| point(px(0.), px(-by));
+        let mut pull = Pull::new(start);
+        // What is left of the movement that opened the chapter.
+        let roll = |pull: &mut Pull, from: u64, count: u64, by: f32| {
+            let turned = (0..count).filter(|n| {
+                pull.begins(false, at(from + n * 16));
+                pull.turns(down(by), false, at(from + n * 16))
+            });
+            turned.count()
+        };
+        assert_eq!(roll(&mut pull, 16, 60, 30.), 0);
+        // A touchpad rolls for a second and a half.
+        assert_eq!(roll(&mut pull, 2000, 90, 30.), 1);
+        assert!(pull.rested);
+        assert_eq!(roll(&mut pull, 3800, 3, 30.), 1, "again after a pause");
+        assert!(!pull.rested, "but that is no rest");
+        // Ten notches of a wheel in a second.
+        let turned = (0..10).filter(|n| {
+            pull.begins(false, at(6000 + n * 100));
+            pull.turns(down(72.), true, at(6000 + n * 100))
+        });
+        assert_eq!(turned.count(), 5);
+    }
 
     #[test]
     fn pages_lie_open_in_twos() {

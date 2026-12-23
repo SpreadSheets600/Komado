@@ -13,6 +13,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use smallvec::smallvec;
 use std::{
+    borrow::Cow,
     collections::HashMap,
     future::Future,
     hash::{Hash, Hasher},
@@ -25,7 +26,7 @@ use std::{
 };
 
 const MAX_DOWNLOAD: u64 = 48 << 20;
-const MEMORY_BUDGET: usize = if cfg!(target_os = "android") { 220 << 20 } else { 480 << 20 };
+const MEMORY_BUDGET: usize = if cfg!(target_os = "android") { 110 << 20 } else { 160 << 20 };
 const DISK_BUDGET: u64 = 1 << 30;
 /// GPUs refuse textures beyond a size, and strip chapters come as very tall images.
 const SLICE: u32 = 2048;
@@ -88,11 +89,11 @@ impl ArtKey {
         })
     }
 
-    fn id(&self) -> String {
+    fn id(&self) -> Cow<'_, str> {
         match &self.origin {
-            Origin::Url(url) => url.to_string(),
-            Origin::Source { source, page, .. } => format!("{source}|{page}"),
-            Origin::File(path) => path.display().to_string(),
+            Origin::Url(url) => Cow::Borrowed(url),
+            Origin::Source { source, page, .. } => format!("{source}|{page}").into(),
+            Origin::File(path) => path.to_string_lossy(),
         }
     }
 }
@@ -137,7 +138,7 @@ pub fn file(core: &Core, key: &ArtKey) -> PathBuf {
     if let Origin::File(path) = &key.origin {
         return path.to_path_buf();
     }
-    let name: String = Sha256::digest(key.id()).iter().take(16).map(|byte| format!("{byte:02x}")).collect();
+    let name: String = Sha256::digest(key.id().as_bytes()).iter().take(16).map(|byte| format!("{byte:02x}")).collect();
     core.art.join(name)
 }
 
@@ -229,7 +230,7 @@ fn keep(image: &DynamicImage, path: &Path) -> Result<()> {
 
 fn fitted(image: DynamicImage, fit: Fit) -> DynamicImage {
     match fit {
-        Fit::Thumb => shrink(image, 420),
+        Fit::Thumb => shrink(image, 360),
         Fit::Wide => smooth(shrink(image, 1920)),
         Fit::Haze => shrink(image, 48).resize_exact(480, 270, FilterType::CatmullRom).fast_blur(14.),
         Fit::Panel => panel(&image),
@@ -243,7 +244,7 @@ fn smooth(image: DynamicImage) -> DynamicImage {
     if image.height() > 450 {
         return image;
     }
-    image.resize_exact(image.width() * 2, image.height() * 2, FilterType::CatmullRom).fast_blur(1.2)
+    image.resize_exact(image.width() * 3 / 2, image.height() * 3 / 2, FilterType::CatmullRom).fast_blur(0.9)
 }
 
 /// The middle of a picture between two leaning sides. The rest is clear.
@@ -325,7 +326,7 @@ fn accent(image: &DynamicImage) -> Hsla {
     }
 }
 
-/// Which images are in memory, and when each was last drawn.
+/// Which images are in memory, when each was last drawn, and its size once that is known.
 #[derive(Default)]
 struct Shown(HashMap<ArtKey, (Instant, usize)>);
 
@@ -345,8 +346,8 @@ pub fn art(key: &ArtKey, window: &mut Window, cx: &mut App) -> Option<Loaded> {
     if let Some(Ok(art)) = &loaded {
         let bytes = art.bytes();
         let shown = cx.default_global::<Shown>();
-        let new = shown.0.insert(key.clone(), (Instant::now(), bytes)).is_none();
-        if new {
+        let new = shown.0.insert(key.clone(), (Instant::now(), bytes));
+        if new.is_none_or(|(_, known)| known == 0) {
             evict(window, cx);
         }
     }
@@ -356,6 +357,7 @@ pub fn art(key: &ArtKey, window: &mut Window, cx: &mut App) -> Option<Loaded> {
 /// Starts loading without drawing.
 pub fn preload(key: &ArtKey, cx: &mut App) {
     cx.fetch_asset::<Loader>(key);
+    cx.default_global::<Shown>().0.entry(key.clone()).or_insert((Instant::now(), 0));
 }
 
 /// Forgets a failed image, so drawing it tries again.
@@ -364,12 +366,20 @@ pub fn retry(key: &ArtKey, cx: &mut App) {
 }
 
 fn evict(window: &mut Window, cx: &mut App) {
-    let shown = cx.global_mut::<Shown>();
-    let mut total: usize = shown.0.values().map(|(_, bytes)| bytes).sum();
+    let shown = cx.global::<Shown>().0.iter();
+    let mut oldest: Vec<_> = shown.map(|(key, (at, bytes))| (*at, *bytes, key.clone())).collect();
+    for (_, bytes, key) in &mut oldest {
+        // Loaded ahead, and not drawn so far.
+        if *bytes == 0
+            && let Some(Ok(art)) = cx.fetch_asset::<Loader>(key)
+        {
+            *bytes = art.bytes();
+        }
+    }
+    let mut total: usize = oldest.iter().map(|(_, bytes, _)| bytes).sum();
     if total <= MEMORY_BUDGET {
         return;
     }
-    let mut oldest: Vec<_> = shown.0.iter().map(|(key, (at, bytes))| (*at, *bytes, key.clone())).collect();
     oldest.sort_by_key(|(at, ..)| *at);
     for (at, bytes, key) in oldest {
         // Never what is on screen now.
@@ -430,11 +440,11 @@ mod tests {
         let cover = DynamicImage::from(RgbaImage::from_pixel(840, 1200, image::Rgba([20, 60, 220, 255]))).into_rgb8();
         cover.save_with_format(&path, ImageFormat::Png).unwrap();
         let first = decode(&path, Fit::Thumb).unwrap();
-        assert_eq!((first.width, first.height), (420, 600));
+        assert_eq!((first.width, first.height), (360, 514));
         // The second time what was made is enough.
         std::fs::remove_file(&path).unwrap();
         let again = decode(&path, Fit::Thumb).unwrap();
-        assert_eq!((again.width, again.height), (420, 600));
+        assert_eq!((again.width, again.height), (360, 514));
         assert!((first.accent.h - again.accent.h).abs() < 0.02);
         std::fs::remove_dir_all(folder).unwrap();
     }
