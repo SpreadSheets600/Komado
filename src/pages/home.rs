@@ -1,6 +1,6 @@
 use crate::anilist::{self, Discover};
 use crate::app::{Route, go};
-use crate::art::{ArtKey, Fit};
+use crate::art::{ArtKey, Fit, preload};
 use crate::core::Core;
 use crate::model::{Kind, Progress, Work};
 use crate::store::now;
@@ -167,6 +167,10 @@ impl Home {
                 .into_any_element();
         };
 
+        // Ready before its turn, or the page goes dark while it loads.
+        if let Some(next) = backdrop_key(&self.heroes[(self.hero + 1) % self.heroes.len()], window) {
+            preload(&next, cx);
+        }
         let under = self.heroes.get(self.previous).cloned().map(|work| backdrop(&work, window, cx));
         let over = div().absolute().inset_0().child(backdrop(&work, window, cx)).with_animation(
             ("hero", self.hero),

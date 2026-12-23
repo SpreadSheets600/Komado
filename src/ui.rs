@@ -244,12 +244,16 @@ pub fn picture(key: Option<&ArtKey>, radius: Pixels, placeholder: Hsla, window: 
 }
 
 /// Wide artwork for a title: its banner, or a haze made from its cover.
-pub fn backdrop(work: &Work, window: &mut Window, cx: &mut App) -> Div {
-    let key = match &work.banner {
+pub fn backdrop_key(work: &Work, window: &Window) -> Option<ArtKey> {
+    match &work.banner {
         _ if compact(window) && work.cover.is_some() => ArtKey::cover(work, Fit::Wide),
         Some(banner) => Some(ArtKey::url(banner.clone(), Fit::Wide)),
         None => ArtKey::cover(work, Fit::Haze),
-    };
+    }
+}
+
+pub fn backdrop(work: &Work, window: &mut Window, cx: &mut App) -> Div {
+    let key = backdrop_key(work, window);
     let surface = palette(cx).surface;
     picture(key.as_ref(), px(0.), surface, window, cx)
 }
