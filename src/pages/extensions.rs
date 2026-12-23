@@ -11,7 +11,7 @@ use crate::pages::{
     browse::field,
     source::{check_button, extension_settings},
 };
-use crate::pixel::framed;
+use crate::pixel::{STEP, framed};
 use crate::store::now;
 use crate::theme::palette;
 use crate::trial::{self, Outcome, Report, Verdict};
