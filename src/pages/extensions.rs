@@ -304,7 +304,7 @@ impl Extensions {
     // Drawing
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let (left, right) = gutters(window);
+        let (left, right) = column(window);
         let row = match self.rows[ix].clone() {
             Row::Top => self.top(window, cx),
             Row::Tester => self.tester(window, cx).mt(px(16.)),
@@ -323,7 +323,7 @@ impl Extensions {
             }
             Row::Bottom => div().h(safe_bottom(window)),
         };
-        div().pl(left).pr(right).child(row.w_full().max_w(COLUMN)).into_any_element()
+        div().pl(left).pr(right).child(row.w_full()).into_any_element()
     }
 
     fn top(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -397,7 +397,7 @@ impl Extensions {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(icon("triangle-alert", 18., colors.accent))
+                    .child(icon("triangle-alert", 24., colors.accent))
                     .child(div().flex_1().min_w_0().child(error))
             }))
             .when(!repos.is_empty(), |el| {
@@ -472,13 +472,13 @@ impl Extensions {
                 let steps = trial::steps(package.kind).into_iter().enumerate().map(|(ix, name)| {
                     let done = trial.steps.get(ix);
                     let sign = match done {
-                        Some((Ok(_), _)) => icon("circle-check", 18., colors.accent).into_any_element(),
-                        Some((Err(_), _)) => icon("circle-x", 18., colors.text).into_any_element(),
+                        Some((Ok(_), _)) => icon("circle-check", 24., colors.accent).into_any_element(),
+                        Some((Err(_), _)) => icon("circle-x", 24., colors.text).into_any_element(),
                         None if !trial.ended && ix == trial.steps.len() => {
                             let id = SharedString::from(format!("trying-{}-{ix}", trial.source));
                             spinner(id, cx).into_any_element()
                         }
-                        None => icon("minus", 18., colors.muted.opacity(0.5)).into_any_element(),
+                        None => icon("minus", 24., colors.muted.opacity(0.5)).into_any_element(),
                     };
                     let time = done.map(|(_, time)| format!("{:.1} s", time.as_secs_f32()));
                     let text = done.map(|(found, _)| match found {
@@ -538,7 +538,7 @@ impl Extensions {
         let colors = palette(cx);
         let badge = div().size(px(44.)).flex_none();
         let badge = if package.icon.is_empty() {
-            let symbol = icon("puzzle", 20., colors.muted);
+            let symbol = icon("puzzle", 24., colors.muted);
             badge.flex().items_center().justify_center().rounded(SMALL).bg(colors.raised).child(symbol)
         } else {
             let art = ArtKey::url(package.icon.clone(), Fit::Thumb);

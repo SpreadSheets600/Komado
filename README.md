@@ -68,6 +68,7 @@ where.
 ## Licence
 
 GPL-3.0-or-later, because the extension host in [`host/`](host/README.md) comes from SCANCORE.
-Fonts: Dela Gothic One, Bricolage Grotesque and Rampart One (OFL), with their line heights evened out. The cat at the keyboard is drawn by
-[`assets/mascot/draw.py`](assets/mascot/draw.py). Icons: Lucide (ISC). `vendor/gpui-mobile` has its
-own licences.
+Fonts: Jersey 20 and Bricolage Grotesque (OFL), with their line heights evened out. The cat at the
+keyboard is drawn by [`assets/mascot/draw.py`](assets/mascot/draw.py), the pictures behind pages and some
+icons by the scripts in [`assets/pixels`](assets/pixels). The other icons: pixelarticons (MIT).
+`vendor/gpui-mobile` has its own licences.

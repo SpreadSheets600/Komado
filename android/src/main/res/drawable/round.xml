@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Given its colour in PlayerActivity. -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="@color/raised" />
-    <corners android:radius="24dp" />
-</shape>
+<!-- Corners cut in steps, like `pixel::block`. Given its colour in PlayerActivity. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:left="6dp" android:right="6dp" android:top="0dp" android:bottom="0dp">
+        <shape><solid android:color="@color/raised" /></shape>
+    </item>
+    <item android:left="3dp" android:right="3dp" android:top="3dp" android:bottom="3dp">
+        <shape><solid android:color="@color/raised" /></shape>
+    </item>
+    <item android:left="0dp" android:right="0dp" android:top="6dp" android:bottom="6dp">
+        <shape><solid android:color="@color/raised" /></shape>
+    </item>
+</layer-list>

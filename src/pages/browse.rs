@@ -10,6 +10,7 @@ use crate::pages::{
     home::work_card,
     source::{Filters, check_button, filters_menu, source_settings},
 };
+use crate::pixel::{STEP, framed};
 use crate::theme::palette;
 use crate::ui::*;
 use anyhow::Result;
@@ -172,18 +173,18 @@ impl Browse {
         });
         let filtered = matches!(self.show, Show::Filtered(_));
         let color = if filtered { colors.on_accent } else { colors.muted };
-        let filters = chip("filters", "Filters", filtered, cx).child(icon("list-filter", 15., color)).on_click(
+        let filters = chip("filters", "Filters", filtered, cx).child(icon("list-filter", 24., color)).on_click(
             cx.listener(|browse, event: &ClickEvent, window, cx| browse.choose_filters(event.position(), window, cx)),
         );
         let settings = chip("source-settings", "Settings", false, cx)
-            .child(icon("settings", 15., colors.muted))
+            .child(icon("settings", 24., colors.muted))
             .on_click(move |event: &ClickEvent, window, cx| {
                 source_settings(extension.clone(), source.clone(), event.position(), window, cx)
             });
         let site = self.source.as_ref().and_then(|(_, source)| source.base_url.clone()).filter(|url| !url.is_empty());
         let site = site.map(|url| {
             chip("site", "Its site", false, cx)
-                .child(icon("external-link", 15., colors.muted))
+                .child(icon("external-link", 24., colors.muted))
                 .on_click(move |_, _, cx| cx.open_url(&url))
         });
         [Some(popular), latest, Some(filters), Some(settings), site].into_iter().flatten().collect()
@@ -383,8 +384,7 @@ impl Browse {
                     "Browse",
                     Some(about),
                     Some(
-                        icon_button("extensions", "puzzle", "Extensions", cx)
-                            .bg(colors.raised)
+                        filled_icon_button("extensions", "puzzle", "Extensions", colors.raised, cx)
                             .on_click(|_, window, cx| go(Route::Tab(Tab::Extensions), window, cx))
                             .into_any_element(),
                     ),
@@ -473,17 +473,15 @@ fn label(source: &Source) -> String {
 pub fn field(symbol: &'static str, field: &Entity<TextField>, cx: &App) -> Div {
     let colors = palette(cx);
     div()
+        .relative()
         .flex()
         .items_center()
         .gap(px(12.))
         .h(CONTROL)
-        .px(px(16.))
-        .rounded_full()
-        .bg(colors.raised)
-        .border_1()
-        .border_color(colors.line)
+        .px(px(14.))
+        .child(framed(colors.raised, colors.line, STEP))
         .text_size(px(15.))
-        .child(icon(symbol, 18., colors.muted))
+        .child(icon(symbol, 24., colors.muted))
         .child(div().flex_1().min_w_0().child(field.clone()))
 }
 

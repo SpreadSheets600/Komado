@@ -22,6 +22,7 @@ mod model;
 mod mpv;
 mod overlay;
 mod pages;
+mod pixel;
 mod store;
 mod theme;
 mod trackers;

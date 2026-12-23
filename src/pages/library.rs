@@ -5,7 +5,7 @@ use crate::input::{FieldEvent, TextField};
 use crate::mascot::Pose;
 use crate::model::{Entry, Kind, Work};
 use crate::overlay::{Ask, Item, form, menu, say};
-use crate::pages::{browse::field, home::work_card};
+use crate::pages::{browse::field, entry::edit, home::work_card};
 use crate::store::Saved;
 use crate::theme::palette;
 use crate::trackers;
@@ -133,7 +133,7 @@ impl Library {
             (_, count) => Some(format!("{count} titles")),
         };
         let action = |id: &'static str, name: &'static str, label: &'static str| {
-            icon_button(id, name, label, cx).bg(colors.raised)
+            filled_icon_button(id, name, label, colors.raised, cx)
         };
         let actions = div()
             .flex()
@@ -167,7 +167,7 @@ impl Library {
         let filtered = FILTERS.iter().any(|(key, _)| core.flag(key));
         let arrange = chip("arrange", order, filtered, cx)
             .aria_label("Sort and filter")
-            .child(icon("sliders-horizontal", 15., if filtered { colors.on_accent } else { colors.muted }))
+            .child(icon("sliders-horizontal", 24., if filtered { colors.on_accent } else { colors.muted }))
             .on_click(|event, window, cx| arrange_menu(event.position(), window, cx));
         let categories = self.categories.iter().map(|(id, name)| {
             let (id, name) = (*id, name.clone());
@@ -182,8 +182,8 @@ impl Library {
                 })
         });
         let new = chip("new-category", "New list", false, cx)
-            .child(icon("plus", 15., colors.muted))
-            .on_click(|_, window, cx| new_category(None, window, cx));
+            .child(icon("plus", 24., colors.muted))
+            .on_click(|_, window, cx| new_category(window, cx));
         div()
             .pb(px(24.))
             .flex()
@@ -283,50 +283,17 @@ fn category_menu(id: i64, name: String, at: Point<Pixels>, window: &Window, cx: 
     });
 }
 
-/// Makes a list, with `work` in it from the start.
-fn new_category(work: Option<Work>, window: &Window, cx: &mut App) {
+fn new_category(window: &Window, cx: &mut App) {
     let about = "Lists keep part of the library together, such as what to read next.";
     form("New list", about, vec![Ask::new("Name")], "Make it", window, cx, move |texts, _, cx| {
         let store = &Core::get(cx).store;
         if texts[0].is_empty() {
             return;
         }
-        let made = store.add_category(&texts[0]).and_then(|id| match &work {
-            Some(work) => store.set_in_library(work, true).and_then(|()| store.set_category(&work.key, id, true)),
-            None => Ok(()),
-        });
-        if let Err(error) = made {
+        if let Err(error) = store.add_category(&texts[0]) {
             log::error!("making a list: {error}");
         }
         refresh(cx);
-    });
-}
-
-/// Which lists a title is in.
-pub fn lists_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
-    menu("In these lists", at, window, cx, move |cx| {
-        let store = &Core::get(cx).store;
-        let own = store.categories_of(&work.key).unwrap_or_default();
-        let mut items: Vec<_> = store
-            .categories()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(id, name)| {
-                let (on, work) = (own.contains(&id), work.clone());
-                Item::toggle(name, on, move |_, cx| {
-                    let store = &Core::get(cx).store;
-                    // A list is part of the library.
-                    if !on && !store.in_library(&work.key).unwrap_or_default() {
-                        store.set_in_library(&work, true).ok();
-                    }
-                    store.set_category(&work.key, id, !on).ok();
-                    refresh(cx);
-                })
-            })
-            .collect();
-        let work = work.clone();
-        items.push(Item::new("New list", "plus", move |window, cx| new_category(Some(work.clone()), window, cx)));
-        items
     });
 }
 
@@ -347,11 +314,11 @@ pub fn work_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
         let own = work.clone();
         items.push(Item::new(label, name, move |_, cx| {
             Core::get(cx).store.set_in_library(&own, !saved).ok();
-            anilist_sync::soon();
+            anilist_sync::shortly();
             refresh(cx);
         }));
         let own = work.clone();
-        items.push(Item::new("Lists", "tag", move |window, cx| lists_menu(own.clone(), at, window, cx)));
+        items.push(Item::new("Edit", "pencil", move |window, cx| edit(own.clone(), window, cx)));
         if !entries.is_empty() {
             for (label, name, done) in
                 [("Mark all as finished", "check-check", true), ("Mark all as not finished", "rotate-ccw", false)]

@@ -21,7 +21,7 @@ pub fn backups(cx: &mut Context<Settings>) -> Div {
         .flex()
         .flex_col()
         .gap(px(4.))
-        .child(heading("Backups", cx).text_size(px(17.)))
+        .child(heading("Backups", cx).text_size(px(25.)))
         .child(about(
             "Your library, lists, progress, extensions and settings in one file. Accounts are not in it. Backups of Mihon, Aniyomi and apps like them can be brought in too.",
             cx,

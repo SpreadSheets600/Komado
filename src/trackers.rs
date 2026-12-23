@@ -690,6 +690,15 @@ fn found(id: &Value, names: &[&Value], detail: [&Value; 2]) -> Match {
     Match { id: plain(id), title: names.first().cloned().unwrap_or_default(), detail: detail.join(" · "), names }
 }
 
+fn unmatched(service: Service, work: &Work) -> String {
+    format!("unmatched:{}:{}", service.name(), work.key)
+}
+
+/// Whether the site had nothing by that name a few days ago.
+pub fn missed(core: &Core, service: Service, work: &Work) -> bool {
+    core.store.cached::<()>(&unmatched(service, work)).is_some_and(|((), age)| age < 7 * 86_400)
+}
+
 /// Which of a site's titles this is. Known, or found by its number or its name. Blocks.
 pub fn track(core: &Core, service: Service, work: &Work) -> Result<Option<Track>> {
     let known = core.store.tracks(&work.key)?.into_iter().find(|track| track.service == service);
@@ -708,8 +717,7 @@ pub fn track(core: &Core, service: Service, work: &Work) -> Result<Option<Track>
                 let pairs = found.names.iter().flat_map(|name| ours.iter().map(move |own| similarity(name, own)));
                 pairs.fold(0f32, f32::max)
             };
-            let missed = format!("unmatched:{}:{}", service.name(), work.key);
-            if core.store.cached::<()>(&missed).is_some_and(|((), age)| age < 7 * 86_400) {
+            if missed(core, service, work) {
                 return Ok(None);
             }
             let all = search(core, service, work.kind, &work.title)?;
@@ -721,7 +729,7 @@ pub fn track(core: &Core, service: Service, work: &Work) -> Result<Option<Track>
                 .max_by(|a, b| a.0.total_cmp(&b.0).then(novel(&b.1).cmp(&novel(&a.1))));
             let best = best.filter(|(near, _)| *near > 0.9).map(|(_, found)| (found.id, found.title));
             if best.is_none() {
-                core.store.cache(&missed, &())?;
+                core.store.cache(&unmatched(service, work), &())?;
             }
             best
         }

@@ -92,8 +92,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:textColor="@color/text"
-                    android:textSize="17sp"
-                    android:textStyle="bold" />
+                    android:textSize="25sp" />
 
                 <TextView
                     android:id="@+id/episode"

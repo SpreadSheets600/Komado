@@ -3,6 +3,7 @@
 
 use crate::core::Core;
 use crate::model::Work;
+use crate::pixel::steps;
 use crate::ui::SLANT;
 use anyhow::{Context as _, Result};
 use gpui::{App, Asset, Global, Hsla, RenderImage, Rgba, SharedString, Window};
@@ -26,15 +27,17 @@ use std::{
 };
 
 const MAX_DOWNLOAD: u64 = 48 << 20;
-const MEMORY_BUDGET: usize = if cfg!(target_os = "android") { 110 << 20 } else { 160 << 20 };
+const MEMORY_BUDGET: usize = if cfg!(target_os = "android") { 100 << 20 } else { 120 << 20 };
 const DISK_BUDGET: u64 = 1 << 30;
 /// GPUs refuse textures beyond a size, and strip chapters come as very tall images.
 const SLICE: u32 = 2048;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Fit {
-    /// Cards and rows.
+    /// Rows, and cards on most screens.
     Thumb,
+    /// A cover larger than that.
+    Cover,
     /// Full-width artwork.
     Wide,
     /// A small cover blurred into a backdrop.
@@ -74,7 +77,10 @@ impl ArtKey {
 
     /// A title's cover. Those from a source are fetched the way that source does it.
     pub fn cover(work: &Work, fit: Fit) -> Option<Self> {
-        let cover = work.cover.clone()?;
+        let mut cover = work.cover.clone()?;
+        if !matches!(fit, Fit::Cover | Fit::Wide) {
+            cover = lighter(&cover).unwrap_or(cover);
+        }
         Some(match work.origin() {
             Some(link) if work.anilist.is_none() => Self {
                 origin: Origin::Source {
@@ -89,6 +95,14 @@ impl ArtKey {
         })
     }
 
+    /// One to show until this one is there, a third of its size.
+    fn first(&self) -> Option<Self> {
+        match &self.origin {
+            Origin::Url(url) if self.fit == Fit::Cover => Some(Self::url(lighter(url)?, Fit::Thumb)),
+            _ => None,
+        }
+    }
+
     fn id(&self) -> Cow<'_, str> {
         match &self.origin {
             Origin::Url(url) => Cow::Borrowed(url),
@@ -96,6 +110,12 @@ impl ArtKey {
             Origin::File(path) => path.to_string_lossy(),
         }
     }
+}
+
+/// The address of the same cover at 230 px across. AniList has each at a few sizes.
+fn lighter(cover: &str) -> Option<String> {
+    let own = cover.starts_with("https://s4.anilist.co/") && cover.contains("/cover/large/");
+    own.then(|| cover.replace("/cover/large/", "/cover/medium/"))
 }
 
 impl Hash for ArtKey {
@@ -205,7 +225,7 @@ fn decode(path: &Path, fit: Fit) -> Result<Art> {
 
 /// Artwork comes back often and at a few sizes, so what was made of it is kept beside it.
 fn artwork(path: &Path, fit: Fit) -> Result<DynamicImage> {
-    let made = path.with_extension(format!("{fit:?}").to_lowercase());
+    let made = path.with_extension(format!("{fit:?}2").to_lowercase());
     if let Ok(image) = read(&made) {
         return Ok(image);
     }
@@ -231,6 +251,7 @@ fn keep(image: &DynamicImage, path: &Path) -> Result<()> {
 fn fitted(image: DynamicImage, fit: Fit) -> DynamicImage {
     match fit {
         Fit::Thumb => shrink(image, 360),
+        Fit::Cover => shrink(image, 480),
         Fit::Wide => smooth(shrink(image, 1920)),
         Fit::Haze => shrink(image, 48).resize_exact(480, 270, FilterType::CatmullRom).fast_blur(14.),
         Fit::Panel => panel(&image),
@@ -247,16 +268,19 @@ fn smooth(image: DynamicImage) -> DynamicImage {
     image.resize_exact(image.width() * 3 / 2, image.height() * 3 / 2, FilterType::CatmullRom).fast_blur(0.9)
 }
 
-/// The middle of a picture between two leaning sides. The rest is clear.
+/// The middle of a picture between two sides that lean in steps, as `pixel::leaning` has them. The rest is clear.
 fn panel(image: &DynamicImage) -> DynamicImage {
     const SIZE: (u32, u32) = (258, 372);
+    // Shown at a third of this size.
+    const STEP: f32 = 12.;
+    let across = SIZE.1 as f32 * SLANT;
+    let steps = steps(across, STEP) as u32;
     let mut cut = image.resize_to_fill(SIZE.0, SIZE.1, FilterType::Triangle).into_rgba8();
     for (x, y, pixel) in cut.enumerate_pixels_mut() {
-        let left = (SIZE.1 - y) as f32 * SLANT;
-        let right = left + SIZE.0 as f32 - SIZE.1 as f32 * SLANT;
-        // How much of the pixel is inside, for edges without stairs.
-        let inside = (x as f32 + 1. - left).min(right - x as f32).clamp(0., 1.);
-        pixel.0[3] = (pixel.0[3] as f32 * inside) as u8;
+        let left = across * (1. - (y * steps / SIZE.1) as f32 / (steps - 1) as f32);
+        if (x as f32) < left || x as f32 >= left + SIZE.0 as f32 - across {
+            pixel.0[3] = 0;
+        }
     }
     cut.into()
 }
@@ -326,9 +350,25 @@ fn accent(image: &DynamicImage) -> Hsla {
     }
 }
 
-/// Which images are in memory, when each was last drawn, and its size once that is known.
+/// An image in memory.
+struct Seen {
+    asked: Instant,
+    came: Option<Instant>,
+    /// When it was last drawn.
+    drawn: Instant,
+    /// 0 until that is known.
+    bytes: usize,
+}
+
+impl Seen {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self { asked: now, came: None, drawn: now, bytes: 0 }
+    }
+}
+
 #[derive(Default)]
-struct Shown(HashMap<ArtKey, (Instant, usize)>);
+struct Shown(HashMap<ArtKey, Seen>);
 
 impl Global for Shown {}
 
@@ -343,21 +383,43 @@ impl Eq for ArtKey {}
 /// The image if it is ready. The current view is drawn again once it is.
 pub fn art(key: &ArtKey, window: &mut Window, cx: &mut App) -> Option<Loaded> {
     let loaded = window.use_asset::<Loader>(key, cx);
+    let seen = cx.default_global::<Shown>().0.entry(key.clone()).or_insert_with(Seen::new);
     if let Some(Ok(art)) = &loaded {
-        let bytes = art.bytes();
-        let shown = cx.default_global::<Shown>();
-        let new = shown.0.insert(key.clone(), (Instant::now(), bytes));
-        if new.is_none_or(|(_, known)| known == 0) {
+        seen.drawn = Instant::now();
+        seen.came.get_or_insert(seen.drawn);
+        if std::mem::replace(&mut seen.bytes, art.bytes()) == 0 {
             evict(window, cx);
         }
     }
     loaded
 }
 
+/// The same, with a lighter one until the image is there. Also whether someone waited for it, and it has
+/// only just come.
+pub fn soonest(key: &ArtKey, window: &mut Window, cx: &mut App) -> (Option<Loaded>, bool) {
+    let there = |key: &ArtKey, cx: &App| cx.try_global::<Shown>()?.0.get(key)?.came;
+    let first = key.first().filter(|_| there(key, cx).is_none());
+    let loaded = match &first {
+        // The other one does not hold it up.
+        Some(first) => {
+            let light = art(first, window, cx);
+            light.and_then(|light| art(key, window, cx).filter(Result::is_ok).or(Some(light)))
+        }
+        None => art(key, window, cx),
+    };
+    let shown = &cx.global::<Shown>().0;
+    let came = shown.get(&key.first().unwrap_or_else(|| key.clone())).and_then(|seen| Some((seen.asked, seen.came?)));
+    // What is on the disk is there at once, and needs no entrance.
+    let new = came.is_some_and(|(asked, came)| {
+        came - asked > Duration::from_millis(150) && came.elapsed() < Duration::from_millis(400)
+    });
+    (loaded, new)
+}
+
 /// Starts loading without drawing.
 pub fn preload(key: &ArtKey, cx: &mut App) {
     cx.fetch_asset::<Loader>(key);
-    cx.default_global::<Shown>().0.entry(key.clone()).or_insert((Instant::now(), 0));
+    cx.default_global::<Shown>().0.entry(key.clone()).or_insert_with(Seen::new);
 }
 
 /// Forgets a failed image, so drawing it tries again.
@@ -367,7 +429,7 @@ pub fn retry(key: &ArtKey, cx: &mut App) {
 
 fn evict(window: &mut Window, cx: &mut App) {
     let shown = cx.global::<Shown>().0.iter();
-    let mut oldest: Vec<_> = shown.map(|(key, (at, bytes))| (*at, *bytes, key.clone())).collect();
+    let mut oldest: Vec<_> = shown.map(|(key, seen)| (seen.drawn, seen.bytes, key.clone())).collect();
     for (_, bytes, key) in &mut oldest {
         // Loaded ahead, and not drawn so far.
         if *bytes == 0
@@ -447,6 +509,15 @@ mod tests {
         assert_eq!((again.width, again.height), (360, 514));
         assert!((first.accent.h - again.accent.h).abs() < 0.02);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_light_cover_comes_first() {
+        let large = "https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx1.jpg";
+        let first = ArtKey::url(large, Fit::Cover).first().unwrap();
+        assert_eq!(first.id(), large.replace("large", "medium"));
+        assert!(ArtKey::url("https://example.org/cover/large/1.jpg", Fit::Cover).first().is_none());
+        assert!(first.first().is_none());
     }
 
     #[test]

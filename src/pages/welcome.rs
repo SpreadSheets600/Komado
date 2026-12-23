@@ -114,8 +114,8 @@ impl Render for Welcome {
                         .child(
                             div()
                                 .font_family(DISPLAY)
-                                .text_size(px(if narrow { 29. } else { 40. }))
-                                .line_height(relative(1.08))
+                                .text_size(px(if narrow { 44. } else { 62. }))
+                                .line_height(relative(0.92))
                                 .child("All your anime and manga, in one window"),
                         )
                         .child(
