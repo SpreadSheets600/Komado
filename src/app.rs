@@ -441,7 +441,7 @@ impl Root {
             .whitespace_nowrap()
             .font_weight(if on { FontWeight::BOLD } else { FontWeight::MEDIUM })
             .text_color(if on { colors.text } else { colors.muted })
-            .when(!on, |el| el.hover(|s| s.text_color(colors.text)))
+            .hover(|s| s.text_color(colors.text))
             .active(|s| s.opacity(0.7))
             .child(icon(name, 24., if on { colors.accent } else { colors.muted }))
             .child(label)
@@ -553,7 +553,7 @@ impl Root {
         let out = self.peek == Peek::Out;
         let sidebar = (self.peek != Peek::Away).then(|| {
             let shadow = BoxShadow::new(px(8.), px(0.), colors.shadow).blur_radius(px(32.));
-            let sidebar = self.sidebar(window, cx).occlude().shadow(vec![shadow]);
+            let sidebar = self.sidebar(window, cx).shadow(vec![shadow]);
             div().absolute().top_0().h_full().child(sidebar).with_spring(
                 "peek",
                 SpringAnimation::new(SNAPPY).to(if out { 1f32 } else { 0. }).from(0.),
@@ -571,6 +571,8 @@ impl Root {
             .h_full()
             .w(if out { SIDEBAR + px(28.) } else { px(12.) })
             .child(grip)
+            // Not the sidebar itself: the pointer would leave the edge for it.
+            .occlude()
             .children(sidebar)
             .on_hover(cx.listener(|root, over, _, cx| root.peek(*over, cx)))
     }
