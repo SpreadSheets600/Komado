@@ -3051,6 +3051,7 @@ dependencies = [
  "directories",
  "env_logger",
  "futures",
+ "getrandom 0.4.4",
  "gpui",
  "gpui-mobile",
  "gpui_platform",
