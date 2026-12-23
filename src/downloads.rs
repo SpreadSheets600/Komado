@@ -392,7 +392,7 @@ const FROM: &str = "from.txt";
 async fn fetch_video(core: &Core, work: &Work, entry: &Entry, folder: &Path, meter: &Meter<'_>) -> Result<()> {
     let stream = Stream::open(core.clone(), work, entry).await?;
     let (_, videos) = stream.first().await?;
-    let first = preferred(&videos);
+    let first = preferred(core, &videos);
     let order = std::iter::once(first).chain((0..videos.len()).filter(|ix| *ix != first));
     let mut failure = None;
     for ix in order {

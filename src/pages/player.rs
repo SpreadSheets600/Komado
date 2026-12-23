@@ -9,7 +9,7 @@ use crate::mpv::{Mpv, State, Track};
 use crate::pages::stay_awake;
 use crate::theme::palette;
 use crate::ui::*;
-use crate::video::{Stream, Video, clock, is_finished, preferred};
+use crate::video::{self, Chapter, Stream, Video, clock, is_finished, preferred};
 use anyhow::Result;
 use futures::StreamExt;
 use gpui::{prelude::*, *};
@@ -19,7 +19,9 @@ use std::{
 };
 
 const SAVE_EVERY: Duration = Duration::from_secs(5);
-const SPEEDS: [f64; 6] = [0.75, 1., 1.25, 1.5, 1.75, 2.];
+const SPEEDS: [f64; 7] = [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.];
+/// Near enough the end to offer the next episode.
+const CREDITS: f64 = 45.;
 
 pub struct Player {
     pub focus: FocusHandle,
@@ -31,6 +33,10 @@ pub struct Player {
     videos: Vec<Video>,
     video: usize,
     playing: Option<Video>,
+    /// The opening and the ending, when the source does not say.
+    parts: Vec<Chapter>,
+    /// How many of the parts were jumped over without asking.
+    skipped: Vec<f64>,
     mpv: Option<Mpv>,
     state: State,
     frame: Option<Arc<RenderImage>>,
@@ -42,6 +48,10 @@ pub struct Player {
     volume: f32,
     muted: bool,
     speed: f64,
+    /// Of subtitles: their size, and how much later they come.
+    subtitle_size: f64,
+    subtitle_delay: f64,
+    shape: Shape,
     controls: bool,
     panel: bool,
     hiding: Task<()>,
@@ -80,6 +90,7 @@ impl Player {
         });
         let key = entries[ix].key();
         let progress = core.store.progress(&work.key).unwrap_or_default();
+        let number = |key: &str| core.store.setting(key).and_then(|text| text.parse().ok()).unwrap_or(1.);
         let mut player = Self {
             focus: cx.focus_handle(),
             start: progress.get(&key).filter(|p| !p.done).map_or(0., |p| p.position),
@@ -92,6 +103,8 @@ impl Player {
             videos: Vec::new(),
             video: 0,
             playing: None,
+            parts: Vec::new(),
+            skipped: Vec::new(),
             opening: mpv.is_some(),
             mpv,
             state: State::default(),
@@ -99,7 +112,10 @@ impl Player {
             prepared: 0,
             error,
             muted: false,
-            speed: 1.,
+            speed: number("player.speed"),
+            subtitle_size: number("player.subtitle-size"),
+            subtitle_delay: 0.,
+            shape: Shape::Whole,
             controls: true,
             panel: false,
             hiding: Task::ready(()),
@@ -111,6 +127,7 @@ impl Player {
         };
         if player.mpv.is_some() {
             player.open(cx);
+            player.find_parts(cx);
             player.show_controls(cx);
         }
         player
@@ -137,6 +154,15 @@ impl Player {
         });
     }
 
+    fn find_parts(&mut self, cx: &mut Context<Self>) {
+        let (core, work, entry) = (Core::get(cx), self.work.clone(), self.entry().clone());
+        cx.spawn(async move |this, cx| {
+            let parts = blocking::unblock(move || video::parts(&core, &work, &entry)).await;
+            this.update(cx, |player, _| player.parts = parts).ok();
+        })
+        .detach();
+    }
+
     fn change_hoster(&mut self, hoster: usize, cx: &mut Context<Self>) {
         let Some(stream) = self.stream.clone() else { return };
         self.start = self.state.position;
@@ -158,7 +184,7 @@ impl Player {
             let found = videos.await;
             this.update(cx, |player, cx| match found {
                 Ok((stream, hoster, videos)) => {
-                    let first = preferred(&videos);
+                    let first = preferred(&stream.core, &videos);
                     player.stream = Some(stream);
                     player.hoster = hoster;
                     player.videos = videos;
@@ -216,6 +242,7 @@ impl Player {
         mpv.set("start", &format!("{:.1}", self.start));
         mpv.set("volume", &format!("{:.0}", self.volume * 100.));
         mpv.set("speed", &self.speed.to_string());
+        mpv.set("sub-scale", &self.subtitle_size.to_string());
         mpv.set("pause", "no");
         mpv.open(&video.url);
         self.playing = Some(video);
@@ -251,12 +278,21 @@ impl Player {
             self.playing = None;
             return self.next_video(error, cx);
         }
+        if let Some(part) = self.part().cloned()
+            && !self.skipped.contains(&part.start)
+            && Core::get(cx).store.setting("player.skip").as_deref() == Some("auto")
+        {
+            self.skipped.push(part.start);
+            self.seek(part.end, cx);
+        }
         if self.saved.elapsed() > SAVE_EVERY {
             self.save(cx);
         }
         if self.state.ended && !was_ended && !self.opening {
             self.save(cx);
-            self.open_beside(true, window, cx);
+            if Core::get(cx).store.setting("player.next").as_deref() != Some("0") {
+                self.open_beside(true, window, cx);
+            }
         }
         cx.notify();
     }
@@ -324,6 +360,19 @@ impl Player {
         self.show_controls(cx);
     }
 
+    fn set_delay(&mut self, seconds: f64, cx: &mut Context<Self>) {
+        self.subtitle_delay = (seconds * 10.).round() / 10.;
+        self.set("sub-delay", &self.subtitle_delay.to_string());
+        self.show_controls(cx);
+    }
+
+    fn set_shape(&mut self, shape: Shape, cx: &mut Context<Self>) {
+        self.shape = shape;
+        self.set("panscan", if shape == Shape::Filled { "1" } else { "0" });
+        self.set("keepaspect", if shape == Shape::Stretched { "no" } else { "yes" });
+        cx.notify();
+    }
+
     fn show_controls(&mut self, cx: &mut Context<Self>) {
         self.controls = true;
         cx.notify();
@@ -353,6 +402,8 @@ impl Player {
             "down" => self.set_volume(self.volume - 0.05, cx),
             "m" => self.toggle_mute(cx),
             "f" => window.toggle_fullscreen(),
+            "z" => self.set_delay(self.subtitle_delay - 0.1, cx),
+            "x" => self.set_delay(self.subtitle_delay + 0.1, cx),
             "n" => self.open_beside(true, window, cx),
             "p" => self.open_beside(false, window, cx),
             _ => return,
@@ -524,11 +575,36 @@ impl Player {
                 move |player, _, _, cx| {
                     player.speed = *speed;
                     player.set("speed", &speed.to_string());
+                    Core::get(cx).store.set_setting("player.speed", &speed.to_string()).ok();
                     cx.notify();
                 },
             ))
         });
         let subtitles = self.tracks("sub", "sid", true, cx);
+        let written = !subtitles.is_empty();
+        let sizes = [(0.75, "Small"), (1., "Normal"), (1.3, "Large"), (1.7, "Huge")].into_iter().enumerate();
+        let sizes = sizes.filter(|_| written).map(|(ix, (size, label))| {
+            chip(("subtitle-size", ix), label, size == self.subtitle_size, cx).on_click(cx.listener(
+                move |player, _, _, cx| {
+                    player.subtitle_size = size;
+                    player.set("sub-scale", &size.to_string());
+                    Core::get(cx).store.set_setting("player.subtitle-size", &size.to_string()).ok();
+                    cx.notify();
+                },
+            ))
+        });
+        let delay = self.subtitle_delay;
+        let delays = [("Sooner", -0.5), ("In time", -delay), ("Later", 0.5)].into_iter().enumerate();
+        let delays = delays.filter(|_| written).map(|(ix, (label, by))| {
+            let label = if ix == 1 && delay != 0. { format!("{delay:+} s") } else { label.to_owned() };
+            chip(("subtitle-delay", ix), label, ix == 1, cx)
+                .on_click(cx.listener(move |player, _, _, cx| player.set_delay(player.subtitle_delay + by, cx)))
+        });
+        let shapes = [(Shape::Whole, "Whole"), (Shape::Filled, "Fill"), (Shape::Stretched, "Stretch")];
+        let shapes = shapes.into_iter().enumerate().map(|(ix, (shape, label))| {
+            chip(("shape", ix), label, shape == self.shape, cx)
+                .on_click(cx.listener(move |player, _, _, cx| player.set_shape(shape, cx)))
+        });
         let audio = self.tracks("audio", "aid", false, cx);
         div()
             .id("options")
@@ -551,8 +627,11 @@ impl Player {
             .children(group("Server", hosters.collect()))
             .children(group("Quality", videos.collect()))
             .children(group("Subtitles", subtitles))
+            .children(group("Subtitle size", sizes.collect()))
+            .children(group("Subtitle timing", delays.collect()))
             .children(group("Audio", audio))
             .children(group("Speed", speeds.collect()))
+            .children(group("Picture", shapes.collect()))
     }
 
     fn tracks(&self, kind: &'static str, property: &'static str, off: bool, cx: &Context<Self>) -> Vec<Stateful<Div>> {
@@ -569,15 +648,36 @@ impl Player {
         none.into_iter().chain(choices).collect()
     }
 
-    fn skip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+    /// The opening or ending playing now.
+    fn part(&self) -> Option<&Chapter> {
         let at = self.state.position;
-        let part = self.playing.as_ref()?.timestamps.iter().find(|part| part.start <= at && at < part.end - 1.)?;
-        let end = part.end;
-        Some(
-            button("skip", part.skip_label()?, Some("skip-forward"), Tone::Primary, cx)
-                .on_click(cx.listener(move |player, _, _, cx| player.seek(end, cx))),
-        )
+        let own = &self.playing.as_ref()?.timestamps;
+        let parts = if own.is_empty() { &self.parts } else { own };
+        parts.iter().find(|part| part.start <= at && at < part.end - 1. && part.skip_label().is_some())
     }
+
+    /// The button over the picture, for a part to jump over or the episode after this one.
+    fn offer(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let part = self.part().filter(|_| Core::get(cx).store.setting("player.skip").as_deref() != Some("off"));
+        if let Some((label, end)) = part.and_then(|part| Some((part.skip_label()?, part.end))) {
+            let skip = button("skip", label, Some("skip-forward"), Tone::Primary, cx);
+            return Some(skip.on_click(cx.listener(move |player, _, _, cx| player.seek(end, cx))));
+        }
+        let State { position, duration, .. } = self.state;
+        let near = duration > 300. && duration - position < CREDITS;
+        (near && neighbour(&self.entries, self.ix, true).is_some()).then(|| {
+            button("skip", "Next episode", Some("skip-forward"), Tone::Primary, cx)
+                .on_click(cx.listener(|player, _, window, cx| player.open_beside(true, window, cx)))
+        })
+    }
+}
+
+/// How the picture sits in a window of another shape.
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    Whole,
+    Filled,
+    Stretched,
 }
 
 impl Render for Player {
@@ -605,7 +705,7 @@ impl Render for Player {
             None
         };
         let controls = self.controls || self.error.is_some() || self.opening;
-        let skip = self.skip(cx);
+        let skip = self.offer(cx);
         div()
             .id("player")
             .track_focus(&self.focus)

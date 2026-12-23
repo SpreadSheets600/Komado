@@ -2,16 +2,20 @@
 
 use crate::core::Core;
 use crate::downloads;
+use crate::extensions::from_any;
 use crate::model::{Entry, Progress, Work, neighbour};
-use crate::video::{Stream, Video, is_finished, preferred};
-use anyhow::{Result, anyhow};
+use crate::theme::{Palette, VERMILION};
+use crate::ui::tint;
+use crate::video::{self, Chapter, Stream, Video, is_finished, preferred};
+use anyhow::{Context as _, Result, anyhow};
 use futures::{StreamExt, channel::mpsc, executor::block_on, future::Either};
 use gpui::Application;
 use gpui_mobile::android::jni as mobile;
 use gpui_mobile::packages::path_provider;
 use jni::objects::JValue;
 use serde_json::json;
-use std::sync::{Arc, Mutex};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, OnceLock};
 
 const PLAYER: &str = "io.github.spreadsheets600.komado.PlayerActivity";
 const PHONE: &str = "io.github.spreadsheets600.komado.Phone";
@@ -46,28 +50,65 @@ unsafe extern "C" {
 }
 
 enum Event {
-    At { position: f64, duration: f64 },
+    At {
+        position: f64,
+        duration: f64,
+    },
     Failed(String),
     Next,
     Previous,
+    /// Another server, or another of its videos.
+    Server(usize),
+    Video(usize),
+    /// Openings and endings of an entry, found while it plays.
+    Parts(String, Vec<Chapter>),
     Closed,
 }
 
 /// Where the player on screen sends its events.
 static PLAYER_EVENTS: Mutex<Option<mpsc::UnboundedSender<Event>>> = Mutex::new(None);
+/// For the settings changed in the player.
+static CORE: OnceLock<Core> = OnceLock::new();
 
 /// Opens the player over the app, and follows it until it closes.
 pub fn play(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize) {
     let (tx, rx) = mpsc::unbounded();
     *PLAYER_EVENTS.lock().unwrap() = Some(tx);
+    CORE.get_or_init(|| core.clone());
     // Not GPUI's threads: those sleep while another activity is in front.
     std::thread::spawn(move || {
-        if let Err(error) = tell(PLAYER, "open", &json!({ "title": work.title }).to_string()) {
+        let number = |key: &str| core.store.setting(key).and_then(|text| text.parse::<f64>().ok()).unwrap_or(1.);
+        let about = json!({
+            "title": work.title,
+            "accent": accent(&work),
+            "speed": number("player.speed"),
+            "subtitleSize": number("player.subtitle-size"),
+            "goesOn": core.store.setting("player.next").as_deref() != Some("0"),
+            "skips": core.store.setting("player.skip").unwrap_or("button".into()),
+        });
+        if let Err(error) = tell(PLAYER, "open", &about.to_string()) {
             return log::error!("the player did not open: {error}");
         }
         block_on(follow(core, work, entries, ix, rx));
     });
 }
+
+fn accent(work: &Work) -> String {
+    let color = gpui::Rgba::from(Palette::new(tint(work).unwrap_or(VERMILION)).accent);
+    let byte = |v: f32| (v * 255.).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", byte(color.r), byte(color.g), byte(color.b))
+}
+
+/// An episode that can play, and what else there is of it.
+struct Opened {
+    stream: Stream,
+    server: usize,
+    videos: Vec<Video>,
+    at: usize,
+    video: Video,
+}
+
+type Opening = Pin<Box<dyn Future<Output = Result<Opened>>>>;
 
 async fn follow(
     core: Core,
@@ -87,21 +128,32 @@ async fn follow(
             "next": neighbour(&entries, ix, true).is_some(),
         });
         tell(PLAYER, "prepare", &about.to_string()).ok();
+        find_parts(&core, &work, entry);
 
-        let mut stream: Option<(Stream, Vec<Video>, usize)> = None;
+        let mut opened: Option<Opened> = None;
         let kept = downloads::video(&core, &work, entry);
         if let Some(video) = &kept {
             tell(PLAYER, "play", &json!(video).to_string()).ok();
         }
-        let mut opening = kept.is_none().then(|| Box::pin(open(core.clone(), work.clone(), entry.clone())));
+        let mut opening: Option<Opening> = match kept {
+            Some(_) => None,
+            None => Some(Box::pin(open(core.clone(), work.clone(), entry.clone()))),
+        };
         let mut done = false;
         // Until another episode is asked for.
         let other = loop {
             let event = match opening.take() {
                 Some(task) => match futures::future::select(task, events.next()).await {
-                    Either::Left((Ok((found, videos, at, video)), _)) => {
-                        stream = Some((found, videos, at));
-                        tell(PLAYER, "play", &json!(video).to_string()).ok();
+                    Either::Left((Ok(found), _)) => {
+                        let choices = json!({
+                            "servers": found.stream.hosters.iter().map(|server| &server.name).collect::<Vec<_>>(),
+                            "server": found.server,
+                            "videos": found.videos.iter().map(|video| &video.title).collect::<Vec<_>>(),
+                            "video": found.at,
+                        });
+                        tell(PLAYER, "choices", &choices.to_string()).ok();
+                        tell(PLAYER, "play", &json!(found.video).to_string()).ok();
+                        opened = Some(found);
                         continue;
                     }
                     Either::Left((Err(error), _)) => {
@@ -131,18 +183,31 @@ async fn follow(
                 }
                 Some(Event::At { .. }) => {}
                 // Sources often list several copies of an episode, not all of them alive.
-                Some(Event::Failed(error)) => match &mut stream {
-                    Some((stream, videos, at)) if *at + 1 < videos.len() => {
-                        *at += 1;
-                        match stream.resolve(&videos[*at]).await {
-                            Ok(video) => tell(PLAYER, "play", &json!(video).to_string()).ok(),
-                            Err(error) => tell(PLAYER, "fail", &error.to_string()).ok(),
-                        };
+                Some(Event::Failed(error)) => match opened.take() {
+                    Some(now) if now.at + 1 < now.videos.len() => {
+                        opening = Some(Box::pin(pick(now.stream, now.server, now.videos, now.at + 1)));
                     }
-                    _ => {
+                    now => {
+                        opened = now;
                         tell(PLAYER, "fail", &error).ok();
                     }
                 },
+                Some(Event::Server(server)) => {
+                    if let Some(now) = &opened {
+                        tell(PLAYER, "wait", "").ok();
+                        opening = Some(Box::pin(change(now.stream.clone(), server)));
+                    }
+                }
+                Some(Event::Video(at)) => {
+                    if let Some(now) = &opened {
+                        tell(PLAYER, "wait", "").ok();
+                        opening = Some(Box::pin(pick(now.stream.clone(), now.server, now.videos.clone(), at)));
+                    }
+                }
+                Some(Event::Parts(key, parts)) if key == entry.key() => {
+                    tell(PLAYER, "parts", &json!({ "timestamps": parts }).to_string()).ok();
+                }
+                Some(Event::Parts(..)) => {}
                 Some(direction @ (Event::Next | Event::Previous)) => {
                     if let Some(other) = neighbour(&entries, ix, matches!(direction, Event::Next)) {
                         break Some(other);
@@ -159,12 +224,40 @@ async fn follow(
     }
 }
 
-async fn open(core: Core, work: Work, entry: Entry) -> Result<(Stream, Vec<Video>, usize, Video)> {
-    let stream = Stream::open(core, &work, &entry).await?;
-    let (_, videos) = stream.first().await?;
-    let at = preferred(&videos);
-    let video = stream.resolve(&videos[at]).await?;
-    Ok((stream, videos, at, video))
+/// Looks up the opening and the ending beside the video, which does not wait for them.
+fn find_parts(core: &Core, work: &Work, entry: &Entry) {
+    let (core, work, entry) = (core.clone(), work.clone(), entry.clone());
+    std::thread::spawn(move || {
+        let parts = video::parts(&core, &work, &entry);
+        if let Some(events) = PLAYER_EVENTS.lock().unwrap().as_ref()
+            && !parts.is_empty()
+        {
+            events.unbounded_send(Event::Parts(entry.key(), parts)).ok();
+        }
+    });
+}
+
+async fn open(core: Core, work: Work, entry: Entry) -> Result<Opened> {
+    let ask = async |work: &Work, entry: &Entry| {
+        let stream = Stream::open(core.clone(), work, entry).await?;
+        let (server, videos) = stream.first().await?;
+        let at = preferred(&core, &videos);
+        pick(stream, server, videos, at).await
+    };
+    from_any(&core, &work, &entry, ask).await
+}
+
+async fn change(stream: Stream, server: usize) -> Result<Opened> {
+    let hoster = stream.hosters.get(server).context("This server is gone.")?;
+    let videos = stream.videos(hoster).await?;
+    let at = preferred(&stream.core, &videos);
+    pick(stream, server, videos, at).await
+}
+
+async fn pick(stream: Stream, server: usize, videos: Vec<Video>, at: usize) -> Result<Opened> {
+    let video = videos.get(at).context("The source has no video for this episode.")?;
+    let video = stream.resolve(video).await?;
+    Ok(Opened { stream, server, videos, at, video })
 }
 
 /// Shows a notification of the system's own.
@@ -230,6 +323,15 @@ pub extern "system" fn Java_io_github_spreadsheets600_komado_PlayerActivity_even
     let event = match name.to_string().as_str() {
         "at" => Event::At { position, duration },
         "failed" => Event::Failed(text.to_string()),
+        "server" => Event::Server(position as usize),
+        "video" => Event::Video(position as usize),
+        "setting" => {
+            let (name, core) = (text.to_string(), CORE.get());
+            if let Some(core) = core.filter(|_| ["player.speed", "player.subtitle-size"].contains(&name.as_str())) {
+                core.store.set_setting(&name, &position.to_string()).ok();
+            }
+            return;
+        }
         "next" => Event::Next,
         "previous" => Event::Previous,
         _ => Event::Closed,

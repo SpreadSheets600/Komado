@@ -406,6 +406,20 @@ pub fn details(core: &Core, id: i64) -> Result<Details> {
     })
 }
 
+/// The title's number on MyAnimeList, which AniSkip and others go by.
+pub fn mal_id(core: &Core, work: &Work) -> Result<i64> {
+    let id = work.anilist.ok_or_else(|| anyhow!("This title is not on AniList."))?;
+    let key = format!("mal:{id}");
+    if let Some((found, _)) = core.store.cached::<i64>(&key) {
+        return Ok(found);
+    }
+    let body = json!({ "query": "query ($id: Int) { Media(id: $id) { idMal } }", "variables": { "id": id } });
+    let answer: Value = core.http.post(API).send_json(&body)?.body_mut().read_json()?;
+    let found = answer["data"]["Media"]["idMal"].as_i64().ok_or_else(|| anyhow!("It is not on MyAnimeList."))?;
+    core.store.cache(&key, &found)?;
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

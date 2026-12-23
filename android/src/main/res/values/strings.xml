@@ -4,4 +4,14 @@
     <string name="back">Back</string>
     <string name="downloads">Downloads</string>
     <string name="library">Library</string>
+    <string name="lock">Lock the controls</string>
+    <string name="unlock">Unlock the controls</string>
+    <string name="next">Next episode</string>
+    <string name="picture_in_picture">Picture in picture</string>
+    <string name="play">Play or pause</string>
+    <string name="previous">Previous episode</string>
+    <string name="settings">Quality, subtitles and speed</string>
+    <string name="size">Size of the picture</string>
+    <string name="sooner">Back 10 seconds</string>
+    <string name="later">Forward 10 seconds</string>
 </resources>

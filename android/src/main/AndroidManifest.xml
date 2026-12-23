@@ -42,7 +42,8 @@
             android:name="io.github.spreadsheets600.komado.PlayerActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|mcc|mnc|locale|layoutDirection|fontScale|fontWeightAdjustment|colorMode|touchscreen|grammaticalGender"
             android:exported="false"
-            android:screenOrientation="sensorLandscape" />
+            android:screenOrientation="sensorLandscape"
+            android:supportsPictureInPicture="true" />
 
         <service
             android:name="io.github.spreadsheets600.komado.DownloadService"

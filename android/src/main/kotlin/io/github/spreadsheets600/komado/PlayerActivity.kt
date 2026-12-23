@@ -1,118 +1,219 @@
 package io.github.spreadsheets600.komado
 
 import android.app.Activity
+import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import android.util.Rational
+import android.view.GestureDetector
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.HorizontalScrollView
+import android.widget.ImageButton
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.C
-import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
+import androidx.media3.ui.TimeBar
+import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Plays one episode at a time. src/android.rs decides which, and hears how far it got. */
 @OptIn(UnstableApi::class)
 class PlayerActivity : Activity() {
     private lateinit var player: ExoPlayer
     private lateinit var view: PlayerView
+    private lateinit var controls: View
     private lateinit var episode: TextView
     private lateinit var message: TextView
+    private lateinit var hint: TextView
+    private lateinit var position: TextView
+    private lateinit var duration: TextView
+    private lateinit var bar: DefaultTimeBar
+    private lateinit var playButton: ImageButton
     private lateinit var skip: Button
+    private lateinit var unlock: View
+    private lateinit var sheet: View
+    private lateinit var choices: LinearLayout
     private lateinit var busy: ProgressBar
+
+    private var accent = 0
     private var start = 0L
     private var hasPrevious = false
     private var hasNext = false
+    private var speed = 1f
+    private var subtitleSize = 1f
+    private var goesOn = true
+    private var skips = "button"
     private var parts = listOf<Part>()
+    private var servers = Choice()
+    private var videos = Choice()
 
-    private class Part(val start: Long, val end: Long, val label: String)
+    private class Part(val start: Long, val end: Long, val label: String, var skipped: Boolean = false)
+
+    private class Choice(val names: List<String> = emptyList(), val on: Int = 0)
+
+    private var shown = true
+    private var locked = false
+    private var scrubbing = false
 
     private val clock = Handler(Looper.getMainLooper())
     private var ticks = 0
     private val tick = object : Runnable {
         override fun run() {
             showSkip()
+            showTime()
             if (ticks++ % 10 == 0 && player.isPlaying) report("at")
             clock.postDelayed(this, 500)
         }
     }
+    private val hide = Runnable { if (player.isPlaying && sheet.visibility != View.VISIBLE) show(false) }
+    private val quiet = Runnable { hint.visibility = View.GONE }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.player)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.setDecorFitsSystemWindowsCompat()
+        if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
+        hideSystemBars()
+
+        val about = JSONObject(intent.getStringExtra("about") ?: "{}")
+        accent = runCatching { Color.parseColor(about.optString("accent")) }.getOrDefault(getColor(R.color.accent))
+        speed = about.optDouble("speed", 1.0).toFloat()
+        subtitleSize = about.optDouble("subtitleSize", 1.0).toFloat()
+        goesOn = about.optBoolean("goesOn", true)
+        skips = about.optString("skips", "button")
 
         view = findViewById(R.id.player)
+        controls = findViewById(R.id.controls)
         episode = findViewById(R.id.episode)
         message = findViewById(R.id.message)
+        hint = findViewById(R.id.hint)
+        position = findViewById(R.id.position)
+        duration = findViewById(R.id.duration)
+        bar = findViewById(R.id.bar)
+        playButton = findViewById(R.id.play)
         skip = findViewById(R.id.skip)
+        unlock = findViewById(R.id.unlock)
+        sheet = findViewById(R.id.sheet)
+        choices = findViewById(R.id.choices)
         busy = findViewById(R.id.busy)
-        findViewById<TextView>(R.id.series).text = intent.getStringExtra("title")
-        findViewById<View>(R.id.back).setOnClickListener { finish() }
+        findViewById<TextView>(R.id.series).text = about.optString("title")
+
+        skip.backgroundTintList = ColorStateList.valueOf(accent)
+        busy.indeterminateTintList = ColorStateList.valueOf(accent)
+        bar.setPlayedColor(accent)
+        bar.setScrubberColor(accent)
 
         player = ExoPlayer.Builder(this).setHandleAudioBecomingNoisy(true).build()
-        player.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                busy.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
-                if (state == Player.STATE_ENDED) {
-                    report("at")
-                    if (hasNext) event("next", "", 0.0, 0.0) else finish()
-                }
+        player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
+        player.setPlaybackSpeed(speed)
+        player.addListener(listener)
+        view.player = player
+        view.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleSize)
+
+        press(R.id.back) { finish() }
+        press(R.id.play) { togglePlaying() }
+        press(R.id.sooner) { jump(-10) }
+        press(R.id.later) { jump(10) }
+        press(R.id.previous) { event("previous", "", 0.0, 0.0) }
+        press(R.id.next) { event("next", "", 0.0, 0.0) }
+        press(R.id.size) { changeSize() }
+        press(R.id.lock) { lock(true) }
+        press(R.id.unlock) { lock(false) }
+        press(R.id.settings) { openSheet(true) }
+        press(R.id.pip) { enterPictureInPicture() }
+        val small = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        if (!small) findViewById<View>(R.id.pip).visibility = View.GONE
+        bar.addListener(object : TimeBar.OnScrubListener {
+            override fun onScrubStart(timeBar: TimeBar, position: Long) {
+                scrubbing = true
+                clock.removeCallbacks(hide)
             }
 
-            override fun onPlayerError(error: PlaybackException) {
-                start = maxOf(start, player.currentPosition)
-                event("failed", error.message ?: error.errorCodeName, 0.0, 0.0)
+            override fun onScrubMove(timeBar: TimeBar, position: Long) = say(time(position), 0)
+
+            override fun onScrubStop(timeBar: TimeBar, position: Long, canceled: Boolean) {
+                scrubbing = false
+                if (!canceled) player.seekTo(position)
+                show(true)
             }
         })
-        view.player = Neighbours(player)
-        view.setShowSubtitleButton(true)
-        view.setControllerVisibilityListener(
-            PlayerView.ControllerVisibilityListener { visible ->
-                findViewById<View>(R.id.header).visibility = visible
-                hideSystemBars()
-            },
-        )
+        listenForTouches()
+
         current = this
         while (waiting.isNotEmpty()) waiting.removeFirst().let { (method, text) -> receive(method, text) }
         clock.post(tick)
+        show(true)
     }
 
-    /** The next and previous buttons, which lead to other episodes and not to a playlist. */
-    private inner class Neighbours(player: Player) : ForwardingPlayer(player) {
-        override fun getAvailableCommands(): Player.Commands =
-            super.getAvailableCommands().buildUpon()
-                .addIf(Player.COMMAND_SEEK_TO_NEXT, hasNext)
-                .addIf(Player.COMMAND_SEEK_TO_PREVIOUS, hasPrevious)
-                .build()
+    private val listener = object : Player.Listener {
+        override fun onPlaybackStateChanged(state: Int) {
+            busy.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+            if (state != Player.STATE_ENDED) return
+            report("at")
+            when {
+                hasNext && goesOn -> event("next", "", 0.0, 0.0)
+                hasNext -> show(true)
+                else -> finish()
+            }
+        }
 
-        override fun isCommandAvailable(command: Int) = availableCommands.contains(command)
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            playButton.setImageResource(if (isPlaying) R.drawable.pause else R.drawable.play)
+            if (isPlaying) hideSoon() else if (!locked) show(true)
+        }
 
-        override fun seekToNext() = event("next", "", 0.0, 0.0)
+        override fun onPlayerError(error: PlaybackException) {
+            start = maxOf(start, player.currentPosition)
+            event("failed", error.message ?: error.errorCodeName, 0.0, 0.0)
+        }
 
-        override fun seekToPrevious() = if (hasPrevious) event("previous", "", 0.0, 0.0) else super.seekToPrevious()
+        override fun onTracksChanged(tracks: Tracks) {
+            if (sheet.visibility == View.VISIBLE) fillSheet()
+        }
     }
+
+    // What src/android.rs says
 
     private fun receive(method: String, text: String) {
         when (method) {
@@ -125,15 +226,34 @@ class PlayerActivity : Activity() {
                 start = (about.getDouble("start") * 1000).toLong()
                 hasPrevious = about.getBoolean("previous")
                 hasNext = about.getBoolean("next")
+                findViewById<View>(R.id.previous).visibility = if (hasPrevious) View.VISIBLE else View.INVISIBLE
+                findViewById<View>(R.id.next).visibility = if (hasNext) View.VISIBLE else View.INVISIBLE
                 parts = emptyList()
+                servers = Choice()
+                videos = Choice()
                 message.visibility = View.GONE
                 busy.visibility = View.VISIBLE
             }
             "play" -> play(JSONObject(text))
+            "choices" -> {
+                val about = JSONObject(text)
+                servers = Choice(about.getJSONArray("servers").strings(), about.getInt("server"))
+                videos = Choice(about.getJSONArray("videos").strings(), about.getInt("video"))
+                if (sheet.visibility == View.VISIBLE) fillSheet()
+            }
+            "parts" -> readParts(JSONObject(text))
+            // Another copy of the same episode is on its way.
+            "wait" -> {
+                start = maxOf(start, player.currentPosition)
+                player.stop()
+                message.visibility = View.GONE
+                busy.visibility = View.VISIBLE
+            }
             "fail" -> {
                 busy.visibility = View.GONE
                 message.text = text
                 message.visibility = View.VISIBLE
+                show(true)
             }
         }
     }
@@ -166,12 +286,18 @@ class PlayerActivity : Activity() {
         val audio = video.list("audio") { sources.createMediaSource(MediaItem.fromUri(it.getString("url"))) }
         val main = sources.createMediaSource(item.build())
         player.setMediaSource(if (audio.isEmpty()) main else MergingMediaSource(main, *audio.toTypedArray()), start)
-        parts = video.list("timestamps") {
-            Part((it.getDouble("start") * 1000).toLong(), (it.getDouble("end") * 1000).toLong(), skipLabel(it.optString("type")))
-        }.filter { it.label.isNotEmpty() }
+        readParts(video)
         message.visibility = View.GONE
         player.prepare()
         player.play()
+    }
+
+    private fun readParts(from: JSONObject) {
+        val found = from.list("timestamps") {
+            val label = skipLabel(it.optString("type"))
+            Part((it.getDouble("start") * 1000).toLong(), (it.getDouble("end") * 1000).toLong(), label)
+        }
+        if (found.isNotEmpty()) parts = found.filter { it.label.isNotEmpty() }
     }
 
     private fun subtitleType(address: Uri): String {
@@ -191,13 +317,371 @@ class PlayerActivity : Activity() {
         else -> ""
     }
 
+    // Controls
+
+    private fun press(id: Int, act: () -> Unit) = findViewById<View>(id).setOnClickListener {
+        act()
+        hideSoon()
+    }
+
+    private fun show(on: Boolean) {
+        shown = on
+        val target = if (locked) unlock else controls
+        target.animate().cancel()
+        if (on) target.visibility = View.VISIBLE
+        target.animate().alpha(if (on) 1f else 0f).setDuration(180).withEndAction {
+            if (!shown) target.visibility = View.GONE
+        }
+        if (!on) hideSystemBars() else hideSoon()
+    }
+
+    private fun hideSoon() {
+        clock.removeCallbacks(hide)
+        clock.postDelayed(hide, 3500)
+    }
+
+    private fun lock(on: Boolean) {
+        show(false)
+        locked = on
+        show(true)
+    }
+
+    private fun togglePlaying() {
+        if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
+        if (player.isPlaying) player.pause() else player.play()
+    }
+
+    private fun jump(seconds: Int) {
+        val end = if (player.duration == C.TIME_UNSET) Long.MAX_VALUE else player.duration
+        player.seekTo((player.currentPosition + seconds * 1000L).coerceIn(0, end))
+        showTime()
+    }
+
+    private fun changeSize() {
+        val (mode, name) = when (view.resizeMode) {
+            AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Fills the screen"
+            AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL to "Stretched"
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT to "The whole picture"
+        }
+        view.resizeMode = mode
+        say(name, 0)
+    }
+
+    private fun say(text: String, picture: Int) {
+        hint.text = text
+        hint.setCompoundDrawablesRelativeWithIntrinsicBounds(picture, 0, 0, 0)
+        hint.visibility = View.VISIBLE
+        clock.removeCallbacks(quiet)
+        clock.postDelayed(quiet, 900)
+    }
+
+    private fun showTime() {
+        val total = if (player.duration == C.TIME_UNSET) 0 else player.duration
+        if (!scrubbing) bar.setPosition(player.currentPosition)
+        bar.setDuration(total)
+        bar.setBufferedPosition(player.bufferedPosition)
+        position.text = time(player.currentPosition)
+        duration.text = time(total)
+    }
+
+    private fun time(ms: Long): String {
+        val seconds = ms / 1000
+        val (h, m, s) = Triple(seconds / 3600, seconds / 60 % 60, seconds % 60)
+        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+    }
+
     private fun showSkip() {
         val at = player.currentPosition
         val part = parts.firstOrNull { at >= it.start && at < it.end - 1000 }
-        skip.visibility = if (part == null) View.GONE else View.VISIBLE
-        if (part == null) return
-        skip.text = part.label
-        skip.setOnClickListener { player.seekTo(part.end) }
+        val left = player.duration - at
+        when {
+            part != null && skips == "auto" && !part.skipped -> {
+                part.skipped = true
+                player.seekTo(part.end)
+                say(part.label.replace("Skip", "Skipped"), 0)
+            }
+            part != null && skips != "off" -> offer(part.label) { player.seekTo(part.end) }
+            // The last of the credits.
+            hasNext && player.duration > 300_000 && left < 45_000 ->
+                offer(getString(R.string.next)) { event("next", "", 0.0, 0.0) }
+            else -> skip.visibility = View.GONE
+        }
+        if (isInPictureInPictureMode || locked) skip.visibility = View.GONE
+    }
+
+    private fun offer(label: String, act: () -> Unit) {
+        skip.text = label
+        skip.setOnClickListener { act() }
+        skip.visibility = View.VISIBLE
+    }
+
+    // Touch
+
+    private fun listenForTouches() {
+        val touch = findViewById<View>(R.id.touch)
+        val sound = getSystemService(AudioManager::class.java)
+        val loudest = sound.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        var kind = ""
+        var level = 0f
+        var from = 0L
+        val taps = GestureDetector(
+            this,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(event: MotionEvent): Boolean {
+                    kind = ""
+                    return true
+                }
+
+                override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
+                    if (sheet.visibility == View.VISIBLE) openSheet(false) else show(!shown)
+                    return true
+                }
+
+                override fun onDoubleTap(event: MotionEvent): Boolean {
+                    if (locked) return true
+                    val side = event.x / touch.width
+                    when {
+                        side < 0.35f -> {
+                            jump(-10)
+                            say("10 s", R.drawable.rewind)
+                        }
+                        side > 0.65f -> {
+                            jump(10)
+                            say("10 s", R.drawable.fast_forward)
+                        }
+                        else -> togglePlaying()
+                    }
+                    return true
+                }
+
+                override fun onLongPress(event: MotionEvent) {
+                    if (locked || !player.isPlaying) return
+                    kind = "fast"
+                    player.setPlaybackSpeed(2f)
+                    say("2× while you hold", R.drawable.fast_forward)
+                }
+
+                override fun onScroll(down: MotionEvent?, now: MotionEvent, dx: Float, dy: Float): Boolean {
+                    if (locked || down == null || now.pointerCount > 1 || kind == "fast") return true
+                    // The edges belong to the system's own gestures.
+                    val edge = 32 * resources.displayMetrics.density
+                    if (down.y < edge || down.y > touch.height - edge) return true
+                    val (x, y) = now.x - down.x to down.y - now.y
+                    if (kind == "") {
+                        kind = if (abs(x) > abs(y)) "seek" else if (down.x < touch.width / 2) "light" else "sound"
+                        from = player.currentPosition
+                        level = if (kind == "light") brightness() else sound.getStreamVolume(AudioManager.STREAM_MUSIC) / loudest.toFloat()
+                    }
+                    val moved = (level + y / touch.height * 1.3f).coerceIn(0f, 1f)
+                    when (kind) {
+                        // The whole width is a minute and a half.
+                        "seek" -> say(time(target(from, x / touch.width)), 0)
+                        "light" -> {
+                            window.attributes = window.attributes.apply { screenBrightness = moved.coerceAtLeast(0.01f) }
+                            say("${(moved * 100).roundToInt()}%", R.drawable.sun)
+                        }
+                        "sound" -> {
+                            sound.setStreamVolume(AudioManager.STREAM_MUSIC, (moved * loudest).roundToInt(), 0)
+                            say("${(moved * 100).roundToInt()}%", R.drawable.volume_2)
+                        }
+                    }
+                    return true
+                }
+            },
+        )
+        val pinch = ScaleGestureDetector(
+            this,
+            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScaleEnd(detector: ScaleGestureDetector) = Unit
+
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    if (locked || abs(detector.scaleFactor - 1) < 0.08f) return false
+                    val larger = detector.scaleFactor > 1
+                    view.resizeMode =
+                        if (larger) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    say(if (larger) "Fills the screen" else "The whole picture", 0)
+                    return true
+                }
+            },
+        )
+        touch.setOnTouchListener { it, event ->
+            pinch.onTouchEvent(event)
+            taps.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                if (kind == "seek") {
+                    seekTo?.let(player::seekTo)
+                } else if (kind == "fast") {
+                    player.setPlaybackSpeed(speed)
+                }
+                it.performClick()
+            }
+            if (event.actionMasked == MotionEvent.ACTION_CANCEL && kind == "fast") player.setPlaybackSpeed(speed)
+            if (event.actionMasked != MotionEvent.ACTION_MOVE) seekTo = null
+            true
+        }
+    }
+
+    /** Where a swipe that is going on would lead. */
+    private var seekTo: Long? = null
+
+    private fun target(from: Long, part: Float): Long {
+        val end = if (player.duration == C.TIME_UNSET) from else player.duration
+        return (from + (part * 90_000).toLong()).coerceIn(0, end).also { seekTo = it }
+    }
+
+    private fun brightness(): Float {
+        val own = window.attributes.screenBrightness
+        if (own >= 0) return own
+        return Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
+    }
+
+    /** Remotes and keyboards. */
+    override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+        when (code) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> togglePlaying()
+            KeyEvent.KEYCODE_MEDIA_PLAY -> player.play()
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> player.pause()
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> jump(10)
+            KeyEvent.KEYCODE_MEDIA_REWIND -> jump(-10)
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
+                if (shown) return super.onKeyDown(code, event)
+                show(true)
+                playButton.requestFocus()
+            }
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (shown) return super.onKeyDown(code, event)
+                jump(if (code == KeyEvent.KEYCODE_DPAD_LEFT) -10 else 10)
+                say(time(player.currentPosition), 0)
+            }
+            else -> return super.onKeyDown(code, event)
+        }
+        return true
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        when {
+            sheet.visibility == View.VISIBLE -> openSheet(false)
+            locked -> show(true)
+            else -> @Suppress("DEPRECATION") super.onBackPressed()
+        }
+    }
+
+    // The sheet of choices
+
+    private fun openSheet(open: Boolean) {
+        if (open) {
+            fillSheet()
+            sheet.translationX = 60 * resources.displayMetrics.density
+            sheet.alpha = 0f
+            sheet.visibility = View.VISIBLE
+            sheet.animate().alpha(1f).translationX(0f).setDuration(200)
+            show(false)
+        } else {
+            sheet.visibility = View.GONE
+        }
+    }
+
+    private fun fillSheet() {
+        choices.removeAllViews()
+        group("Server", servers.names, servers.on) { event("server", "", it.toDouble(), 0.0) }
+        group("Quality", videos.names, videos.on) { event("video", "", it.toDouble(), 0.0) }
+        tracks("Audio", C.TRACK_TYPE_AUDIO, false)
+        tracks("Subtitles", C.TRACK_TYPE_TEXT, true)
+        val sizes = listOf(0.75f, 1f, 1.3f, 1.7f)
+        group("Subtitle size", listOf("Small", "Normal", "Large", "Huge"), sizes.indexOf(subtitleSize)) {
+            subtitleSize = sizes[it]
+            view.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleSize)
+            event("setting", "player.subtitle-size", subtitleSize.toDouble(), 0.0)
+            fillSheet()
+        }
+        val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+        group("Speed", speeds.map { "${it.toString().removeSuffix(".0")}×" }, speeds.indexOf(speed)) {
+            speed = speeds[it]
+            player.setPlaybackSpeed(speed)
+            event("setting", "player.speed", speed.toDouble(), 0.0)
+            fillSheet()
+        }
+    }
+
+    private fun tracks(title: String, type: Int, canBeOff: Boolean) {
+        val groups = player.currentTracks.groups.filter { it.type == type }
+        val all = groups.flatMap { group -> (0 until group.length).filter(group::isTrackSupported).map { group to it } }
+        if (all.size + (if (canBeOff && all.isNotEmpty()) 1 else 0) < 2) return
+        val names = all.mapIndexed { at, (group, track) ->
+            val format = group.getTrackFormat(track)
+            format.label ?: format.language?.let { java.util.Locale.forLanguageTag(it).displayLanguage } ?: "${title.removeSuffix("s")} ${at + 1}"
+        }
+        val on = all.indexOfFirst { (group, track) -> group.isTrackSelected(track) }
+        val off = if (canBeOff) 1 else 0
+        group(title, (if (canBeOff) listOf("Off") else emptyList()) + names, on + off) { picked ->
+            val choice = player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(type)
+                .setTrackTypeDisabled(type, canBeOff && picked == 0)
+            all.getOrNull(picked - off)?.let { (group, track) ->
+                choice.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, track))
+            }
+            player.trackSelectionParameters = choice.build()
+        }
+    }
+
+    private fun group(title: String, names: List<String>, on: Int, pick: (Int) -> Unit) {
+        if (names.size < 2) return
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).roundToInt()
+        choices.addView(
+            TextView(this).apply {
+                text = title
+                textSize = 13f
+                setTextColor(getColor(R.color.muted))
+                setPadding(dp(22), dp(10), dp(22), dp(8))
+            },
+        )
+        val row = LinearLayout(this).apply { setPadding(dp(18), 0, dp(18), dp(8)) }
+        var chosen: View? = null
+        names.forEachIndexed { at, name ->
+            val chip = TextView(this).apply {
+                text = name.ifBlank { "Option ${at + 1}" }
+                textSize = 14f
+                typeface = Typeface.DEFAULT_BOLD
+                isClickable = true
+                isFocusable = true
+                isSelected = at == on
+                setTextColor(getColor(if (at == on) R.color.background else R.color.text))
+                setBackgroundResource(R.drawable.round)
+                if (at == on) backgroundTintList = ColorStateList.valueOf(accent)
+                setPadding(dp(16), dp(9), dp(16), dp(9))
+                setOnClickListener { pick(at) }
+            }
+            if (at == on) chosen = chip
+            row.addView(
+                chip,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { marginEnd = dp(8) },
+            )
+        }
+        val scroller = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }
+        choices.addView(scroller)
+        scroller.post { chosen?.let { scroller.scrollTo((it.left - dp(40)).coerceAtLeast(0), 0) } }
+    }
+
+    // The system
+
+    private fun enterPictureInPicture() {
+        val size = player.videoSize
+        // Android refuses shapes beyond these.
+        val shape = if (size.height > 0) (size.width.toFloat() / size.height).coerceIn(0.42f, 2.38f) else 16f / 9
+        val params = PictureInPictureParams.Builder().setAspectRatio(Rational((shape * 1000).toInt(), 1000)).build()
+        runCatching { enterPictureInPictureMode(params) }
+    }
+
+    override fun onPictureInPictureModeChanged(small: Boolean, config: Configuration) {
+        super.onPictureInPictureModeChanged(small, config)
+        openSheet(false)
+        show(!small)
     }
 
     private fun report(name: String) {
@@ -205,13 +689,15 @@ class PlayerActivity : Activity() {
         event(name, "", player.currentPosition / 1000.0, player.duration / 1000.0)
     }
 
+    private fun JSONArray.strings() = List(length(), ::getString)
+
     private fun <T> JSONObject.list(name: String, read: (JSONObject) -> T): List<T> {
         val all = optJSONArray(name) ?: return emptyList()
         return List(all.length()) { read(all.getJSONObject(it)) }
     }
 
     private fun hideSystemBars() {
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
+        if (Build.VERSION.SDK_INT >= 30) {
             window.insetsController?.run {
                 systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 hide(WindowInsets.Type.systemBars())
@@ -223,11 +709,6 @@ class PlayerActivity : Activity() {
         }
     }
 
-    private fun android.view.Window.setDecorFitsSystemWindowsCompat() {
-        if (android.os.Build.VERSION.SDK_INT >= 30) setDecorFitsSystemWindows(false)
-        hideSystemBars()
-    }
-
     override fun onStop() {
         super.onStop()
         report("at")
@@ -235,9 +716,12 @@ class PlayerActivity : Activity() {
     }
 
     override fun onDestroy() {
-        clock.removeCallbacks(tick)
-        if (current === this) current = null
-        event("closed", "", 0.0, 0.0)
+        clock.removeCallbacksAndMessages(null)
+        // One that another took the place of has nobody listening.
+        if (current === this) {
+            current = null
+            event("closed", "", 0.0, 0.0)
+        }
         player.release()
         super.onDestroy()
     }
@@ -253,8 +737,12 @@ class PlayerActivity : Activity() {
             Handler(Looper.getMainLooper()).post {
                 if (method == "open") {
                     waiting.clear()
-                    val title = JSONObject(text).getString("title")
-                    context.startActivity(Intent(context, PlayerActivity::class.java).putExtra("title", title))
+                    // Still there as a small picture over the others.
+                    current?.let {
+                        current = null
+                        it.finish()
+                    }
+                    context.startActivity(Intent(context, PlayerActivity::class.java).putExtra("about", text))
                 } else {
                     current?.receive(method, text) ?: waiting.addLast(method to text)
                 }

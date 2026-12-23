@@ -157,6 +157,38 @@ impl Render for Settings {
                         cx,
                     ))
                     .child(setting(
+                        "player.quality",
+                        "Picture quality",
+                        "The best one up to this is played first. Fewer lines need less data.",
+                        &[("", "Source's choice"), ("2160", "Best"), ("1080", "1080p"), ("720", "720p"), ("480", "480p")],
+                        "",
+                        cx,
+                    ))
+                    .child(setting(
+                        "player.voice",
+                        "Voices",
+                        "Which kind of episode to start with, for sources that have both.",
+                        &[("", "Source's choice"), ("sub", "Original"), ("dub", "Dubbed")],
+                        "",
+                        cx,
+                    ))
+                    .child(setting(
+                        "player.skip",
+                        "Openings and endings",
+                        "Where they are comes from the source, or from AniSkip.",
+                        &[("button", "Show a button"), ("auto", "Skip them"), ("off", "Leave them")],
+                        "button",
+                        cx,
+                    ))
+                    .child(setting(
+                        "player.next",
+                        "At the end of an episode",
+                        "Whether the next one starts by itself.",
+                        &[("1", "Play the next"), ("0", "Stop")],
+                        "1",
+                        cx,
+                    ))
+                    .child(setting(
                         "updates.every",
                         "Look for new episodes and chapters",
                         "Of the titles in your library, when Komado opens. What is new is listed under Activity.",
