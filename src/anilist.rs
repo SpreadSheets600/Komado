@@ -3,12 +3,17 @@
 use crate::core::Core;
 use crate::model::{Kind, Work};
 use crate::store::now;
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail, ensure};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
-pub const API: &str = "https://graphql.anilist.co";
+const API: &str = "https://graphql.anilist.co";
+const HOUR: i64 = 3600;
 
 const CARD: &str = "fragment card on Media {
     id type format status seasonYear startDate { year } episodes chapters averageScore genres
@@ -24,6 +29,20 @@ pub struct Listing {
     pub kind: Kind,
     /// What its query asks for, besides the kind.
     filter: &'static str,
+}
+
+impl Listing {
+    fn filter(&self) -> String {
+        let (season, year) = season(now());
+        format!("type: {}, {}", media_type(self.kind), self.filter)
+            .replace("$season", season)
+            .replace("$year", &year.to_string())
+    }
+
+    /// How long it stays true, in seconds.
+    fn lasts(&self) -> i64 {
+        if self.filter.contains("TRENDING") { 6 * HOUR } else { 48 * HOUR }
+    }
 }
 
 const fn listing(id: &'static str, title: &'static str, kind: Kind, filter: &'static str) -> Listing {
@@ -294,9 +313,26 @@ pub struct Discover {
     pub airing: Vec<Airing>,
     /// The start of each listing, by its id.
     pub lists: HashMap<String, Vec<Work>>,
+    /// When each was asked for.
+    #[serde(default)]
+    at: HashMap<String, i64>,
 }
 
+const AIRING: &str = "airing";
+
 impl Discover {
+    fn is_old(&self, id: &str, lasts: i64) -> bool {
+        self.at.get(id).is_none_or(|at| now() - at >= lasts)
+    }
+
+    fn airing_is_old(&self) -> bool {
+        self.is_old(AIRING, 2 * HOUR)
+    }
+
+    pub fn is_fresh(&self) -> bool {
+        !self.airing_is_old() && LISTINGS.iter().all(|listing| !self.is_old(listing.id, listing.lasts()))
+    }
+
     pub fn list(&self, listing: &Listing) -> &[Work] {
         self.lists.get(listing.id).map_or(&[], Vec::as_slice)
     }
@@ -315,25 +351,101 @@ pub struct Details {
     pub next: Option<(i64, i64)>,
 }
 
+// Asking
+
+/// AniList answers only so many lists a minute, 30 as this is written. It counts every list a
+/// question names and every title a change saves, so putting them in one question saves nothing.
+struct Budget {
+    limit: u32,
+    spent: VecDeque<(Instant, u32)>,
+    /// AniList said to come back then.
+    closed: Option<Instant>,
+}
+
+static BUDGET: Mutex<Budget> = Mutex::new(Budget { limit: 30, spent: VecDeque::new(), closed: None });
+
+/// What is left alone by questions nobody waits for, so that the screens can still ask.
+pub const SPARE: u32 = 12;
+
+impl Budget {
+    fn used(&self) -> u32 {
+        self.spent.iter().map(|(_, cost)| cost).sum()
+    }
+
+    /// Spends `cost` and returns zero, or how long to wait before trying again.
+    fn spend(&mut self, now: Instant, cost: u32, spare: u32) -> Duration {
+        // A little more than a minute, for the time a question is on its way.
+        const MINUTE: Duration = Duration::from_secs(62);
+        if let Some(until) = self.closed.filter(|until| *until > now) {
+            return until - now;
+        }
+        while self.spent.front().is_some_and(|(at, _)| *at + MINUTE <= now) {
+            self.spent.pop_front();
+        }
+        match self.spent.front() {
+            Some((oldest, _)) if self.used() + cost + spare > self.limit => *oldest + MINUTE - now,
+            _ => {
+                self.spent.push_back((now, cost));
+                Duration::ZERO
+            }
+        }
+    }
+
+    /// Others behind the same address spend from the same.
+    fn learn(&mut self, now: Instant, limit: u32, left: u32) {
+        self.limit = limit;
+        let others = limit.saturating_sub(left).saturating_sub(self.used());
+        if others > 0 {
+            self.spent.push_back((now, others));
+        }
+    }
+}
+
+/// Asks AniList once there is room for it. `cost` is the number of lists in the question or of
+/// titles it saves. Blocks, for up to a few minutes when much is asked at once.
+pub fn ask(core: &Core, token: Option<&str>, cost: u32, spare: u32, body: &Value) -> Result<(u16, Value)> {
+    for _ in 0..3 {
+        loop {
+            let wait = BUDGET.lock().unwrap().spend(Instant::now(), cost, spare);
+            if wait.is_zero() {
+                break;
+            }
+            std::thread::sleep(wait);
+        }
+        let mut request = core.http.post(API).header("Accept", "application/json");
+        if let Some(token) = token {
+            request = request.header("Authorization", format!("Bearer {token}"));
+        }
+        let answer = request.config().http_status_as_error(false).build().send_json(body);
+        let mut answer = answer.map_err(|_| anyhow!("Could not reach AniList. Check your connection."))?;
+        let header = |name: &str| answer.headers().get(name)?.to_str().ok()?.parse::<u32>().ok();
+        let (limit, left, retry) =
+            (header("x-ratelimit-limit"), header("x-ratelimit-remaining"), header("retry-after"));
+        let status = answer.status().as_u16();
+        let mut budget = BUDGET.lock().unwrap();
+        if status == 429 {
+            budget.closed = Some(Instant::now() + Duration::from_secs(retry.unwrap_or(60).clamp(1, 120).into()));
+            continue;
+        }
+        if let (Some(limit), Some(left)) = (limit, left) {
+            budget.learn(Instant::now(), limit, left);
+        }
+        drop(budget);
+        return Ok((status, answer.body_mut().read_json().unwrap_or(Value::Null)));
+    }
+    bail!("AniList is busy. Try again in a minute.")
+}
+
 /// A query that asks for `...card`, with what that is.
 pub fn with_card(query: &str) -> String {
     format!("{query} {CARD}")
 }
 
-fn query(core: &Core, query: &str, variables: Value) -> Result<Value> {
-    let body = json!({ "query": with_card(query), "variables": variables });
-    let mut answer: Value = core
-        .http
-        .post(API)
-        .send_json(&body)
-        .map_err(|error| match error {
-            ureq::Error::StatusCode(429) => anyhow!("AniList is busy. Try again in a minute."),
-            ureq::Error::StatusCode(code) => anyhow!("AniList answered with error {code}."),
-            _ => anyhow!("Could not reach AniList. Check your connection."),
-        })?
-        .body_mut()
-        .read_json()?;
-    Ok(answer["data"].take())
+fn query(core: &Core, cost: u32, query: &str, variables: Value) -> Result<Value> {
+    match ask(core, None, cost, 1, &json!({ "query": with_card(query), "variables": variables }))? {
+        (200, mut answer) => Ok(answer["data"].take()),
+        (status, _) => bail!("AniList answered with error {status}."),
+    }
 }
 
 pub fn works(value: &Value) -> Vec<Work> {
@@ -364,6 +476,7 @@ pub fn airing_day(core: &Core, from: i64) -> Result<Vec<Airing>> {
     };
     let data = query(
         core,
+        2,
         &format!("query ($from: Int, $to: Int) {{ {} {} }}", page("first", 1), page("second", 2)),
         json!({ "from": from - 1, "to": from + 86_400 }),
     )?;
@@ -396,45 +509,44 @@ fn season(at: i64) -> (&'static str, i64) {
     (name, year)
 }
 
-pub fn discover(core: &Core) -> Result<Discover> {
+/// Asks again for what is old in `known`.
+pub fn discover(core: &Core, mut known: Discover) -> Result<Discover> {
     let at = now();
-    let (season, year) = season(at);
-    let lists: String = LISTINGS
+    let old: Vec<&Listing> = LISTINGS.iter().filter(|listing| known.is_old(listing.id, listing.lasts())).collect();
+    let mut parts: Vec<String> = old
         .iter()
         .enumerate()
         .map(|(ix, listing)| {
-            let kind = media_type(listing.kind);
-            format!(
-                "list{ix}: Page(perPage: 24) {{ media(type: {kind}, isAdult: false, {}) {{ ...card }} }}\n",
-                listing.filter
-            )
+            format!("list{ix}: Page(perPage: 24) {{ media(isAdult: false, {}) {{ ...card }} }}", listing.filter())
         })
         .collect();
-    let data = query(
-        core,
-        &format!(
-            "query ($season: MediaSeason, $year: Int, $from: Int, $to: Int) {{
-                airing: Page(perPage: 40) {{ airingSchedules(airingAt_greater: $from, airingAt_lesser: $to, sort: TIME) {{
-                    episode airingAt media {{ ...card isAdult }} }} }}
-                {lists} }}"
-        ),
-        json!({ "season": season, "year": year, "from": at - 3_600, "to": at + 86_400 }),
-    )?;
-    let list = |(ix, listing): (usize, &Listing)| (listing.id.to_owned(), works(&data[format!("list{ix}")]["media"]));
-    Ok(Discover {
-        airing: airings(&data["airing"]["airingSchedules"]).into_iter().take(24).collect(),
-        lists: LISTINGS.iter().enumerate().map(list).collect(),
-    })
+    let airing = known.airing_is_old();
+    if airing {
+        let (from, to) = (at - HOUR, at + 24 * HOUR);
+        parts.push(format!(
+            "airing: Page(perPage: 40) {{
+                airingSchedules(airingAt_greater: {from}, airingAt_lesser: {to}, sort: TIME) {{
+                    episode airingAt media {{ ...card isAdult }} }} }}"
+        ));
+    }
+    if parts.is_empty() {
+        return Ok(known);
+    }
+    let data = query(core, parts.len() as u32, &format!("{{ {} }}", parts.join("\n")), json!({}))?;
+    for (ix, listing) in old.iter().enumerate() {
+        known.lists.insert(listing.id.into(), works(&data[format!("list{ix}")]["media"]));
+        known.at.insert(listing.id.into(), at);
+    }
+    if airing {
+        known.airing = airings(&data[AIRING]["airingSchedules"]).into_iter().take(24).collect();
+        known.at.insert(AIRING.into(), at);
+    }
+    Ok(known)
 }
 
 /// A page of a listing, and whether there are more.
 pub fn browse(core: &Core, listing: &Listing, page: usize) -> Result<(Vec<Work>, bool)> {
-    let (season, year) = season(now());
-    let variables = json!({ "page": page, "season": season, "year": year });
-    // GraphQL refuses variables a query declares and does not use.
-    let seasonal = if listing.filter.contains("$season") { ", $season: MediaSeason, $year: Int" } else { "" };
-    let filter = format!("type: {}, {}", media_type(listing.kind), listing.filter);
-    results(core, &format!("$page: Int{seasonal}"), &filter, variables)
+    results(core, "$page: Int", &listing.filter(), json!({ "page": page }))
 }
 
 /// A page of results, and whether there are more.
@@ -450,27 +562,36 @@ pub fn search(core: &Core, kind: Option<Kind>, text: &str, page: usize) -> Resul
 }
 
 fn results(core: &Core, declared: &str, filter: &str, variables: Value) -> Result<(Vec<Work>, bool)> {
+    let key = format!("list:{filter}:{variables}");
+    if let Some((found, _)) = core.store.cached(&key).filter(|(_, age)| *age < 6 * HOUR) {
+        return Ok(found);
+    }
     let data = query(
         core,
+        1,
         &format!(
             "query ({declared}) {{ Page(page: $page, perPage: 40) {{ pageInfo {{ hasNextPage }}
                 media(isAdult: false, {filter}) {{ ...card }} }} }}"
         ),
         variables,
     )?;
-    Ok((works(&data["Page"]["media"]), data["Page"]["pageInfo"]["hasNextPage"] == true))
+    let found = (works(&data["Page"]["media"]), data["Page"]["pageInfo"]["hasNextPage"] == true);
+    core.store.cache(&key, &found)?;
+    Ok(found)
 }
 
 pub fn details(core: &Core, id: i64) -> Result<Details> {
     let mut data = query(
         core,
-        "query ($id: Int) { Media(id: $id) { ...card streamingEpisodes { title thumbnail }
+        1,
+        "query ($id: Int) { Media(id: $id) { ...card idMal streamingEpisodes { title thumbnail }
             nextAiringEpisode { episode airingAt }
             characters(perPage: 16, sort: [ROLE, RELEVANCE]) { edges { role node { name { full } image { large } } } }
             relations { nodes { ...card } }
             recommendations(perPage: 16, sort: RATING_DESC) { nodes { mediaRecommendation { ...card } } } } }",
         json!({ "id": id }),
     )?;
+    core.store.cache(&mal_key(id), &data["Media"]["idMal"].as_i64())?;
     let media: Media = serde_json::from_value(data["Media"].take())?;
     let stills = media.streaming_episodes.iter().filter_map(|still| {
         // "Episode 12 - The Hero's Party"
@@ -504,30 +625,31 @@ pub fn details(core: &Core, id: i64) -> Result<Details> {
     })
 }
 
+fn mal_key(id: i64) -> String {
+    format!("mal:{id}")
+}
+
 /// The title's number on MyAnimeList, which AniSkip and others go by.
 pub fn mal_id(core: &Core, work: &Work) -> Result<Option<i64>> {
     let Some(id) = work.anilist else { return Ok(None) };
-    let key = format!("mal:{id}");
-    if let Some((found, _)) = core.store.cached::<Option<i64>>(&key) {
+    if let Some((found, _)) = core.store.cached::<Option<i64>>(&mal_key(id)) {
         return Ok(found);
     }
     let body = json!({ "query": "query ($id: Int) { Media(id: $id) { idMal } }", "variables": { "id": id } });
-    let answer: Value = core.http.post(API).send_json(&body)?.body_mut().read_json()?;
+    let (status, answer) = ask(core, None, 1, 1, &body)?;
+    ensure!(status == 200, "AniList answered with error {status}.");
     let found = answer["data"]["Media"]["idMal"].as_i64();
-    core.store.cache(&key, &found)?;
+    core.store.cache(&mal_key(id), &found)?;
     Ok(found)
 }
 
 /// The titles with these numbers on MyAnimeList.
 pub fn by_mal_ids(core: &Core, kind: Kind, ids: &[i64]) -> Result<Vec<(i64, Work)>> {
     let mut out = Vec::new();
-    for (ix, some) in ids.chunks(50).enumerate() {
-        if ix > 0 {
-            // AniList answers 30 questions a minute.
-            std::thread::sleep(std::time::Duration::from_millis(2100));
-        }
+    for some in ids.chunks(50) {
         let data = query(
             core,
+            1,
             "query ($ids: [Int], $type: MediaType) { Page(perPage: 50) {
                 media(idMal_in: $ids, type: $type) { idMal ...card } } }",
             json!({ "ids": some, "type": media_type(kind) }),
@@ -541,6 +663,24 @@ pub fn by_mal_ids(core: &Core, kind: Kind, ids: &[i64]) -> Result<Vec<(i64, Work
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stays_within_the_limit() {
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let mut budget = Budget { limit: 30, spent: VecDeque::new(), closed: None };
+        assert_eq!(budget.spend(start, 12, 1), Duration::ZERO);
+        assert_eq!(budget.spend(after(10), 6, SPARE), Duration::ZERO);
+        assert_eq!(budget.spend(after(10), 1, SPARE), Duration::from_secs(52), "the rest is for the screens");
+        assert_eq!(budget.spend(after(10), 11, 1), Duration::ZERO);
+        assert_eq!(budget.spend(after(20), 1, 1), Duration::from_secs(42), "all of it is spent");
+        assert_eq!(budget.spend(after(62), 11, 1), Duration::ZERO, "the first is a minute ago");
+        budget.learn(after(63), 30, 0);
+        assert_eq!((budget.used(), budget.spent.len()), (30, 4), "someone else spent the last two");
+        budget.closed = Some(after(300));
+        assert_eq!(budget.spend(after(200), 1, 0), Duration::from_secs(100));
+        assert_eq!(budget.spend(after(301), 40, 0), Duration::ZERO, "what never fits is asked anyway");
+    }
 
     #[test]
     fn seasons() {

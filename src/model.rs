@@ -97,6 +97,12 @@ impl Work {
         self.origin.as_ref().or(self.link.as_ref())
     }
 
+    /// AniList says when a title is still running.
+    pub fn has_ended(&self) -> bool {
+        let running = ["Ongoing", "Upcoming", "On hiatus"];
+        self.anilist.is_some() && self.facts.iter().all(|fact| !running.contains(&fact.as_str()))
+    }
+
     /// A title known only by its AniList number, until its page has loaded.
     pub fn unknown(key: String, anilist: i64) -> Self {
         Self {

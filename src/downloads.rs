@@ -79,7 +79,13 @@ impl Queue {
         std::mem::take(&mut self.news.lock().unwrap())
     }
 
-    fn changed(&self) {
+    /// Says something on screen, from any thread.
+    pub fn say(&self, text: String) {
+        self.news.lock().unwrap().push(text);
+        self.changed();
+    }
+
+    pub fn changed(&self) {
         self.version.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -257,7 +263,7 @@ pub fn start(core: &Core) {
                 1 => "Downloads are finished, except 1.".to_owned(),
                 count => format!("Downloads are finished, except {count}."),
             };
-            core.queue.news.lock().unwrap().push(text);
+            core.queue.say(text);
             // One added between the last look and now.
             if core.store.next_download().ok().flatten().is_some() {
                 start(&core);

@@ -91,12 +91,9 @@ pub fn check(by_hand: bool, cx: &mut App) {
     cx.set_global(Updates { done: 0, total, _task: Some(task) });
 }
 
-/// AniList says when a title is still running. One without a list yet is worth a look anyway.
+/// One without a list yet is worth a look anyway.
 fn has_ended(saved: &Saved) -> bool {
-    let running = ["Ongoing", "Upcoming", "On hiatus"];
-    saved.total > 0
-        && saved.work.anilist.is_some()
-        && saved.work.facts.iter().all(|fact| !running.contains(&fact.as_str()))
+    saved.total > 0 && saved.work.has_ended()
 }
 
 /// What is new in the first of a title's sources that answers.

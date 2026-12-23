@@ -1,6 +1,7 @@
 #[cfg(target_os = "android")]
 mod android;
 mod anilist;
+mod anilist_sync;
 mod app;
 mod art;
 mod assets;
@@ -58,6 +59,7 @@ fn start(core: Core, cx: &mut App) {
     follow_downloads(cx);
     let core = Core::get(cx);
     sync::start(core.clone());
+    anilist_sync::start(core.clone());
     std::thread::spawn(move || trackers::deliver(&core));
 }
 

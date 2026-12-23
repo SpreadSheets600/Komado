@@ -1,4 +1,5 @@
 use crate::anilist::{self, Discover, LISTINGS, Listing, listings};
+use crate::anilist_sync;
 use crate::app::{Route, Tab, go};
 use crate::art::{ArtKey, Fit, preload};
 use crate::core::Core;
@@ -13,7 +14,6 @@ use std::time::{Duration, Instant};
 
 const CACHE: &str = "discover-3";
 /// Trending lists move slowly.
-const FRESH: i64 = 30 * 60;
 const HERO_TIME: Duration = Duration::from_secs(9);
 
 /// The listings shown on Home, which has every kind.
@@ -84,14 +84,16 @@ impl Home {
         if self.loading {
             return;
         }
-        let cached = core.store.cached::<Discover>(CACHE);
-        let fresh = cached.as_ref().is_some_and(|(_, age)| *age < FRESH);
-        if self.heroes.is_empty()
-            && let Some((discover, _)) = cached
+        if self.discover.is_fresh() {
+            return;
+        }
+        // Another of these screens may have asked since.
+        if let Some((discover, _)) = core.store.cached::<Discover>(CACHE)
+            && (self.heroes.is_empty() || discover.is_fresh())
         {
             self.show(discover, cx);
         }
-        if !fresh {
+        if !self.discover.is_fresh() {
             self.load(cx);
         }
     }
@@ -100,9 +102,10 @@ impl Home {
         self.loading = true;
         self.error = None;
         let core = Core::get(cx);
+        let known = self.discover.clone();
         cx.spawn(async move |this, cx| {
             let found = blocking::unblock(move || {
-                let found = anilist::discover(&core)?;
+                let found = anilist::discover(&core, known)?;
                 core.store.cache(CACHE, &found)?;
                 anyhow::Ok(found)
             })
@@ -322,6 +325,7 @@ impl Home {
                 if let Err(error) = core.store.set_in_library(known.as_ref().unwrap_or(&work), !saved) {
                     log::error!("saving {}: {error}", work.title);
                 }
+                anilist_sync::soon();
                 cx.notify();
             }))
         };

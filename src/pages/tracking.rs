@@ -1,10 +1,12 @@
 //! Lists on other sites: signing in, and where a title is on each.
 
+use crate::anilist_sync;
 use crate::app::refresh;
 use crate::core::Core;
 use crate::model::{Entry, Work};
 use crate::overlay::{Ask, Item, form, menu, say};
 use crate::pages::settings::Settings;
+use crate::store::now;
 use crate::theme::palette;
 use crate::trackers::{self, Account, Mark, Service, Status, Track, Way};
 use crate::ui::*;
@@ -44,6 +46,10 @@ pub fn accounts(cx: &mut Context<Settings>) -> Div {
             let account = trackers::account(&core, service);
             let who = match &account {
                 Some(account) if account.name.is_empty() => "Connecting".into(),
+                Some(account) if service == Service::AniList => match synced(&core) {
+                    Some(state) => format!("{} · {state}", account.name),
+                    None => format!("Connected as {}", account.name),
+                },
                 Some(account) => format!("Connected as {}", account.name),
                 None if service == Service::MangaUpdates => "Comics only".into(),
                 None => "Not connected".into(),
@@ -99,17 +105,35 @@ pub fn accounts(cx: &mut Context<Settings>) -> Div {
         .children(rows)
 }
 
+/// How the last sync with AniList went.
+fn synced(core: &Core) -> Option<String> {
+    let setting = |key| core.store.setting(key).filter(|text| !text.is_empty());
+    if let Some(error) = setting(anilist_sync::ERROR) {
+        return Some(error);
+    }
+    let at: i64 = setting(anilist_sync::AT)?.parse().ok()?;
+    Some(format!("synced {}", relative_time(at - now())))
+}
+
 fn manage(service: Service, at: Point<Pixels>, window: &Window, cx: &mut App) {
-    menu(service.name(), at, window, cx, move |_| {
+    menu(service.name(), at, window, cx, move |cx| {
         let mut items = Vec::new();
-        if service.gives_lists() {
+        if service == Service::AniList {
+            let keeps = anilist_sync::keeps_library(&Core::get(cx));
+            items.push(Item::new("Sync now", "refresh-cw", move |_, cx| {
+                later(cx, anilist_sync::sync, |(), cx| say("Your library and AniList are alike.", cx));
+            }));
+            items.push(Item::toggle("Keep my library and AniList alike", keeps, move |_, cx| {
+                let value = if keeps { "0" } else { "1" };
+                if let Err(error) = Core::get(cx).store.set_setting(anilist_sync::LIBRARY, value) {
+                    say(error.to_string(), cx);
+                }
+            }));
+        }
+        if service == Service::MyAnimeList {
             items.push(Item::new("Bring in your list", "file-down", move |_, cx| {
                 say(format!("Bringing in your list from {}. This can take a few minutes.", service.name()), cx);
-                later(
-                    cx,
-                    move |core| trackers::bring_in(core, service),
-                    |count, cx| say(format!("{count} titles are now in your library."), cx),
-                );
+                later(cx, trackers::bring_in, |count, cx| say(format!("{count} titles are now in your library."), cx));
             }));
         }
         items.push(Item::new("Disconnect", "log-out", move |_, cx| {
@@ -120,7 +144,12 @@ fn manage(service: Service, at: Point<Pixels>, window: &Window, cx: &mut App) {
 }
 
 fn welcome(service: Service) -> impl FnOnce(Account, &mut App) {
-    move |account, cx| say(format!("Connected to {} as {}.", service.name(), account.name), cx)
+    move |account, cx| {
+        if service == Service::AniList {
+            anilist_sync::soon();
+        }
+        say(format!("Connected to {} as {}.", service.name(), account.name), cx)
+    }
 }
 
 fn connect(service: Service, at: Point<Pixels>, window: &Window, cx: &mut App) {
@@ -139,12 +168,7 @@ fn connect(service: Service, at: Point<Pixels>, window: &Window, cx: &mut App) {
         Way::Token(page) => menu(format!("Connect {}", service.name()), at, window, cx, move |_| {
             vec![
                 Item::new("Make a token on the site", "external-link", move |_, cx| cx.open_url(page)),
-                Item::new("Paste the token", "key", move |window, cx| {
-                    let ask = vec![Ask { secret: true, ..Ask::new("Access token") }];
-                    form("Paste the token", "", ask, "Connect", window, cx, move |texts, _, cx| {
-                        later(cx, move |core| trackers::use_token(core, service, &texts[0]), welcome(service));
-                    });
-                }),
+                paste_token(service),
             ]
         }),
         Way::Browser { secret } => {
@@ -152,7 +176,7 @@ fn connect(service: Service, at: Point<Pixels>, window: &Window, cx: &mut App) {
                 return browse(service, client.into(), String::new(), cx);
             }
             menu(format!("Connect {}", service.name()), at, window, cx, move |_| {
-                vec![
+                let mut items = vec![
                     Item::new("1. Register an app on the site", "external-link", move |_, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(trackers::RETURN.into()));
                         say(format!("The address to give it as redirect URL is copied: {}", trackers::RETURN), cx);
@@ -161,10 +185,23 @@ fn connect(service: Service, at: Point<Pixels>, window: &Window, cx: &mut App) {
                     Item::new("2. Enter its client ID", "key", move |window, cx| {
                         ask_client(service, secret, window, cx)
                     }),
-                ]
+                ];
+                if service == Service::AniList {
+                    items.push(paste_token(service));
+                }
+                items
             });
         }
     }
+}
+
+fn paste_token(service: Service) -> Item {
+    Item::new("Paste a token", "key", move |window, cx| {
+        let ask = vec![Ask { secret: true, ..Ask::new("Access token") }];
+        form("Paste the token", "", ask, "Connect", window, cx, move |texts, _, cx| {
+            later(cx, move |core| trackers::use_token(core, service, texts[0].trim()), welcome(service));
+        });
+    })
 }
 
 /// Sites want every app registered, and builds without a registration of their own use someone's.
@@ -224,7 +261,7 @@ fn unit(work: &Work, mark: &Mark) -> String {
     if mark.total > 0 { format!("{done} of {}", mark.total) } else { done }
 }
 
-/// Reads again where a title is on a site.
+/// Reads again where a title is on a site. AniList's marks come with every sync.
 fn look(work: Work, service: Service, cx: &mut App) {
     later(
         cx,
@@ -232,6 +269,9 @@ fn look(work: Work, service: Service, cx: &mut App) {
             let Some(mut track) = trackers::track(core, service, &work)?.filter(|track| !track.off) else {
                 return Ok(());
             };
+            if service == Service::AniList && track.mark.is_some() {
+                return Ok(());
+            }
             track.mark = trackers::read(core, service, work.kind, &track.id)?;
             core.store.save_track(&work, &track)
         },
@@ -371,7 +411,12 @@ fn put(work: Work, track: Track, mark: Mark, cx: &mut App) {
         cx,
         move |core| {
             trackers::write(core, after.service, work.kind, &after.id, &mark)
-                .inspect_err(|_| drop(core.store.save_track(&work, &before)))
+                .inspect_err(|_| drop(core.store.save_track(&work, &before)))?;
+            let alike = after.service == Service::AniList && anilist_sync::keeps_library(core);
+            if alike && core.store.in_library(&work.key)? {
+                anilist_sync::shelve(core, &work, mark.status)?;
+            }
+            Ok(())
         },
         |(), _| {},
     );

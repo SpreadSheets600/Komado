@@ -1,4 +1,5 @@
 use crate::anilist::{self, Details};
+use crate::anilist_sync;
 use crate::app::{Route, Tab, back, go};
 use crate::art::{self, ArtKey, Fit};
 use crate::core::Core;
@@ -186,7 +187,9 @@ impl TitlePage {
         let key = format!("details-2:{id}");
         if let Some((details, age)) = core.store.cached::<Details>(&key) {
             self.show_details(details, cx);
-            if age < DETAILS_FRESH {
+            // What has ended hardly changes.
+            let fresh = if self.work.has_ended() { 7 * 86_400 } else { DETAILS_FRESH };
+            if age < fresh {
                 return;
             }
         }
@@ -487,6 +490,7 @@ impl TitlePage {
             Ok(()) => self.saved = !self.saved,
             Err(error) => log::error!("saving {}: {error}", self.work.title),
         }
+        anilist_sync::soon();
         cx.notify();
     }
 

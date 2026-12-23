@@ -17,7 +17,7 @@ use std::{
 const MOST: u64 = 256 << 20;
 
 /// Settings that belong to one device, or that nobody else should read.
-const OWN: [&str; 5] = ["account.", "client.", "sync.", "downloads.folder", "updates.at"];
+const OWN: [&str; 6] = ["account.", "anilist.", "client.", "sync.", "downloads.folder", "updates.at"];
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Backup {

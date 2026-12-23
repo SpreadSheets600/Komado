@@ -621,6 +621,12 @@ impl Store {
         Ok(())
     }
 
+    /// Forgets where someone is on a site they left.
+    pub fn forget_marks(&self, service: Service) -> Result<()> {
+        self.db().execute("UPDATE tracks SET mark = NULL WHERE service = ?1", [service.name()])?;
+        Ok(())
+    }
+
     /// A site has to hear that `number` was finished.
     pub fn await_track(&self, work: &Work, service: Service, number: u32) -> Result<()> {
         if self.work(&work.key)?.is_none() {
