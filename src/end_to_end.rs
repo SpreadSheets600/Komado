@@ -209,6 +209,7 @@ fn extensions_give_pages_and_video() {
         let anime = package(&root, "animeapk", "testanime.apk", "com.mediumdev.scancore.testanime", Kind::Anime, &core);
         install(core.clone(), anime).await.unwrap();
 
+        novel(&core).await;
         let (work, chapter) = half_finish(&core, Kind::Manga, "Fixture One", "chapters").await;
         core.store.set_in_library(&work, true).unwrap();
         download(&core, &work, &chapter).await;
@@ -227,7 +228,6 @@ fn extensions_give_pages_and_video() {
         assert_eq!((page.width, page.height), (600, 980));
 
         let (work, episode) = half_finish(&core, Kind::Anime, "Fixture Anime", "episodes").await;
-        novel(&core).await;
         for (kind, title) in [
             (Kind::Manga, "Fixture One"),
             (Kind::Novel, "Fixture Novel"),

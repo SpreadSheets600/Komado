@@ -766,6 +766,7 @@ impl Root {
             .flex()
             .flex_col()
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .bg(colors.surface)
             .border_r_1()
             .border_color(colors.line)

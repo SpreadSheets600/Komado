@@ -182,6 +182,7 @@ impl Render for Health {
                     .flex_col()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
                     .gap(px(14.))
                     .px(px(20.))
                     .pt(px(10.))

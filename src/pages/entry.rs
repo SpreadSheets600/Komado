@@ -651,6 +651,7 @@ impl Render for Editor {
                     .flex_col()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
                     .track_scroll(&self.scroll)
                     .gap(px(20.))
                     .px(px(if wide { 24. } else { 16. }))

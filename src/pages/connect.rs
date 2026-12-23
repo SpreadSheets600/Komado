@@ -290,6 +290,7 @@ impl Render for Connect {
                     .id("steps")
                     .min_h_0()
                     .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
                     .flex()
                     .flex_col()
                     .gap(px(20.))

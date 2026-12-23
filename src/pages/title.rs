@@ -993,15 +993,7 @@ impl TitlePage {
             } else if empty {
                 div().text_color(colors.muted).child("Nothing by that name here.").into_any_element()
             } else {
-                div()
-                    .id("matches")
-                    .flex()
-                    .gap(px(16.))
-                    .p(px(4.))
-                    .overflow_x_scroll()
-                    .restrict_scroll_to_axis()
-                    .children(found)
-                    .into_any_element()
+                div().id("matches").flex().gap(px(16.)).p(px(4.)).map(sideways).children(found).into_any_element()
             })
     }
 

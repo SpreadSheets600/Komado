@@ -206,7 +206,7 @@ impl Surprise {
             .gap(px(12.))
             .child(div().flex().child(kinds))
             // Three rows of them would leave a phone no room for the title.
-            .child(if narrow { genres.overflow_x_scroll() } else { genres.flex_wrap() })
+            .child(if narrow { sideways(genres) } else { genres.flex_wrap() })
     }
 }
 
@@ -262,6 +262,7 @@ impl Render for Surprise {
                     .gap(px(16.))
                     .min_h_0()
                     .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
                     .child(top)
                     .child(self.wishes(narrow, cx).px(side)),
             )

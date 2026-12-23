@@ -100,7 +100,7 @@ impl Render for Welcome {
                     .child(div().absolute().top_0().left_0().bottom_0().w(relative(0.4)).bg(colors.bg))
             })
             .child(
-                div().id("welcome").relative().size_full().overflow_y_scroll().child(
+                div().id("welcome").relative().size_full().overflow_y_scroll().restrict_scroll_to_axis().child(
                     div()
                         .flex()
                         .flex_col()
