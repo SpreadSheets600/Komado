@@ -686,9 +686,13 @@ pub fn card(
         .flex()
         .flex_col()
         .flex_none()
-        .w(width)
+        // A ring would fill what is behind the title.
+        .w(width + px(4.))
+        .m(px(-2.))
+        .border_2()
+        .border_color(transparent_black())
         .rounded(RADIUS)
-        .focus_visible(move |s| s.shadow(vec![ring(own.accent)]))
+        .focus_visible(move |s| s.border_color(own.accent))
         .active(|s| s.opacity(0.8))
         .child(div().w(width).h(width * 1.5).child(cover))
         .child(
