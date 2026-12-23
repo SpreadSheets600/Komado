@@ -185,7 +185,7 @@ private class ScriptPage(
     }
 
     private fun keep(element: Element): Int {
-        elements += element
+        elements.add(element)
         return elements.lastIndex
     }
 
