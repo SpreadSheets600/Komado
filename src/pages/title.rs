@@ -69,7 +69,7 @@ pub struct TitlePage {
     picker: Option<Picker>,
     field: Entity<TextField>,
     list: ListState,
-    shelves: [ScrollHandle; 2],
+    shelves: [ScrollHandle; 3],
     /// Every source the title is known in.
     links: Vec<Link>,
     /// All installed sources were asked for it since the page opened.
@@ -183,7 +183,7 @@ impl TitlePage {
         let Some(id) = self.work.anilist else {
             return self.load_source_details(cx);
         };
-        let key = format!("details:{id}");
+        let key = format!("details-2:{id}");
         if let Some((details, age)) = core.store.cached::<Details>(&key) {
             self.show_details(details, cx);
             if age < DETAILS_FRESH {
@@ -761,9 +761,44 @@ impl TitlePage {
                 let related = works("related", "Related", None, &self.shelves[0], &self.details.related, window, cx);
                 let similar =
                     works("similar", "More like this", None, &self.shelves[1], &self.details.similar, window, cx);
-                div().child(related).child(similar).child(end).into_any_element()
+                div().child(self.cast(window, cx)).child(related).child(similar).child(end).into_any_element()
             }
         }
+    }
+
+    /// The characters, main ones first.
+    fn cast(&self, window: &mut Window, cx: &mut App) -> Div {
+        if self.details.cast.is_empty() {
+            return div();
+        }
+        let colors = palette(cx);
+        let size = px(if compact(window) { 92. } else { 116. });
+        let people = self.details.cast.iter().map(|(name, role, portrait)| {
+            let key = portrait.clone().map(|url| ArtKey::url(url, Fit::Thumb));
+            div()
+                .flex_none()
+                .w(size)
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(div().size(size).child(picture(key.as_ref(), size / 2., colors.raised, window, cx)))
+                .child(
+                    div()
+                        .pt(px(9.))
+                        .w_full()
+                        .text_center()
+                        .text_size(px(13.))
+                        .line_height(px(17.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .line_clamp(2)
+                        .text_ellipsis()
+                        .child(name.clone()),
+                )
+                .child(div().pt(px(2.)).text_size(px(12.)).text_color(colors.muted).child(role.clone()))
+                .into_any_element()
+        });
+        let people = people.collect();
+        shelf("cast", "Characters", None, &self.shelves[2], people, window, cx)
     }
 
     fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -779,13 +814,13 @@ impl TitlePage {
         };
         let width = px(if narrow { 164. } else { 224. });
         let key = ArtKey::cover(&self.work, Fit::Thumb);
-        let cover = div().flex_none().w(width).h(width * 1.5).rounded(PANEL).shadow(vec![lift()]).child(picture(
-            key.as_ref(),
-            PANEL,
-            colors.raised,
-            window,
-            cx,
-        ));
+        let cover = div()
+            .flex_none()
+            .w(width)
+            .h(width * 1.5)
+            .rounded(PANEL)
+            .shadow(vec![lift(&colors)])
+            .child(picture(key.as_ref(), PANEL, colors.raised, window, cx));
         let info = self.info(window, cx);
         div()
             .relative()
@@ -876,7 +911,10 @@ impl TitlePage {
         let mut facts = self.work.facts.iter();
         let above = [Some(self.work.kind.shelf()), facts.next().map(String::as_str)];
         let above = above.into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        let facts: Vec<_> = facts.map(|text| fact(text, cx)).collect();
+        // What was saved may be older than the episode.
+        let next = self.details.next.filter(|(_, at)| *at > now());
+        let next = next.map(|(episode, at)| format!("Episode {episode} {}", relative_time(at - now())));
+        let facts: Vec<_> = facts.chain(&next).map(|text| fact(text, cx)).collect();
         let tags = self
             .work
             .genres
@@ -928,10 +966,11 @@ impl TitlePage {
             Kind::Anime => "Episodes",
             Kind::Manga | Kind::Novel => "Chapters",
         };
-        let related = !self.details.related.is_empty() || !self.details.similar.is_empty();
+        let more = [&self.details.related, &self.details.similar].iter().any(|works| !works.is_empty());
+        let related = more || !self.details.cast.is_empty();
         let parts = segmented(
             "part",
-            &[(Part::Entries, entries), (Part::Related, "Related")],
+            &[(Part::Entries, entries), (Part::Related, "More")],
             self.part,
             cx,
             cx.listener(|page, part, _, cx| {

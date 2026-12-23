@@ -83,7 +83,7 @@ impl Extensions {
         }
         let mut available: Vec<_> = offered()
             .filter(|p| p.kind == self.kind && (adult || !p.adult))
-            .filter(|p| matches!(p.lang.as_str(), "all" | "multi") || p.lang == language)
+            .filter(|p| extensions::speaks(&p.lang, &language))
             .filter(|p| wanted.is_empty() || p.name.to_lowercase().contains(&wanted))
             .filter(|p| installed.iter().all(|e| e.package.pkg != p.pkg))
             .cloned()

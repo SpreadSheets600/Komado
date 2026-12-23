@@ -12,6 +12,7 @@ use crate::pages::{
 use crate::theme::palette;
 use crate::ui::*;
 use anyhow::Result;
+use futures::stream::{self, StreamExt};
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
 use std::{rc::Rc, time::Duration};
@@ -33,6 +34,11 @@ pub struct Browse {
     sources: Vec<(Installed, Source)>,
     /// The source being browsed, or AniList.
     source: Option<(Installed, Source)>,
+    /// Searching every source at once instead.
+    everywhere: bool,
+    /// What each source that has something found, and the names of those with nothing.
+    hits: Vec<(String, Vec<Work>, ScrollHandle)>,
+    without: Vec<String>,
     show: Show,
     found: Vec<Work>,
     page: usize,
@@ -58,6 +64,9 @@ impl Browse {
             listing: first_listing(Kind::Anime),
             sources: Vec::new(),
             source: None,
+            everywhere: false,
+            hits: Vec::new(),
+            without: Vec::new(),
             show: Show::Popular,
             found: Vec::new(),
             page: 0,
@@ -104,7 +113,14 @@ impl Browse {
 
     fn show_source(&mut self, source: Option<(Installed, Source)>, cx: &mut Context<Self>) {
         self.source = source;
+        self.everywhere = false;
         self.show = Show::Popular;
+        self.start(Duration::ZERO, cx);
+    }
+
+    fn show_everywhere(&mut self, cx: &mut Context<Self>) {
+        self.source = None;
+        self.everywhere = true;
         self.start(Duration::ZERO, cx);
     }
 
@@ -178,9 +194,60 @@ impl Browse {
             cx.background_executor().timer(wait).await;
             this.update(cx, |browse, cx| {
                 browse.found.clear();
+                browse.hits.clear();
+                browse.without.clear();
                 browse.page = 0;
                 browse.list.scroll_to(ListOffset::default());
-                browse.load(cx);
+                if browse.everywhere { browse.ask_all(cx) } else { browse.load(cx) }
+            })
+            .ok();
+        });
+    }
+
+    /// Asks every source for the title, and shows each as it answers.
+    fn ask_all(&mut self, cx: &mut Context<Self>) {
+        // Refreshing the page must not ask again.
+        self.page = 1;
+        self.more = false;
+        self.loading = false;
+        cx.notify();
+        let text = self.field.read(cx).text().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        self.loading = true;
+        let core = Core::get(cx);
+        let asked = self.sources.clone().into_iter().map(move |(extension, source)| {
+            let (core, params) = (core.clone(), json!({ "query": text, "page": 1 }));
+            async move {
+                let found: Result<Items> = core.host.source(&extension, &source.id, "search", params).await;
+                if let Err(error) = &found {
+                    log::warn!("searching {}: {error}", source.name);
+                }
+                let items = found.map(|found| found.items).unwrap_or_default();
+                let works: Vec<_> = items.iter().map(|item| extension.work(&source, item)).collect();
+                (label(&source), works)
+            }
+        });
+        // Each may wake an extension of its own.
+        let mut asked = stream::iter(asked).buffer_unordered(6).boxed_local();
+        self.search = cx.spawn(async move |this, cx| {
+            while let Some((name, works)) = asked.next().await {
+                let going = this.update(cx, |browse, cx| {
+                    if works.is_empty() {
+                        browse.without.push(name);
+                    } else {
+                        browse.hits.push((name, works, ScrollHandle::new()));
+                    }
+                    cx.notify();
+                });
+                if going.is_err() {
+                    return;
+                }
+            }
+            this.update(cx, |browse, cx| {
+                browse.loading = false;
+                cx.notify();
             })
             .ok();
         });
@@ -221,6 +288,15 @@ impl Browse {
         if ix == 0 {
             return self.header(window, cx).w_full().pl(left).into_any_element();
         }
+        if self.everywhere {
+            let Some((name, works, handle)) = self.hits.get(ix - 1).cloned() else {
+                return self.end_of_all(window, cx).pl(left).pr(right).into_any_element();
+            };
+            let width = card_width(window);
+            let cards = works.iter().enumerate().map(|(at, work)| work_card(at, work, width, window, cx)).collect();
+            let id = format!("{name}-{ix}");
+            return shelf(id, name, None, &handle, cards, window, cx).pt_0().pb(px(14.)).into_any_element();
+        }
         let (count, width, gap) = columns(window);
         let start = (ix - 1) * count;
         if start >= self.found.len() {
@@ -249,17 +325,16 @@ impl Browse {
         let row = |id: &'static str| {
             div().id(id).flex().w_full().gap(px(8.)).overflow_x_scroll().restrict_scroll_to_axis().pr(right)
         };
-        let from_anilist = chip("anilist", "AniList", self.source.is_none(), cx)
+        let from_anilist = chip("anilist", "AniList", self.source.is_none() && !self.everywhere, cx)
             .on_click(cx.listener(|browse, _, _, cx| browse.show_source(None, cx)));
+        let everywhere = (count > 1).then(|| {
+            chip("everywhere", "All sources", self.everywhere, cx)
+                .on_click(cx.listener(|browse, _, _, cx| browse.show_everywhere(cx)))
+        });
         let offers = self.offers(cx);
         let from_sources = self.sources.iter().enumerate().map(|(ix, entry)| {
             let chosen = entry.clone();
-            let label = if entry.1.lang.is_empty() || entry.1.lang == "all" {
-                entry.1.name.clone()
-            } else {
-                format!("{} {}", entry.1.name, entry.1.lang.to_uppercase())
-            };
-            chip(("source", ix), label, self.source.as_ref() == Some(entry), cx)
+            chip(("source", ix), label(&entry.1), self.source.as_ref() == Some(entry), cx)
                 .on_click(cx.listener(move |browse, _, _, cx| browse.show_source(Some(chosen.clone()), cx)))
         });
         let listed = listings(self.kind).enumerate().map(|(ix, listing)| {
@@ -301,9 +376,29 @@ impl Browse {
                     )))
                     .child(kinds),
             )
-            .when(count > 0, |el| el.child(row("sources").child(from_anilist).children(from_sources)))
+            .when(count > 0, |el| {
+                el.child(row("sources").child(from_anilist).children(everywhere).children(from_sources))
+            })
             .when(self.source.is_some(), |el| el.child(row("offers").children(offers)))
-            .when(self.source.is_none() && !searching, |el| el.child(row("listings").children(listed)))
+            .when(self.source.is_none() && !self.everywhere && !searching, |el| {
+                el.child(row("listings").children(listed))
+            })
+    }
+
+    /// Under what all the sources found.
+    fn end_of_all(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let page = div().pb(safe_bottom(window));
+        let text = if self.field.read(cx).text().trim().is_empty() {
+            "Type a name, and every source you have is asked for it."
+        } else if self.loading {
+            return page.child(loading("everywhere-loading", cx));
+        } else if self.hits.is_empty() {
+            "None of your sources has a title by that name."
+        } else {
+            let without = (!self.without.is_empty()).then(|| format!("Nothing in {}.", self.without.join(", ")));
+            return page.text_size(px(14.)).text_color(palette(cx).muted).children(without);
+        };
+        page.child(notice("search", "Search all sources", text, cx))
     }
 
     fn footer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -329,6 +424,14 @@ impl Browse {
             page
         }
     }
+}
+
+/// A source's name, with its language if it has one.
+fn label(source: &Source) -> String {
+    if source.lang.is_empty() || source.lang == "all" {
+        return source.name.clone();
+    }
+    format!("{} {}", source.name, source.lang.to_uppercase())
 }
 
 /// A search box around a text field.
@@ -391,7 +494,7 @@ impl Render for Browse {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (count, ..) = columns(window);
         // The header, the rows, and the end.
-        let rows = 2 + self.found.len().div_ceil(count);
+        let rows = 2 + if self.everywhere { self.hits.len() } else { self.found.len().div_ceil(count) };
         if self.columns != count || rows < self.list.item_count() {
             self.columns = count;
             self.list.reset(rows);

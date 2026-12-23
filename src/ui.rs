@@ -2,7 +2,7 @@
 
 use crate::art::{Art, ArtKey, Fit, Loaded, art};
 use crate::model::Work;
-use crate::theme::{DISPLAY, Palette, palette, parse_hex};
+use crate::theme::{DISPLAY, Palette, palette, palette_of, parse_hex};
 use gpui::{prelude::*, *};
 use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
@@ -309,8 +309,8 @@ pub fn picture(key: Option<&ArtKey>, radius: Pixels, placeholder: Hsla, window: 
 }
 
 /// A picture lifted off the page.
-pub fn lift() -> BoxShadow {
-    BoxShadow::new(px(0.), px(14.), black().opacity(0.55)).blur_radius(px(36.))
+pub fn lift(colors: &Palette) -> BoxShadow {
+    BoxShadow::new(px(0.), px(14.), colors.shadow).blur_radius(px(36.))
 }
 
 /// Wide artwork for a title: its banner, or a haze made from its cover.
@@ -432,7 +432,7 @@ pub fn popover(id: &'static str, window: &Window, cx: &App) -> Stateful<Div> {
         .bg(colors.surface)
         .border_1()
         .border_color(colors.line)
-        .shadow(vec![lift()])
+        .shadow(vec![lift(&colors)])
         .flex()
         .flex_col()
         .gap(px(20.))
@@ -461,7 +461,7 @@ pub fn card(
     cx: &mut App,
 ) -> Stateful<Div> {
     let colors = palette(cx);
-    let own = tint(work).map_or(colors, Palette::new);
+    let own = palette_of(tint(work), cx);
     let key = ArtKey::cover(work, Fit::Thumb);
     let ring = move |s: StyleRefinement| s.shadow(vec![ring(own.accent)]);
     let note = note.or_else(|| Some(work.facts.iter().take(2).cloned().collect::<Vec<_>>().join(" · ")));
@@ -510,21 +510,22 @@ pub fn card_width(window: &Window) -> Pixels {
 
 /// A row that scrolls sideways, to the edges of the page. `more` leads to the rest of it.
 pub fn shelf(
-    id: &'static str,
-    title: &'static str,
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
     more: Option<Stateful<Div>>,
     handle: &ScrollHandle,
     items: Vec<AnyElement>,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
+    let id = id.into();
     let (left, right) = gutters(window);
     let gap = if compact(window) { px(14.) } else { px(18.) };
     let arrows = (!compact(window) && handle.max_offset().x > px(1.)).then(|| {
         let step = page_width(window) * 0.7;
         let arrow = |ix: usize, name: &'static str, label: &'static str, by: Pixels| {
             let handle = handle.clone();
-            icon_button((id, ix), name, label, cx)
+            icon_button((id.clone(), ix), name, label, cx)
                 .on_click(move |_, window, _| glide(handle.clone(), handle.offset().x + by, window))
         };
         div().flex().child(arrow(0, "chevron-left", "Scroll back", step)).child(arrow(

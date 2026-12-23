@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod browse;
+pub mod calendar;
 pub mod downloads;
 pub mod extensions;
 pub mod home;
@@ -13,6 +14,7 @@ pub mod settings;
 pub mod source;
 pub mod title;
 pub mod tracking;
+pub mod welcome;
 
 use gpui::{App, AppContext, Task};
 

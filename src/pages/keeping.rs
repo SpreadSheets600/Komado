@@ -81,7 +81,7 @@ fn save(cx: &mut App) {
     .detach();
 }
 
-fn bring_in(cx: &mut App) {
+pub fn bring_in(cx: &mut App) {
     let core = Core::get(cx);
     let options =
         PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some("Bring it in".into()) };

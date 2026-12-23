@@ -5,10 +5,10 @@ use crate::core::Core;
 use crate::model::{Kind, Progress, Work};
 use crate::pages::library::work_menu;
 use crate::store::now;
-use crate::theme::{DISPLAY, Palette, palette};
+use crate::theme::{DISPLAY, palette, palette_of};
 use crate::ui::*;
 use gpui::{prelude::*, *};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CACHE: &str = "discover-3";
 /// Trending lists move slowly.
@@ -43,6 +43,8 @@ pub struct Home {
     sections: Vec<(Section, ScrollHandle)>,
     list: ListState,
     rotation: Task<()>,
+    /// How far the top was pushed sideways by the scrolling going on, and when last.
+    push: (Pixels, Instant),
 }
 
 impl Home {
@@ -70,6 +72,7 @@ impl Home {
             list: ListState::new(sections.len(), ListAlignment::Top, px(500.)),
             sections: sections.into_iter().map(|section| (section, ScrollHandle::new())).collect(),
             rotation: Task::ready(()),
+            push: (px(0.), Instant::now()),
         }
     }
 
@@ -158,6 +161,32 @@ impl Home {
         self.previous = self.hero;
         self.hero = to;
         cx.notify();
+    }
+
+    /// Swiping sideways over the top moves through it, one title each time.
+    fn pushed(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let by = event.delta.pixel_delta(px(24.));
+        let count = self.heroes.len();
+        if by.x.abs() <= by.y.abs() || count < 2 {
+            return;
+        }
+        let (before, at) = self.push;
+        // What comes right after belongs to the same swipe, which may glide on for a while.
+        let before = if at.elapsed() > Duration::from_millis(180) { px(0.) } else { before };
+        let now = before + by.x;
+        self.push = (now, Instant::now());
+        const ENOUGH: Pixels = px(48.);
+        if before.abs() < ENOUGH && now.abs() >= ENOUGH {
+            let to = if now < px(0.) { self.hero + 1 } else { self.hero + count - 1 };
+            self.turn(to % count, cx);
+            self.rotate(cx);
+        }
+    }
+
+    /// Covers for the first screen of someone new.
+    pub fn covers(&self) -> Vec<Work> {
+        let of = |ix: usize| LISTINGS.iter().filter_map(move |listing| self.discover.list(listing).get(ix));
+        (0..8).flat_map(of).cloned().collect()
     }
 
     pub fn seed(&self) -> Option<Hsla> {
@@ -354,6 +383,8 @@ impl Home {
             })
             .child(div().flex().flex_wrap().gap(px(10.)).pt(px(4.)).child(start).child(save));
         frame
+            .id("hero")
+            .on_scroll(cx.listener(Self::pushed))
             .child(div().absolute().inset_0().children(under))
             .child(over)
             .child(scrim(0., colors.bg, 1.).top(relative(0.3)))
@@ -396,6 +427,8 @@ impl Home {
             return div().into_any_element();
         }
         let width = card_width(window);
+        let more =
+            outlined("calendar", "Calendar", cx).on_click(|_, window, cx| go(Route::Tab(Tab::Calendar), window, cx));
         let items = next
             .iter()
             .enumerate()
@@ -407,7 +440,7 @@ impl Home {
                     .into_any_element()
             })
             .collect();
-        shelf("airing", "Airing today", None, handle, items, window, cx).into_any_element()
+        shelf("airing", "Airing today", Some(more), handle, items, window, cx).into_any_element()
     }
 }
 
@@ -458,7 +491,7 @@ fn resume_card(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let own = tint(work).map_or(palette(cx), Palette::new);
+    let own = palette_of(tint(work), cx);
     let banner = work.banner.as_ref().map(|url| ArtKey::url(url.clone(), Fit::Wide));
     let art = banner.or_else(|| ArtKey::cover(work, Fit::Wide));
     let left = match work.kind {

@@ -807,6 +807,12 @@ impl Store {
         Ok(statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?)
     }
 
+    /// Seconds the clock here is ahead of UTC.
+    pub fn clock_offset(&self) -> i64 {
+        let asked = "SELECT strftime('%s', 'now', 'localtime') - strftime('%s', 'now')";
+        self.db().query_row(asked, [], |row| row.get(0)).unwrap_or(0)
+    }
+
     pub fn setting(&self, key: &str) -> Option<String> {
         self.db().query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional().ok()?
     }

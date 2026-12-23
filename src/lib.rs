@@ -37,8 +37,8 @@ fn start(core: Core, cx: &mut App) {
     }
     let art = core.art.clone();
     blocking::unblock(move || art::trim_disk(&art)).detach();
+    cx.set_global(theme::Theme::new(&core.store));
     cx.set_global(core);
-    cx.set_global(theme::Theme::default());
     cx.set_global(updates::Updates::default());
     input::bind_keys(cx);
     app::bind_keys(cx);

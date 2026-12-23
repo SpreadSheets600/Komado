@@ -4,7 +4,7 @@ use crate::core::Core;
 use crate::downloads;
 use crate::extensions::from_any;
 use crate::model::{Entry, Progress, Work, neighbour};
-use crate::theme::{Palette, VERMILION};
+use crate::theme::{self, Base, Palette, VERMILION};
 use crate::ui::tint;
 use crate::video::{self, Chapter, Stream, Video, is_finished, preferred};
 use anyhow::{Context as _, Result, anyhow};
@@ -12,6 +12,7 @@ use futures::{StreamExt, channel::mpsc, executor::block_on, future::Either};
 use gpui::Application;
 use gpui_mobile::android::jni as mobile;
 use gpui_mobile::packages::path_provider;
+use gpui_mobile::{StatusBarContentStyle, SystemChromeStyle};
 use jni::objects::JValue;
 use serde_json::json;
 use std::pin::Pin;
@@ -80,7 +81,7 @@ pub fn play(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize) {
         let number = |key: &str| core.store.setting(key).and_then(|text| text.parse::<f64>().ok()).unwrap_or(1.);
         let about = json!({
             "title": work.title,
-            "accent": accent(&work),
+            "accent": accent(&core, &work),
             "speed": number("player.speed"),
             "subtitleSize": number("player.subtitle-size"),
             "goesOn": core.store.setting("player.next").as_deref() != Some("0"),
@@ -93,8 +94,9 @@ pub fn play(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize) {
     });
 }
 
-fn accent(work: &Work) -> String {
-    let color = gpui::Rgba::from(Palette::new(tint(work).unwrap_or(VERMILION)).accent);
+fn accent(core: &Core, work: &Work) -> String {
+    let seed = theme::chosen(&core.store).1.or(tint(work)).unwrap_or(VERMILION);
+    let color = gpui::Rgba::from(Palette::new(seed, Base::Dark).accent);
     let byte = |v: f32| (v * 255.).round() as u8;
     format!("#{:02x}{:02x}{:02x}", byte(color.r), byte(color.g), byte(color.b))
 }
@@ -272,6 +274,13 @@ pub fn stay_awake(on: bool) {
     if let Err(error) = tell(PHONE, "awake", if on { "1" } else { "" }) {
         log::warn!("the screen may turn off: {error}");
     }
+}
+
+/// Dark signs in the system's bars over a light app, and the other way around.
+pub fn system_bars(light: bool) {
+    let signs = if light { StatusBarContentStyle::Dark } else { StatusBarContentStyle::Light };
+    let style = SystemChromeStyle { status_bar_style: signs, ..Default::default() };
+    gpui_mobile::set_system_chrome_with_navigation_bar_style(&style, signs);
 }
 
 /// Puts a copy of a picture where the gallery finds it.

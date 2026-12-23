@@ -412,6 +412,12 @@ fn remove_file(path: &std::path::Path) {
 
 // Finding a title
 
+/// Whether something in `lang` is for people who want `wanted`. "pt" is for those of "pt-BR" too.
+pub fn speaks(lang: &str, wanted: &str) -> bool {
+    let rest = lang.strip_prefix(wanted).or_else(|| wanted.strip_prefix(lang));
+    matches!(lang, "" | "all" | "multi") || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+}
+
 /// Every source of `kind` in the reader's language.
 pub fn sources(core: &Core, kind: Kind) -> Vec<(Installed, Source)> {
     let wanted = core.language();
@@ -421,8 +427,7 @@ pub fn sources(core: &Core, kind: Kind) -> Vec<(Installed, Source)> {
             continue;
         }
         for source in extension.sources.clone() {
-            let lang = source.lang.as_str();
-            if lang.is_empty() || lang == "all" || lang == "multi" || lang == wanted {
+            if speaks(&source.lang, &wanted) {
                 out.push((extension.clone(), source));
             }
         }

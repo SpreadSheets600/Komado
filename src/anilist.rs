@@ -87,6 +87,8 @@ struct Media {
     streaming_episodes: Vec<Still>,
     relations: Option<Relations>,
     recommendations: Option<Recommendations>,
+    characters: Option<Cast>,
+    next_airing_episode: Option<Next>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -153,6 +155,35 @@ struct Recommendations {
 #[serde(rename_all = "camelCase")]
 struct Recommended {
     media_recommendation: Option<Media>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Cast {
+    edges: Vec<Role>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Role {
+    role: Option<String>,
+    node: Option<Character>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Character {
+    name: PersonName,
+    image: Option<Portrait>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Portrait {
+    large: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Next {
+    episode: i64,
+    airing_at: i64,
 }
 
 fn nullable<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(from: D) -> Result<T, D::Error> {
@@ -276,6 +307,10 @@ pub struct Details {
     pub stills: Vec<(f64, String)>,
     pub related: Vec<Work>,
     pub similar: Vec<Work>,
+    /// Names, what they are to the story, and portraits.
+    pub cast: Vec<(String, String, Option<String>)>,
+    /// The episode that airs next, and when.
+    pub next: Option<(i64, i64)>,
 }
 
 /// A query that asks for `...card`, with what that is.
@@ -304,9 +339,39 @@ pub fn works(value: &Value) -> Vec<Work> {
     rows.filter_map(|row| Some(Media::deserialize(row).ok()?.work())).collect()
 }
 
-/// The month decides the season, as AniList counts them.
-fn season(at: i64) -> (&'static str, i64) {
-    // Days since 1970 to a civil year and month (Howard Hinnant's algorithm).
+fn airings(rows: &Value) -> Vec<Airing> {
+    let rows = rows.as_array().into_iter().flatten().filter(|row| row["media"]["isAdult"] != true);
+    let airing = |row: &Value| {
+        Some(Airing {
+            work: Media::deserialize(&row["media"]).ok()?.work(),
+            episode: row["episode"].as_i64()?,
+            at: row["airingAt"].as_i64()?,
+        })
+    };
+    rows.filter_map(airing).collect()
+}
+
+/// Everything that airs in the day after `from`.
+pub fn airing_day(core: &Core, from: i64) -> Result<Vec<Airing>> {
+    let page = |name: &str, page: usize| {
+        format!(
+            "{name}: Page(page: {page}, perPage: 50) {{
+                airingSchedules(airingAt_greater: $from, airingAt_lesser: $to, sort: TIME) {{
+                    episode airingAt media {{ ...card isAdult }} }} }}"
+        )
+    };
+    let data = query(
+        core,
+        &format!("query ($from: Int, $to: Int) {{ {} {} }}", page("first", 1), page("second", 2)),
+        json!({ "from": from - 1, "to": from + 86_400 }),
+    )?;
+    let part = |name: &str| airings(&data[name]["airingSchedules"]);
+    Ok([part("first"), part("second")].concat())
+}
+
+/// Year, month and day.
+pub fn civil(at: i64) -> (i64, i64, i64) {
+    // Days since 1970 to a civil date (Howard Hinnant's algorithm).
     let z = at.div_euclid(86_400) + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -314,7 +379,12 @@ fn season(at: i64) -> (&'static str, i64) {
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
+    (yoe + era * 400 + i64::from(month <= 2), month, doy - (153 * mp + 2) / 5 + 1)
+}
+
+/// The month decides the season, as AniList counts them.
+fn season(at: i64) -> (&'static str, i64) {
+    let (year, month, _) = civil(at);
     let name = match month {
         1..=3 => "WINTER",
         4..=6 => "SPRING",
@@ -348,20 +418,9 @@ pub fn discover(core: &Core) -> Result<Discover> {
         ),
         json!({ "season": season, "year": year, "from": at - 3_600, "to": at + 86_400 }),
     )?;
-    let airing = data["airing"]["airingSchedules"].as_array().into_iter().flatten();
     let list = |(ix, listing): (usize, &Listing)| (listing.id.to_owned(), works(&data[format!("list{ix}")]["media"]));
     Ok(Discover {
-        airing: airing
-            .filter(|row| row["media"]["isAdult"] != true)
-            .filter_map(|row| {
-                Some(Airing {
-                    work: Media::deserialize(&row["media"]).ok()?.work(),
-                    episode: row["episode"].as_i64()?,
-                    at: row["airingAt"].as_i64()?,
-                })
-            })
-            .take(24)
-            .collect(),
+        airing: airings(&data["airing"]["airingSchedules"]).into_iter().take(24).collect(),
         lists: LISTINGS.iter().enumerate().map(list).collect(),
     })
 }
@@ -403,6 +462,8 @@ pub fn details(core: &Core, id: i64) -> Result<Details> {
     let mut data = query(
         core,
         "query ($id: Int) { Media(id: $id) { ...card streamingEpisodes { title thumbnail }
+            nextAiringEpisode { episode airingAt }
+            characters(perPage: 16, sort: [ROLE, RELEVANCE]) { edges { role node { name { full } image { large } } } }
             relations { nodes { ...card } }
             recommendations(perPage: 16, sort: RATING_DESC) { nodes { mediaRecommendation { ...card } } } } }",
         json!({ "id": id }),
@@ -415,9 +476,20 @@ pub fn details(core: &Core, id: i64) -> Result<Details> {
         Some((number, still.thumbnail.clone()?))
     });
     let similar = media.recommendations.iter().flat_map(|r| &r.nodes);
+    let cast = media.characters.iter().flat_map(|cast| &cast.edges).filter_map(|edge| {
+        let role = match edge.role.as_deref() {
+            Some("MAIN") => "Main",
+            Some("SUPPORTING") => "Supporting",
+            _ => "Background",
+        };
+        let who = edge.node.as_ref()?;
+        Some((who.name.full.clone()?, role.to_owned(), who.image.as_ref()?.large.clone()))
+    });
     Ok(Details {
         work: Some(media.work()),
         stills: stills.collect(),
+        cast: cast.collect(),
+        next: media.next_airing_episode.as_ref().map(|next| (next.episode, next.airing_at)),
         related: media
             .relations
             .iter()
@@ -473,6 +545,8 @@ mod tests {
         assert_eq!(season(1_798_761_600), ("WINTER", 2027)); // 1 January 2027
         assert_eq!(season(1_709_164_800), ("WINTER", 2024)); // 29 February 2024
         assert_eq!(season(0), ("WINTER", 1970));
+        assert_eq!(civil(1_709_164_800), (2024, 2, 29));
+        assert_eq!(civil(1_798_761_599), (2026, 12, 31));
     }
 
     #[test]
