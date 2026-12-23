@@ -1128,8 +1128,7 @@ impl Reader {
         let backwards = self.right_to_left && !self.strip();
         let fraction = if count > 1 { self.at as f32 / (count - 1) as f32 } else { 1. };
         let reader = cx.weak_entity();
-        let track = slider("page", "Page", if backwards { 1. - fraction } else { fraction }, cx, move |to, _, cx| {
-            let to = if backwards { 1. - to } else { to };
+        let track = slider_from("page", "Page", fraction, backwards, cx, move |to, _, cx| {
             reader
                 .update(cx, |reader, cx| {
                     reader.turn_to((to * (count.max(1) - 1) as f32).round() as usize, cx);

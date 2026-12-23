@@ -43,6 +43,8 @@ pub const EDGES: [(Edge, &str); 4] =
 pub const GROUNDS: [(u8, &str); 4] = [(0, "None"), (45, "Faint"), (70, "Dark"), (100, "Solid")];
 pub const SIZES: (f32, f32) = (0.5, 2.5);
 pub const HIGHEST: u8 = 40;
+#[cfg(not(target_os = "android"))]
+const OVER_CONTROLS: u8 = 82;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -98,6 +100,12 @@ impl Style {
     }
 
     #[cfg(not(target_os = "android"))]
+    pub fn place(&self, over_controls: bool) -> String {
+        let own = 100 - self.height.min(HIGHEST);
+        if over_controls { own.min(OVER_CONTROLS) } else { own }.to_string()
+    }
+
+    #[cfg(not(target_os = "android"))]
     pub fn options(&self) -> Vec<(&'static str, String)> {
         let yes = |on: bool| if on { "yes" } else { "no" }.to_owned();
         let boxed = self.ground > 0;
@@ -128,7 +136,7 @@ impl Style {
             ("sub-back-color", format!("#{back:02X}000000")),
             ("sub-shadow-color", format!("#{shade:02X}000000")),
             ("sub-border-style", if boxed { "background-box" } else { "outline-and-shadow" }.into()),
-            ("sub-pos", (100 - self.height.min(HIGHEST)).to_string()),
+            ("sub-pos", self.place(false)),
             ("sub-ass-override", if self.all { "force" } else { "scale" }.into()),
         ]
     }

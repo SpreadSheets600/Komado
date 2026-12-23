@@ -462,11 +462,29 @@ pub fn slider(
     cx: &App,
     on_move: impl Fn(f32, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    slider_from(id, label, fraction, false, cx, on_move)
+}
+
+pub fn slider_from(
+    id: &'static str,
+    label: &'static str,
+    fraction: f32,
+    right: bool,
+    cx: &App,
+    on_move: impl Fn(f32, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
     let colors = palette(cx);
     let fraction = fraction.clamp(0., 1.);
     let on_move = Rc::new(on_move);
     let track = Rc::new(Cell::new(Bounds::default()));
-    let at = |x: Pixels, track: Bounds<Pixels>| ((x - track.left()) / track.size.width.max(px(1.))).clamp(0., 1.);
+    let from = move |fraction: f32| if right { 1. - fraction } else { fraction };
+    let at =
+        move |x: Pixels, track: Bounds<Pixels>| from(((x - track.left()) / track.size.width.max(px(1.))).clamp(0., 1.));
+    let (mut done, mut left) = (colors.accent, colors.text.opacity(0.22));
+    if right {
+        std::mem::swap(&mut done, &mut left);
+    }
+    let filled = pixel::progress(from(fraction), done, left, 6.);
     div()
         .id(id)
         .group("slider")
@@ -489,8 +507,10 @@ pub fn slider(
             .absolute()
             .size_full(),
         )
-        .child(bar(fraction, &colors).group_hover("slider", |s| s.h(px(6.))))
-        .child(div().absolute().left(relative(fraction)).ml(px(-7.)).size(px(14.)).child(block(colors.accent, 2.)))
+        .child(div().relative().h(px(4.)).w_full().child(filled).group_hover("slider", |s| s.h(px(6.))))
+        .child(
+            div().absolute().left(relative(from(fraction))).ml(px(-7.)).size(px(14.)).child(block(colors.accent, 2.)),
+        )
         .on_mouse_down(MouseButton::Left, {
             let on_move = on_move.clone();
             move |event, window, cx| on_move(at(event.position.x, track.get()), window, cx)

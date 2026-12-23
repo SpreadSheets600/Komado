@@ -298,6 +298,11 @@ impl Player {
         for (name, value) in cx.global::<Style>().options() {
             mpv.set(name, &value);
         }
+        self.lift(cx);
+    }
+
+    fn lift(&self, cx: &App) {
+        self.set("sub-pos", &cx.global::<Style>().place(self.controls && !self.small));
     }
 
     fn pick_tracks(&mut self, cx: &App) {
@@ -583,11 +588,13 @@ impl Player {
 
     fn show_controls(&mut self, cx: &mut Context<Self>) {
         self.controls = true;
+        self.lift(cx);
         cx.notify();
         self.hiding = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(2800)).await;
             this.update(cx, |player, cx| {
                 player.controls = player.state.paused || player.panel || player.frame.is_none();
+                player.lift(cx);
                 cx.notify();
             })
             .ok();
