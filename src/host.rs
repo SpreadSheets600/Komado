@@ -217,6 +217,7 @@ impl Link {
             .arg("--root")
             .arg(&inner.root)
             .args(["--user-agent", USER_AGENT, "--app-version", env!("CARGO_PKG_VERSION")])
+            .env("MALLOC_ARENA_MAX", "2")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

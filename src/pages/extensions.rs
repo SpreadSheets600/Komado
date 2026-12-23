@@ -6,11 +6,12 @@ use crate::input::{FieldEvent, TextField};
 use crate::local;
 use crate::mascot::Pose;
 use crate::model::{Kind, Work};
-use crate::overlay::say;
+use crate::overlay::{Item, menu, say};
 use crate::pages::{
     browse::field,
     source::{check_button, extension_settings},
 };
+use crate::pixel::{STEP, framed};
 use crate::store::now;
 use crate::theme::palette;
 use crate::trial::{self, Outcome, Report, Verdict};
@@ -62,10 +63,29 @@ enum Row {
     Tester,
     Finder(usize),
     Heading(String),
+    Order,
     Installed(Box<Installed>, Option<Package>),
     Available(Package),
     Nothing,
     Bottom,
+}
+
+struct Carried(String);
+
+struct Ghost(SharedString);
+
+impl Render for Ghost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = palette(cx);
+        div()
+            .relative()
+            .px(px(16.))
+            .py(px(10.))
+            .child(framed(colors.raised, colors.accent, STEP))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(colors.text)
+            .child(self.0.clone())
+    }
 }
 
 impl Extensions {
@@ -114,7 +134,9 @@ impl Extensions {
         let store = &Core::get(cx).store;
         self.repos = store.repos().unwrap_or_default();
         let first = self.rows.is_empty();
+        let front = extensions::marked(&Core::get(cx), extensions::FRONT);
         self.installed = store.extensions().unwrap_or_default();
+        self.installed.sort_by_key(|extension| extension.rank(&front));
         if first {
             self.reports = store.cached(REPORTS).map(|(reports, _)| reports).unwrap_or_default();
         }
@@ -134,7 +156,7 @@ impl Extensions {
         let wanted = bare(self.filter.read(cx).text());
         let matches = |package: &Package| bare(&package.name).contains(&wanted);
         let own = extensions::own(&language);
-        let offered = || self.repos.iter().flat_map(|repo| &repo.packages).chain([&own]);
+        let offered = || self.repos.iter().flat_map(|repo| &repo.packages).chain(&own);
         let mut rows = vec![Row::Top];
 
         let installed: Vec<_> = self.installed.iter().filter(|e| e.package.kind == self.kind).collect();
@@ -144,6 +166,9 @@ impl Extensions {
         }
         if !shown.is_empty() {
             rows.push(Row::Heading("Installed".into()));
+        }
+        if self.movable(installed.len(), cx) {
+            rows.push(Row::Order);
         }
         for extension in shown {
             let newer = offered().find(|p| p.pkg == extension.package.pkg && p.code > extension.package.code);
@@ -170,6 +195,86 @@ impl Extensions {
         self.list.splice(0..self.list.item_count(), rows.len());
         self.rows = rows;
         cx.notify();
+    }
+
+    fn movable(&self, installed: usize, cx: &App) -> bool {
+        installed > 1 && self.filter.read(cx).text().is_empty()
+    }
+
+    fn place(&self, pkg: &str) -> Option<usize> {
+        self.rows.iter().position(|row| matches!(row, Row::Installed(extension, _) if extension.package.pkg == pkg))
+    }
+
+    fn put(&mut self, pkg: &str, to: usize, cx: &mut Context<Self>) {
+        let Some(from) = self.place(pkg) else { return };
+        if from == to || !matches!(self.rows.get(to), Some(Row::Installed(..))) {
+            return;
+        }
+        let row = self.rows.remove(from);
+        self.rows.insert(to, row);
+        let changed = from.min(to)..from.max(to) + 1;
+        self.list.splice(changed.clone(), changed.len());
+        let order = self.rows.iter().filter_map(|row| match row {
+            Row::Installed(extension, _) => Some(extension.package.pkg.clone()),
+            _ => None,
+        });
+        let core = Core::get(cx);
+        if let Err(error) = extensions::put_first(&core, order.collect()) {
+            self.error = Some(error.to_string());
+        }
+        let front = extensions::marked(&core, extensions::FRONT);
+        self.installed.sort_by_key(|extension| extension.rank(&front));
+        cx.notify();
+    }
+
+    fn carry(&mut self, over: usize, event: &DragMoveEvent<Carried>, cx: &mut Context<Self>) {
+        let (bounds, y) = (event.bounds, event.event.position.y);
+        let pkg = event.drag(cx).0.clone();
+        let Some(from) = self.place(&pkg).filter(|_| (bounds.top()..bounds.bottom()).contains(&y)) else { return };
+        let past = if from < over { y > bounds.center().y } else { y < bounds.center().y };
+        if past {
+            self.put(&pkg, over, cx);
+        }
+    }
+
+    fn grip(&self, package: &Package, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (name, page) = (SharedString::from(package.name.clone()), cx.weak_entity());
+        let (pkg, shown) = (package.pkg.clone(), name.clone());
+        icon_button(SharedString::from(format!("move-{pkg}")), "grip-vertical", format!("Move {name}"), cx)
+            .ml(px(-6.))
+            .cursor_grab()
+            .on_drag(Carried(pkg.clone()), move |_, _, _, cx| cx.new(|_| Ghost(shown.clone())))
+            .on_key_down(cx.listener({
+                let pkg = pkg.clone();
+                move |page, event: &KeyDownEvent, _, cx| {
+                    let up = match event.keystroke.key.as_str() {
+                        "up" => true,
+                        "down" => false,
+                        _ => return,
+                    };
+                    cx.stop_propagation();
+                    page.step(&pkg, up, cx);
+                }
+            }))
+            .on_click(move |event: &ClickEvent, window, cx| {
+                let (page, pkg) = (page.clone(), pkg.clone());
+                menu(name.clone(), event.position(), window, cx, move |_| {
+                    [("Move up", "arrow-up", true), ("Move down", "arrow-down", false)]
+                        .map(|(label, icon, up)| {
+                            let (page, pkg) = (page.clone(), pkg.clone());
+                            Item::new(label, icon, move |_, cx| {
+                                page.update(cx, |page, cx| page.step(&pkg, up, cx)).ok();
+                            })
+                        })
+                        .into()
+                });
+            })
+    }
+
+    fn step(&mut self, pkg: &str, up: bool, cx: &mut Context<Self>) {
+        if let Some(at) = self.place(pkg) {
+            self.put(pkg, if up { at - 1 } else { at + 1 }, cx);
+        }
     }
 
     fn add_repo(&mut self, cx: &mut Context<Self>) {
@@ -439,7 +544,14 @@ impl Extensions {
             Row::Tester => self.tester(window, cx).mt(px(16.)),
             Row::Finder(count) => self.finder(count, window, cx).mt(px(16.)),
             Row::Heading(text) => heading(text, cx).pt(px(24.)).pb(px(12.)),
-            Row::Installed(extension, newer) => self.installed(*extension, newer, window, cx).mb(px(8.)),
+            Row::Order => {
+                let text = "They are asked in this order. Drag one by its handle to have it asked sooner or later.";
+                div().pb(px(12.)).text_size(px(14.)).text_color(palette(cx).muted).child(text)
+            }
+            Row::Installed(extension, newer) => div()
+                .pb(px(8.))
+                .on_drag_move(cx.listener(move |page, event, _, cx| page.carry(ix, event, cx)))
+                .child(self.installed(*extension, newer, window, cx)),
             Row::Available(package) => self.available(package, window, cx).mb(px(8.)),
             Row::Nothing => {
                 let kind = self.kind.shelf().to_lowercase();
@@ -509,7 +621,7 @@ impl Extensions {
                 page.arrange(cx);
             }),
         );
-        let about = "MangaDex is here from the start. For more manga, and for all novels and anime, paste the link of a repository for Mihon, Aniyomi, Mangayomi or LNReader. Extensions are programs: add only those you trust.";
+        let about = "MangaDex, Project Gutenberg and the Internet Archive are here from the start. For more, paste the link of a repository for Mihon, Aniyomi, Mangayomi or LNReader. Extensions are programs: add only those you trust.";
         div()
             .flex()
             .flex_col()
@@ -702,7 +814,14 @@ impl Extensions {
         let pkg = SharedString::from(package.pkg.clone());
         let name = package.name.clone();
         let results = self.results(package, window, cx);
-        let line = self.line(package, window, cx);
+        let count = self.installed.iter().filter(|other| other.package.kind == self.kind).count();
+        let grip = self.movable(count, cx).then(|| self.grip(package, cx));
+        let line = div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .children(grip)
+            .child(self.line(package, window, cx).flex_1().min_w_0());
         let line =
             line.when(busy, |el| el.child(div().px(px(12.)).child(spinner(pkg.clone(), cx)))).when(!busy, |el| {
                 el.children(newer.map(|newer| {

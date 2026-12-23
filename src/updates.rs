@@ -107,7 +107,7 @@ fn is_due(saved: &Saved, only: &str, apart: &[i64]) -> bool {
 
 pub async fn look(core: &Core, work: &Work) -> Result<Vec<Entry>> {
     let mut failure = None;
-    for link in core.store.links(work)? {
+    for link in core.store.tries(work)? {
         match entries(core, work.kind, &link).await {
             Ok(found) if work.link.as_ref() == Some(&link) => return core.store.save_entries(&work.key, &found),
             Ok(found) => {

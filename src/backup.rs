@@ -188,7 +188,7 @@ pub async fn reinstall(core: &Core, backup: &Backup) -> usize {
     let offered: Vec<Package> = core.store.repos().unwrap_or_default().into_iter().flat_map(|r| r.packages).collect();
     let installed = core.store.extensions().unwrap_or_default();
     for package in &backup.extensions {
-        let own = package.pkg == extensions::OWN;
+        let own = extensions::is_own(&package.pkg);
         if own || installed.iter().any(|extension| extension.package.pkg == package.pkg) {
             continue;
         }

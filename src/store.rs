@@ -563,6 +563,18 @@ impl Store {
         Ok(links)
     }
 
+    pub fn stays(&self, work: &Work) -> bool {
+        self.setting(&format!("title.source:{}", work.key)).as_deref() == Some("1")
+    }
+
+    pub fn tries(&self, work: &Work) -> Result<Vec<Link>> {
+        let mut links = self.links(work)?;
+        if self.stays(work) && links.first() == work.link.as_ref() {
+            links.truncate(1);
+        }
+        Ok(links)
+    }
+
     pub fn add_download(&self, work: &Work, link: &Link, entry: &Entry, folder: &str) -> Result<()> {
         self.db().execute(
             "INSERT INTO downloads (work, key, entry, link, folder) VALUES (?1, ?2, ?3, ?4, ?5)

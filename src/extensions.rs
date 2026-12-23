@@ -76,6 +76,11 @@ pub struct Items {
 }
 
 impl Installed {
+    pub fn rank(&self, front: &[String]) -> usize {
+        let own = |known: &String| *known == self.package.pkg || self.sources.iter().any(|source| source.id == *known);
+        front.iter().position(own).unwrap_or(usize::MAX)
+    }
+
     pub fn speaking(&self, wanted: &str) -> Vec<&Source> {
         let mut found: Vec<_> = self.sources.iter().filter(|source| speaks(&source.lang, wanted)).collect();
         if found.iter().any(|source| source.lang == wanted) {
@@ -346,33 +351,88 @@ fn store_package(row: &Value, from: &Url) -> Option<Package> {
     })
 }
 
-pub const OWN: &str = "komado.mangadex";
-const OWN_GONE: &str = "own.removed";
+struct Own {
+    pkg: &'static str,
+    name: &'static str,
+    kind: Kind,
+    site: &'static str,
+    gone: &'static str,
+    script: &'static [u8],
+}
 
-pub fn own(lang: &str) -> Package {
-    let entry = json!({
-        "name": "MangaDex", "id": 7_362_001, "lang": lang, "baseUrl": "https://mangadex.org",
-        "isManga": true, "itemType": 0,
-    });
-    Package {
-        pkg: OWN.into(),
-        name: "MangaDex".into(),
-        version: "1".into(),
-        code: 1,
-        lang: lang.into(),
-        adult: false,
-        apk: String::new(),
-        icon: String::new(),
+const OWN: [Own; 3] = [
+    Own {
+        pkg: "komado.mangadex",
+        name: "MangaDex",
         kind: Kind::Manga,
-        signer: None,
-        script: Some(entry),
-    }
+        site: "https://mangadex.org",
+        gone: "own.removed",
+        script: include_bytes!("../assets/sources/mangadex.js"),
+    },
+    Own {
+        pkg: "komado.gutenberg",
+        name: "Project Gutenberg",
+        kind: Kind::Novel,
+        site: "https://www.gutenberg.org",
+        gone: "own.removed.gutenberg",
+        script: include_bytes!("../assets/sources/gutenberg.js"),
+    },
+    Own {
+        pkg: "komado.archive",
+        name: "Internet Archive",
+        kind: Kind::Anime,
+        site: "https://archive.org",
+        gone: "own.removed.archive",
+        script: include_bytes!("../assets/sources/archive.js"),
+    },
+];
+
+fn own_of(pkg: &str) -> Option<&'static Own> {
+    OWN.iter().find(|own| own.pkg == pkg)
+}
+
+pub fn is_own(pkg: &str) -> bool {
+    own_of(pkg).is_some()
+}
+
+pub fn own(lang: &str) -> Vec<Package> {
+    let package = |(ix, own): (usize, &Own)| {
+        let lang = if own.kind == Kind::Anime { "all" } else { lang };
+        let item = match own.kind {
+            Kind::Manga => 0,
+            Kind::Anime => 1,
+            Kind::Novel => 2,
+        };
+        let entry = json!({
+            "name": own.name, "id": 7_362_001 + ix, "lang": lang, "baseUrl": own.site,
+            "isManga": own.kind != Kind::Anime, "itemType": item,
+        });
+        Package {
+            pkg: own.pkg.into(),
+            name: own.name.into(),
+            version: "1".into(),
+            code: 1,
+            lang: lang.into(),
+            adult: false,
+            apk: String::new(),
+            icon: String::new(),
+            kind: own.kind,
+            signer: None,
+            script: Some(entry),
+        }
+    };
+    OWN.iter().enumerate().map(package).collect()
 }
 
 pub async fn keep_own(core: Core) -> Result<()> {
-    let package = own(&core.language());
-    let known = core.store.extensions()?.into_iter().any(|extension| extension.package == package);
-    if known || core.flag(OWN_GONE) { Ok(()) } else { install(core, package).await.map(drop) }
+    let known = core.store.extensions()?;
+    for package in own(&core.language()) {
+        let gone = own_of(&package.pkg).is_some_and(|own| core.flag(own.gone));
+        if !gone && known.iter().all(|extension| extension.package != package) {
+            install(core.clone(), package).await?;
+        }
+    }
+    Ok(())
 }
 
 pub async fn fetch(core: &Core, package: &Package, dir: PathBuf) -> Result<PathBuf> {
@@ -380,14 +440,14 @@ pub async fn fetch(core: &Core, package: &Package, dir: PathBuf) -> Result<PathB
     blocking::unblock(move || {
         std::fs::create_dir_all(&dir)?;
         let kind = if package.script.is_some() { "js" } else { "apk" };
-        let own = package.pkg == OWN;
-        let version = if own { format!("{}-{}", package.code, package.lang) } else { package.code.to_string() };
+        let own = own_of(&package.pkg);
+        let version =
+            if own.is_some() { format!("{}-{}", package.code, package.lang) } else { package.code.to_string() };
         let path = dir.join(format!("{}-{version}.{kind}", package.pkg));
         if !path.exists() {
-            let mut file = if own {
-                include_bytes!("../assets/sources/mangadex.js").to_vec()
-            } else {
-                core.get(&package.apk, MAX_FILE)?
+            let mut file = match own {
+                Some(own) => own.script.to_vec(),
+                None => core.get(&package.apk, MAX_FILE)?,
             };
             if let Some(entry) = &package.script {
                 file.splice(0..0, format!("//{entry}\n").into_bytes());
@@ -451,8 +511,8 @@ pub async fn install(core: Core, package: Package) -> Result<Installed> {
     };
     let installed = Installed { package, path, sources };
     core.store.save_extension(&installed)?;
-    if installed.package.pkg == OWN {
-        core.store.set_setting(OWN_GONE, "0")?;
+    if let Some(own) = own_of(&installed.package.pkg) {
+        core.store.set_setting(own.gone, "0")?;
     }
     if let Some(previous) = previous.filter(|p| p.path != installed.path) {
         remove_file(&previous.path);
@@ -462,8 +522,8 @@ pub async fn install(core: Core, package: Package) -> Result<Installed> {
 
 pub async fn uninstall(core: Core, extension: Installed) -> Result<()> {
     core.store.remove_extension(&extension.package.pkg)?;
-    if extension.package.pkg == OWN {
-        core.store.set_setting(OWN_GONE, "1")?;
+    if let Some(own) = own_of(&extension.package.pkg) {
+        core.store.set_setting(own.gone, "1")?;
     }
     core.host.call::<Value>("unload", json!({ "pkg": extension.package.pkg })).await.ok();
     remove_file(&extension.path);
@@ -490,8 +550,14 @@ pub fn sources(core: &Core, kind: impl Into<Option<Kind>>) -> Vec<(Installed, So
     let (hidden, front) = (marked(core, HIDDEN), marked(core, FRONT));
     let mut all = all_sources(core, kind);
     all.retain(|(_, source)| !hidden.contains(&source.id));
-    all.sort_by_key(|(_, source)| !front.contains(&source.id));
+    all.sort_by_key(|(extension, _)| extension.rank(&front));
     all
+}
+
+pub fn put_first(core: &Core, mut pkgs: Vec<String>) -> Result<()> {
+    let rest = marked(core, FRONT).into_iter().filter(|known| !pkgs.contains(known)).collect::<Vec<_>>();
+    pkgs.extend(rest);
+    core.store.set_setting(FRONT, &json!(pkgs).to_string())
 }
 
 pub const HIDDEN: &str = "sources.hidden";
@@ -646,7 +712,7 @@ async fn elsewhere<T>(
     if entry.number < 0. {
         return None;
     }
-    for link in core.store.links(work).ok()? {
+    for link in core.store.tries(work).ok()? {
         if work.link.as_ref().is_some_and(|own| own.same_source(&link)) {
             continue;
         }

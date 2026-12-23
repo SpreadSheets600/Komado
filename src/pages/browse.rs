@@ -1,7 +1,7 @@
 use crate::anilist::{self, Listing, listings};
 use crate::app::{Route, Tab, go, refresh};
 use crate::core::Core;
-use crate::extensions::{FRONT, HIDDEN, Installed, Items, Source, all_sources, mark, marked, sources};
+use crate::extensions::{HIDDEN, Installed, Items, Source, all_sources, mark, marked, put_first, sources};
 use crate::input::{FieldEvent, TextField};
 use crate::mascot::Pose;
 use crate::model::{Kind, Work};
@@ -547,24 +547,29 @@ impl Browse {
     }
 }
 
-fn toggle(setting: &'static str, source: &str, on: bool, cx: &mut App) {
-    if let Err(error) = mark(&Core::get(cx), setting, source, on) {
+fn hide(source: &str, on: bool, cx: &mut App) {
+    show(mark(&Core::get(cx), HIDDEN, source, on), cx);
+}
+
+fn show(done: anyhow::Result<()>, cx: &mut App) {
+    if let Err(error) = done {
         say(error.to_string(), cx);
     }
     refresh(cx);
 }
 
 fn source_menu((extension, source): (Installed, Source), at: Point<Pixels>, window: &Window, cx: &mut App) {
-    menu(label(&source), at, window, cx, move |cx| {
-        let front = marked(&Core::get(cx), FRONT).contains(&source.id);
-        let (first, hide) = (source.id.clone(), source.id.clone());
+    menu(label(&source), at, window, cx, move |_| {
+        let (first, gone) = (extension.package.pkg.clone(), source.id.clone());
         let (extension, source) = (extension.clone(), source.clone());
         vec![
-            Item::toggle("Keep at the front", front, move |_, cx| toggle(FRONT, &first, !front, cx)),
+            Item::new("Put it first", "arrow-up", move |_, cx| {
+                show(put_first(&Core::get(cx), vec![first.clone()]), cx);
+            }),
             Item::new("Settings", "settings", move |window, cx| {
                 source_settings(extension.clone(), source.clone(), at, window, cx)
             }),
-            Item::new("Hide it, and ask it for nothing", "x", move |_, cx| toggle(HIDDEN, &hide, true, cx)),
+            Item::new("Hide it, and ask it for nothing", "x", move |_, cx| hide(&gone, true, cx)),
         ]
     });
 }
@@ -574,8 +579,8 @@ fn hidden_menu(at: Point<Pixels>, window: &Window, cx: &mut App) {
         let core = Core::get(cx);
         let hidden = marked(&core, HIDDEN);
         let there = all_sources(&core, None).into_iter().filter(|(_, source)| hidden.contains(&source.id));
-        let items = there
-            .map(|(_, source)| Item::new(label(&source), "plus", move |_, cx| toggle(HIDDEN, &source.id, false, cx)));
+        let items =
+            there.map(|(_, source)| Item::new(label(&source), "plus", move |_, cx| hide(&source.id, false, cx)));
         items.collect()
     });
 }
