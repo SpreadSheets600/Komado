@@ -10,13 +10,13 @@ use crate::ui::*;
 use gpui::{prelude::*, *};
 use std::time::Duration;
 
-const CACHE: &str = "discover-2";
+const CACHE: &str = "discover-3";
 /// Trending lists move slowly.
 const FRESH: i64 = 30 * 60;
 const HERO_TIME: Duration = Duration::from_secs(9);
 
-/// The listings shown on Home, which has both kinds.
-const MIXED: [&str; 5] = ["shows", "comics", "season", "best-shows", "best-comics"];
+/// The listings shown on Home, which has every kind.
+const MIXED: [&str; 6] = ["shows", "comics", "novels", "season", "best-shows", "best-comics"];
 
 #[derive(Clone, Copy)]
 enum Section {
@@ -27,9 +27,9 @@ enum Section {
     End,
 }
 
-/// A page of shelves under one large title at a time: Home, Comics and Shows.
+/// A page of shelves under one large title at a time: Home, Comics, Novels and Shows.
 pub struct Home {
-    /// The only kind shown, or both.
+    /// The only kind shown, or all.
     kind: Option<Kind>,
     discover: Discover,
     /// The titles the top of the page moves through, with their place among the trending.
@@ -53,7 +53,7 @@ impl Home {
             None => MIXED.iter().filter_map(|id| LISTINGS.iter().find(|listing| listing.id == *id)).collect(),
         };
         let mut sections = vec![Section::Hero, Section::Continue];
-        if kind != Some(Kind::Manga) {
+        if kind.is_none_or(|kind| kind == Kind::Anime) {
             sections.push(Section::Airing);
         }
         sections.extend(shown.into_iter().map(Section::Listing));
@@ -119,7 +119,9 @@ impl Home {
     fn show(&mut self, discover: Discover, cx: &mut Context<Self>) {
         let ranked = |kind: Kind, count: usize| {
             let trending = listings(kind).next().map_or(&[][..], |listing| discover.list(listing));
-            let wide = |(_, work): &(usize, Work)| work.banner.is_some() && work.cover.is_some();
+            // Many novels have no other picture than their cover.
+            let wide =
+                |(_, work): &(usize, Work)| work.cover.is_some() && (work.banner.is_some() || work.kind == Kind::Novel);
             (1..).zip(trending.iter().cloned()).filter(wide).take(count).collect::<Vec<_>>()
         };
         self.heroes = match self.kind {
@@ -182,16 +184,30 @@ impl Home {
     fn shortcuts(&self, window: &Window, cx: &App) -> Div {
         let colors = palette(cx);
         let (left, right) = gutters(window);
-        let listing = self.kind.and_then(|kind| listings(kind).next());
-        let browse = listing.map_or(Route::Tab(Tab::Browse), Route::Listing);
         let places = [
-            ("Browse", "compass", browse),
-            ("Activity", "history", Route::Tab(Tab::Activity)),
-            ("Downloads", "download", Route::Tab(Tab::Downloads)),
-            ("Extensions", "puzzle", Route::Tab(Tab::Extensions)),
-            ("Settings", "settings", Route::Tab(Tab::Settings)),
+            ("Activity", "history", Tab::Activity),
+            ("Downloads", "download", Tab::Downloads),
+            ("Extensions", "puzzle", Tab::Extensions),
+            ("Settings", "settings", Tab::Settings),
         ];
-        let name = self.kind.map_or("Komado", |kind| kind.shelf());
+        // Comics and novels share a place in the bar, and are chosen between here.
+        let names = match self.kind {
+            Some(Kind::Manga | Kind::Novel) => {
+                vec![(Kind::Manga.shelf(), Tab::Comics), (Kind::Novel.shelf(), Tab::Novels)]
+            }
+            Some(Kind::Anime) => vec![(Kind::Anime.shelf(), Tab::Shows)],
+            None => vec![("Komado", Tab::Home)],
+        };
+        let own = self.kind.map(|kind| kind.shelf());
+        let names = names.into_iter().map(|(name, tab)| {
+            let on = own.is_none_or(|own| own == name);
+            pressable(div().id(name), name, cx)
+                .aria_selected(on)
+                .py(px(8.))
+                .text_color(colors.text.opacity(if on { 1. } else { 0.5 }))
+                .child(name)
+                .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
+        });
         div()
             .absolute()
             .top(safe_top(window) + px(10.))
@@ -199,13 +215,21 @@ impl Home {
             .right(right)
             .flex()
             .items_center()
-            .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(21.)).child(name))
-            .child(div().flex_1())
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .gap(px(14.))
+                    .font_family(DISPLAY)
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(21.))
+                    .children(names),
+            )
             .child(div().flex().mr(px(-8.)).rounded_full().bg(colors.bg.opacity(0.55)).children(
-                places.into_iter().map(|(label, name, route)| {
+                places.into_iter().map(|(label, name, tab)| {
                     icon_button(label, name, label, cx)
                         .w(px(42.))
-                        .on_click(move |_, window, cx| go(route.clone(), window, cx))
+                        .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
                 }),
             ))
     }
@@ -439,10 +463,7 @@ fn resume_card(
     let art = banner.or_else(|| ArtKey::cover(work, Fit::Wide));
     let left = match work.kind {
         _ if progress.done => "Next up".to_owned(),
-        Kind::Anime => format!("{} min left", ((progress.total - progress.position) / 60.).ceil().max(1.)),
-        // Backups of other apps do not say how many pages there are.
-        Kind::Manga if progress.total == 0. => format!("page {}", progress.position),
-        Kind::Manga => format!("page {} of {}", progress.position, progress.total),
+        kind => progress.place(kind),
     };
     let (target, held) = (work.clone(), work.clone());
     pressable(div().id(ix), format!("{} {}", work.kind.verb(), work.title), cx)

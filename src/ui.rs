@@ -388,6 +388,64 @@ pub fn slider(
         })
 }
 
+/// A row of choices under a title, in the settings of a reader.
+pub fn choices<T: Copy + PartialEq + 'static>(
+    title: &'static str,
+    choices: &[(T, &'static str)],
+    now: T,
+    cx: &App,
+    on_pick: impl Fn(&T, &mut Window, &mut App) + 'static,
+) -> Div {
+    let on_pick = Rc::new(on_pick);
+    let chips = choices.iter().enumerate().map(|(ix, (value, label))| {
+        let (value, on_pick) = (*value, on_pick.clone());
+        chip((title, ix), *label, value == now, cx)
+            .h(px(34.))
+            .on_click(move |_, window, cx| on_pick(&value, window, cx))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(9.))
+        .child(div().text_size(px(13.)).text_color(palette(cx).muted).child(title))
+        .child(div().flex().flex_wrap().gap(px(7.)).children(chips))
+}
+
+/// The settings of a reader, over its bottom bar.
+pub fn popover(id: &'static str, window: &Window, cx: &App) -> Stateful<Div> {
+    let colors = palette(cx);
+    let safe = window.insets().safe_area;
+    div()
+        .id(id)
+        .absolute()
+        .map(|el| {
+            if compact(window) {
+                el.left(px(10.)).right(px(10.)).bottom(safe.bottom + px(84.)).max_h(relative(0.62))
+            } else {
+                el.right(px(28.)).bottom(px(92.)).w(px(410.)).max_h(relative(0.76))
+            }
+        })
+        .overflow_y_scroll()
+        .occlude()
+        .p(px(20.))
+        .rounded(px(22.))
+        .bg(colors.surface)
+        .border_1()
+        .border_color(colors.line)
+        .shadow(vec![lift()])
+        .flex()
+        .flex_col()
+        .gap(px(20.))
+}
+
+/// Fades in when it is first drawn.
+pub fn appear(el: Div, id: &'static str) -> AnyElement {
+    el.with_animation(id, Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), |el, t| {
+        el.opacity(t)
+    })
+    .into_any_element()
+}
+
 /// The outline of a card under the pointer.
 pub fn ring(accent: Hsla) -> BoxShadow {
     BoxShadow::new(px(0.), px(0.), accent).spread_radius(px(2.))

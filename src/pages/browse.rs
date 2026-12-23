@@ -243,7 +243,7 @@ impl Browse {
             1 => "From AniList and 1 source".to_owned(),
             _ => format!("From AniList and {count} sources"),
         };
-        let kinds = [Kind::Manga, Kind::Anime].map(|kind| (kind, kind.shelf()));
+        let kinds = Kind::ALL.map(|kind| (kind, kind.shelf()));
         let kinds =
             segmented("kind", &kinds, self.kind, cx, cx.listener(|browse, kind, _, cx| browse.show_kind(*kind, cx)));
         let row = |id: &'static str| {

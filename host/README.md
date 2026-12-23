@@ -6,6 +6,10 @@ Runs Mihon (manga) and Aniyomi (anime) extensions for Komado. It is
 `CloudStream.kt` and `Echo.kt` hooks in `core/` stay so the shared files keep
 matching upstream; nothing loads them here.
 
+It also runs extensions that are one JavaScript file each, in QuickJS (`Scripts.kt`): Mangayomi's
+(`Mangayomi.kt`) and LNReader's novel plugins (`Novels.kt`, with SCANCORE's runtime and bundled
+libraries in `core/src/main/resources/novels`).
+
 | Module | What |
 | --- | --- |
 | `api` | The extension API that extensions are compiled against |

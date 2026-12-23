@@ -229,7 +229,7 @@ impl Extensions {
                     )
             })
             .collect();
-        let kinds = [Kind::Manga, Kind::Anime].map(|kind| (kind, kind.shelf()));
+        let kinds = Kind::ALL.map(|kind| (kind, kind.shelf()));
         let kinds = segmented(
             "kind",
             &kinds,
@@ -241,7 +241,7 @@ impl Extensions {
             }),
         );
         let any = !repos.is_empty() || !self.installed.is_empty();
-        let about = "Series come from extensions, and extensions from repositories other people keep. Paste a link to one for Mihon, Aniyomi or Mangayomi. Add only those you trust: extensions are programs.";
+        let about = "Series come from extensions, and extensions from repositories other people keep. Paste a link to one for Mihon, Aniyomi, Mangayomi or LNReader. Add only those you trust: extensions are programs.";
         div()
             .flex()
             .flex_col()

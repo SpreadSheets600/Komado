@@ -5,6 +5,7 @@ pub mod extensions;
 pub mod home;
 pub mod keeping;
 pub mod library;
+pub mod novel;
 #[cfg(not(target_os = "android"))]
 pub mod player;
 pub mod reader;

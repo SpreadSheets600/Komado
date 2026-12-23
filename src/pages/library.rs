@@ -177,7 +177,8 @@ impl Library {
         if self.saved.is_empty() {
             return title;
         }
-        let kinds = [(None, "All"), (Some(Kind::Manga), "Comics"), (Some(Kind::Anime), "Shows")];
+        let kinds: Vec<_> =
+            std::iter::once((None, "All")).chain(Kind::ALL.map(|kind| (Some(kind), kind.shelf()))).collect();
         let kinds = segmented(
             "kind",
             &kinds,

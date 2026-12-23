@@ -141,6 +141,9 @@ pub fn fonts() -> Vec<Cow<'static, [u8]>> {
         Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-Medium.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-SemiBold.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Literata-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Literata-Italic.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/Literata-Bold.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/SpaceGrotesk-Medium.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf")),
     ]

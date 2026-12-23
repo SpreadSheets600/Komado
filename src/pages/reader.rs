@@ -7,7 +7,7 @@ use crate::model::{Entry, Progress, Work, neighbour, story_order};
 use crate::overlay::{Item, menu, say};
 use crate::pages::stay_awake;
 use crate::theme::{Backdrop, WARMTH, palette};
-use crate::ui::*;
+use crate::ui::{self, *};
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,7 @@ const USUAL_RATIO: f32 = 0.69;
 const MAX_ZOOM: f32 = 5.;
 /// How far a finger or a wheel goes to turn a page, and past the end of a strip to open the next.
 const TURN: Pixels = px(56.);
-const PAST_END: Pixels = px(320.);
+pub const PAST_END: Pixels = px(320.);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Layout {
@@ -594,27 +594,6 @@ impl Reader {
         });
     }
 
-    /// The chapters around this one.
-    fn chapters_menu(&self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let order = story_order(&self.entries);
-        let here = order.iter().position(|ix| *ix == self.ix).unwrap_or(0);
-        let near: Vec<usize> = order.into_iter().skip(here.saturating_sub(4)).take(60).collect();
-        let reader = cx.weak_entity();
-        menu("Chapters", at, window, cx, move |cx| {
-            let Some(this) = reader.upgrade() else { return Vec::new() };
-            let this = this.read(cx);
-            let item = |ix: &usize| {
-                let (ix, reader) = (*ix, reader.clone());
-                let entry = &this.entries[ix];
-                let label = if entry.name.is_empty() { entry.label(this.work.kind) } else { entry.name.clone() };
-                Item::choice(label, ix == this.ix, move |window, cx| {
-                    reader.update(cx, |reader, cx| reader.open(ix, window, cx)).ok();
-                })
-            };
-            near.iter().map(item).collect()
-        });
-    }
-
     // Drawing
 
     /// A page at the given width, or what stands in for it.
@@ -676,11 +655,6 @@ impl Reader {
                 .child(page.ml(left.min(px(0.))))
                 .into_any_element();
         }
-        let next = neighbour(&self.entries, self.ix, true);
-        let label = match next {
-            Some(next) => format!("Next: {}", self.entries[next].label(self.work.kind).to_lowercase()),
-            None => "Back to the series".into(),
-        };
         row.py(px(90.))
             .child(
                 panel(cx)
@@ -691,7 +665,7 @@ impl Reader {
                     .items_center()
                     .gap(px(18.))
                     .child(heading(format!("End of {}", self.entry().label(self.work.kind).to_lowercase()), cx))
-                    .child(button("next", label, None, Tone::Primary, cx).on_click(cx.listener(
+                    .child(chapter_end(&self.work, &self.entries, self.ix, cx).on_click(cx.listener(
                         |reader, _, window, cx| {
                             cx.stop_propagation();
                             reader.open_beside(true, window, cx);
@@ -769,50 +743,15 @@ impl Reader {
         cx: &mut Context<Self>,
         choose: fn(&mut Self, T, &mut Context<Self>),
     ) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(9.))
-            .child(div().text_size(px(13.)).text_color(palette(cx).muted).child(title))
-            .child(div().flex().flex_wrap().gap(px(7.)).children(choices.iter().enumerate().map(
-                |(ix, (value, label))| {
-                    let value = *value;
-                    chip((title, ix), *label, value == now, cx)
-                        .h(px(34.))
-                        .on_click(cx.listener(move |reader, _, _, cx| choose(reader, value, cx)))
-                },
-            )))
+        ui::choices(title, choices, now, cx, cx.listener(move |reader, value, _, cx| choose(reader, *value, cx)))
     }
 
     fn settings(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let colors = palette(cx);
-        let narrow = compact(window);
-        let safe = window.insets().safe_area;
         let look = &self.look;
         let onoff = [(false, "Off"), (true, "On")];
         let strip = self.strip();
         let levels = [(0, "Off"), (15, "A little"), (35, "Some"), (55, "A lot")];
-        div()
-            .id("reader-settings")
-            .absolute()
-            .map(|el| {
-                if narrow {
-                    el.left(px(10.)).right(px(10.)).bottom(safe.bottom + px(84.)).max_h(relative(0.62))
-                } else {
-                    el.right(px(28.)).bottom(px(92.)).w(px(410.)).max_h(relative(0.76))
-                }
-            })
-            .overflow_y_scroll()
-            .occlude()
-            .p(px(20.))
-            .rounded(px(22.))
-            .bg(colors.surface)
-            .border_1()
-            .border_color(colors.line)
-            .shadow(vec![lift()])
-            .flex()
-            .flex_col()
-            .gap(px(20.))
+        popover("reader-settings", window, cx)
             .child(self.choices(
                 "Layout",
                 &[(Layout::Page, "One page"), (Layout::Spread, "Two pages"), (Layout::Strip, "Long strip")],
@@ -906,8 +845,6 @@ impl Reader {
 
     fn controls(&self, window: &mut Window, cx: &mut Context<Self>) -> [AnyElement; 2] {
         let colors = palette(cx);
-        let safe = window.insets().safe_area;
-        let side = if compact(window) { px(10.) } else { px(28.) };
         let count = self.pages.len();
         let backwards = self.right_to_left && !self.strip();
         let fraction = if count > 1 { self.at as f32 / (count - 1) as f32 } else { 1. };
@@ -930,112 +867,133 @@ impl Reader {
             (first, last) if first == last || self.strip() => format!("{first} / {count}"),
             (first, last) => format!("{first}-{last} / {count}"),
         };
-        let fade = |angle: f32| {
-            linear_gradient(
-                angle,
-                linear_color_stop(colors.bg.opacity(0.96), 0.4),
-                linear_color_stop(colors.bg.opacity(0.), 1.),
-            )
-        };
-        let top =
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .occlude()
-                .pt(safe.top + px(12.))
-                .pb(px(30.))
-                .px(side)
-                .bg(fade(180.))
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .child(icon_button("back", "arrow-left", "Back", cx).on_click(|_, window, cx| back(window, cx)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_1()
-                        .min_w_0()
-                        .px(px(6.))
-                        .child(
-                            div()
-                                .text_size(px(16.))
-                                .font_weight(FontWeight::BOLD)
-                                .truncate()
-                                .child(self.work.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .truncate()
-                                .text_color(colors.muted)
-                                .child(self.entry().label(self.work.kind)),
-                        ),
+        let top = top_bar(&self.work, self.entry(), window, cx)
+            .child(icon_button("chapters", "list", "Chapters", cx).on_click(cx.listener(
+                |reader, event: &ClickEvent, window, cx| {
+                    chapters_menu(&reader.work, &reader.entries, reader.ix, event.position(), window, cx)
+                },
+            )))
+            .when(!cfg!(target_os = "android"), |el| {
+                el.child(
+                    icon_button("full", "maximize", "Full screen", cx)
+                        .on_click(|_, window, _| window.toggle_fullscreen()),
                 )
-                .child(icon_button("chapters", "list", "Chapters", cx).on_click(cx.listener(
-                    |reader, event: &ClickEvent, window, cx| reader.chapters_menu(event.position(), window, cx),
-                )))
-                .when(!cfg!(target_os = "android"), |el| {
-                    el.child(
-                        icon_button("full", "maximize", "Full screen", cx)
-                            .on_click(|_, window, _| window.toggle_fullscreen()),
-                    )
-                });
-        let bottom = div()
-            .absolute()
-            .bottom_0()
-            .left_0()
-            .right_0()
-            .occlude()
-            .pt(px(34.))
-            .pb(safe.bottom + px(14.))
-            .px(side)
-            .bg(fade(0.))
-            .flex()
-            .justify_center()
+            });
+        let row = div()
+            .child(beside("previous", "skip-back", "Previous chapter", false))
+            .child(track.flex_1().mx(px(8.)))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .w_full()
-                    .max_w(px(900.))
-                    .child(beside("previous", "skip-back", "Previous chapter", false))
-                    .child(track.flex_1().mx(px(8.)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .min_w(px(52.))
-                            .text_center()
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .when(count > 0, |el| el.child(place)),
-                    )
-                    .child(beside("following", "skip-forward", "Next chapter", true))
-                    .child(
-                        icon_button("auto", "play", "Move on by itself", cx)
-                            .on_click(cx.listener(|reader, _, window, cx| reader.toggle_auto(window, cx))),
-                    )
-                    .child(
-                        icon_button("look", "sliders-horizontal", "How pages look", cx)
-                            .aria_expanded(self.settings)
-                            .when(self.settings, |el| el.bg(colors.text.opacity(0.14)))
-                            .on_click(cx.listener(|reader, _, _, cx| {
-                                reader.settings = !reader.settings;
-                                reader.show_controls(true, cx);
-                            })),
-                    ),
+                    .flex_none()
+                    .min_w(px(52.))
+                    .text_center()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(count > 0, |el| el.child(place)),
+            )
+            .child(beside("following", "skip-forward", "Next chapter", true))
+            .child(
+                icon_button("auto", "play", "Move on by itself", cx)
+                    .on_click(cx.listener(|reader, _, window, cx| reader.toggle_auto(window, cx))),
+            )
+            .child(
+                icon_button("look", "sliders-horizontal", "How pages look", cx)
+                    .aria_expanded(self.settings)
+                    .when(self.settings, |el| el.bg(colors.text.opacity(0.14)))
+                    .on_click(cx.listener(|reader, _, _, cx| {
+                        reader.settings = !reader.settings;
+                        reader.show_controls(true, cx);
+                    })),
             );
-        let enter = |el: Div, id: &'static str| {
-            el.with_animation(id, Animation::new(Duration::from_millis(180)).with_easing(ease_out_quint()), |el, t| {
-                el.opacity(t)
-            })
-            .into_any_element()
-        };
-        [enter(top, "reader-top"), enter(bottom, "reader-bottom")]
+        [appear(top, "reader-top"), appear(bottom_bar(row, window, cx), "reader-bottom")]
     }
+}
+
+/// The chapters around the one being read.
+pub fn chapters_menu(
+    work: &Work,
+    entries: &Arc<Vec<Entry>>,
+    now: usize,
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let order = story_order(entries);
+    let here = order.iter().position(|ix| *ix == now).unwrap_or(0);
+    let near: Vec<usize> = order.into_iter().skip(here.saturating_sub(4)).take(60).collect();
+    let (work, entries) = (work.clone(), entries.clone());
+    menu("Chapters", at, window, cx, move |_| {
+        let item = |ix: &usize| {
+            let entry = &entries[*ix];
+            let label = if entry.name.is_empty() { entry.label(work.kind) } else { entry.name.clone() };
+            let route = Route::Entry { work: work.clone(), entries: entries.clone(), ix: *ix };
+            Item::choice(label, *ix == now, move |window, cx| swap(route.clone(), window, cx))
+        };
+        near.iter().map(item).collect()
+    });
+}
+
+/// Darkens the page under a bar, from the edge at `angle`.
+fn shade(angle: f32, cx: &App) -> Background {
+    let bg = palette(cx).bg;
+    linear_gradient(angle, linear_color_stop(bg.opacity(0.96), 0.4), linear_color_stop(bg.opacity(0.), 1.))
+}
+
+fn bar_side(window: &Window) -> Pixels {
+    if compact(window) { px(10.) } else { px(28.) }
+}
+
+/// The way back and what is being read. Buttons go after.
+pub fn top_bar(work: &Work, entry: &Entry, window: &Window, cx: &App) -> Div {
+    let names = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .px(px(6.))
+        .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).truncate().child(work.title.clone()))
+        .child(div().text_size(px(13.)).truncate().text_color(palette(cx).muted).child(entry.label(work.kind)));
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .occlude()
+        .pt(window.insets().safe_area.top + px(12.))
+        .pb(px(30.))
+        .px(bar_side(window))
+        .bg(shade(180., cx))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .child(icon_button("back", "arrow-left", "Back", cx).on_click(|_, window, cx| back(window, cx)))
+        .child(names)
+}
+
+/// The bar with the place in a chapter and its buttons.
+pub fn bottom_bar(row: Div, window: &Window, cx: &App) -> Div {
+    div()
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .right_0()
+        .occlude()
+        .pt(px(34.))
+        .pb(window.insets().safe_area.bottom + px(14.))
+        .px(bar_side(window))
+        .bg(shade(0., cx))
+        .flex()
+        .justify_center()
+        .child(row.flex().items_center().gap(px(4.)).w_full().max_w(px(900.)))
+}
+
+/// The button to the next chapter, or back to the series after the last.
+pub fn chapter_end(work: &Work, entries: &[Entry], ix: usize, cx: &App) -> Stateful<Div> {
+    let label = match neighbour(entries, ix, true) {
+        Some(next) => format!("Next: {}", entries[next].label(work.kind).to_lowercase()),
+        None => "Back to the series".into(),
+    };
+    button("next", label, None, Tone::Primary, cx)
 }
 
 /// The pages that lie open together: the cover and wide ones alone, the others in twos.

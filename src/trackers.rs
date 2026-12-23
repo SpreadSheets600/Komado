@@ -99,7 +99,7 @@ impl Service {
     }
 
     pub fn has(self, kind: Kind) -> bool {
-        self != Self::MangaUpdates || kind == Kind::Manga
+        self != Self::MangaUpdates || kind != Kind::Anime
     }
 
     /// Whether everything on its list can be brought here.
@@ -114,13 +114,22 @@ impl Service {
             Self::MyAnimeList => format!("https://myanimelist.net/{word}/{id}"),
             Self::Kitsu => format!("https://kitsu.app/{word}/{id}"),
             Self::MangaUpdates => format!("https://www.mangaupdates.com/series/{}", base36(id.parse().unwrap_or(0))),
-            Self::Shikimori => format!("https://shikimori.io/{word}s/{id}"),
+            Self::Shikimori => format!("https://shikimori.io/{}/{id}", shikimori_word(kind)),
             Self::Bangumi => format!("https://bgm.tv/subject/{id}"),
         }
     }
 
     fn setting(self) -> String {
         format!("account.{}", self.name())
+    }
+}
+
+/// Shikimori keeps novels apart from manga.
+fn shikimori_word(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Anime => "animes",
+        Kind::Manga => "mangas",
+        Kind::Novel => "ranobe",
     }
 }
 
@@ -593,7 +602,8 @@ pub fn search(core: &Core, service: Service, kind: Kind, text: &str) -> Result<V
             let query =
                 "query ($text: String, $type: MediaType) { Page(perPage: 12) { media(search: $text, type: $type) {
                 id title { romaji english native } format startDate { year } } } }";
-            let answer = post("", json!({ "query": query, "variables": { "text": short, "type": kind } }))?;
+            let answer =
+                post("", json!({ "query": query, "variables": { "text": short, "type": anilist::media_type(kind) } }))?;
             rows(answer["data"]["Page"]["media"].clone())
                 .iter()
                 .map(|row| {
@@ -641,7 +651,7 @@ pub fn search(core: &Core, service: Service, kind: Kind, text: &str) -> Result<V
                 })
                 .collect()
         }
-        Service::Shikimori => rows(get(format!("/{word}s?search={words}&limit=12"))?)
+        Service::Shikimori => rows(get(format!("/{}?search={words}&limit=12", shikimori_word(kind)))?)
             .iter()
             .map(|row| found(&row["id"], &[&row["name"], &row["russian"]], [&row["kind"], &row["aired_on"]]))
             .collect(),
@@ -688,7 +698,12 @@ pub fn track(core: &Core, service: Service, work: &Work) -> Result<Option<Track>
                 pairs.fold(0f32, f32::max)
             };
             let all = search(core, service, work.kind, &work.title)?;
-            let best = all.into_iter().map(|found| (near(&found), found)).max_by(|a, b| a.0.total_cmp(&b.0));
+            // A novel and the comic made from it share their name.
+            let same_kind = |found: &Match| found.detail.contains("NOVEL") == (work.kind == Kind::Novel);
+            let best = all
+                .into_iter()
+                .map(|found| (near(&found), found))
+                .max_by(|a, b| a.0.total_cmp(&b.0).then(same_kind(&a.1).cmp(&same_kind(&b.1))));
             best.filter(|(near, _)| *near > 0.9).map(|(_, found)| (found.id, found.title))
         }
     };
@@ -746,7 +761,7 @@ pub fn read(core: &Core, service: Service, kind: Kind, id: &str) -> Result<Optio
             mark(status, &entry["status"]["chapter"], number(&rating["rating"]), &Value::Null)
         }
         Service::Shikimori => {
-            let (entry, total) = shikimori_entry(core, &account, anime, id)?;
+            let (entry, total) = shikimori_entry(core, &account, kind, id)?;
             let status = Status::of(SHIKIMORI, entry["status"].as_str().unwrap_or_default());
             let progress = &entry[if anime { "episodes" } else { "chapters" }];
             if entry.is_null() { None } else { mark(status, progress, number(&entry["score"]), &total) }
@@ -783,7 +798,8 @@ fn kitsu_entry(account: &Account, anime: bool, id: &str) -> String {
 /// Someone's entry there, and how many episodes or chapters the title has.
 fn shikimori_entry(core: &Core, account: &Account, anime: bool, id: &str) -> Result<(Value, Value)> {
     let service = Service::Shikimori;
-    let (kind, word, field) = if anime { ("Anime", "animes", "episodes") } else { ("Manga", "mangas", "chapters") };
+    let word = shikimori_word(kind);
+    let (kind, field) = if kind == Kind::Anime { ("Anime", "episodes") } else { ("Manga", "chapters") };
     let path = format!("/v2/user_rates?user_id={}&target_id={id}&target_type={kind}", account.user);
     let entry = good(service, ask(core, service, "GET", &path, Body::None)?)?;
     let (_, title) = ask(core, service, "GET", &format!("/{word}/{id}"), Body::None)?;
@@ -850,7 +866,7 @@ pub fn write(core: &Core, service: Service, kind: Kind, id: &str, mark: &Mark) -
             answer
         }
         Service::Shikimori => {
-            let (entry, _) = shikimori_entry(core, &account, anime, id)?;
+            let (entry, _) = shikimori_entry(core, &account, kind, id)?;
             let field = if anime { "episodes" } else { "chapters" };
             let mut rate = json!({
                 "status": mark.status.word(SHIKIMORI), field: mark.progress, "score": score.round() as i64,
@@ -958,7 +974,7 @@ pub fn bring_in(core: &Core, service: Service) -> Result<usize> {
                     "query ($user: Int, $type: MediaType) { MediaListCollection(userId: $user, type: $type) {
                         lists { isCustomList entries { status progress media { ...card } } } } }",
                 );
-                let body = json!({ "query": query, "variables": { "user": user, "type": kind } });
+                let body = json!({ "query": query, "variables": { "user": user, "type": anilist::media_type(kind) } });
                 let answer = good(service, ask(core, service, "POST", "", Body::Json(body))?)?;
                 let lists = answer["data"]["MediaListCollection"]["lists"].as_array().cloned().unwrap_or_default();
                 let entries = lists.iter().filter(|list| list["isCustomList"] != true).flat_map(|list| {

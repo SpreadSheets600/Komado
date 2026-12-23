@@ -40,10 +40,23 @@ pub const LISTINGS: &[Listing] = &[
     listing("ongoing", "Popular ongoing", Kind::Manga, "sort: POPULARITY_DESC, format_not: NOVEL, status: RELEASING"),
     listing("manhwa", "Trending manhwa", Kind::Manga, "sort: TRENDING_DESC, format_not: NOVEL, countryOfOrigin: KR"),
     listing("best-comics", "Best-rated comics", Kind::Manga, "sort: SCORE_DESC, format_not: NOVEL"),
+    listing("novels", "Trending novels", Kind::Novel, "sort: TRENDING_DESC, format: NOVEL"),
+    listing(
+        "ongoing-novels",
+        "Popular ongoing",
+        Kind::Novel,
+        "sort: POPULARITY_DESC, format: NOVEL, status: RELEASING",
+    ),
+    listing("best-novels", "Best-rated novels", Kind::Novel, "sort: SCORE_DESC, format: NOVEL"),
 ];
 
 pub fn listings(kind: Kind) -> impl Iterator<Item = &'static Listing> {
     LISTINGS.iter().filter(move |listing| listing.kind == kind)
+}
+
+/// AniList has novels among the manga, as a format.
+pub fn media_type(kind: Kind) -> &'static str {
+    if kind == Kind::Anime { "ANIME" } else { "MANGA" }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -155,9 +168,10 @@ impl Media {
         aliases.retain(|name| *name != title && name.is_ascii());
 
         let year = self.season_year.or_else(|| self.start_date.as_ref()?.year);
-        let length = match self.kind {
+        let kind = if self.format.as_deref() == Some("NOVEL") { Kind::Novel } else { self.kind };
+        let length = match kind {
             Kind::Anime => self.episodes.filter(|n| *n > 1).map(|n| format!("{n} episodes")),
-            Kind::Manga => self.chapters.filter(|n| *n > 1).map(|n| format!("{n} chapters")),
+            Kind::Manga | Kind::Novel => self.chapters.filter(|n| *n > 1).map(|n| format!("{n} chapters")),
         };
         let status = match self.status.as_deref() {
             Some("RELEASING") => Some("Ongoing"),
@@ -166,14 +180,14 @@ impl Media {
             Some("CANCELLED") => Some("Cancelled"),
             _ => None,
         };
-        let credit = match self.kind {
+        let credit = match kind {
             Kind::Anime => self.studios.as_ref().and_then(|studios| Some(studios.nodes.first()?.name.clone())),
-            Kind::Manga => self.staff.as_ref().and_then(|staff| staff.nodes.first()?.name.full.clone()),
+            Kind::Manga | Kind::Novel => self.staff.as_ref().and_then(|staff| staff.nodes.first()?.name.full.clone()),
         };
         let cover = self.cover_image.as_ref();
         Work {
             key: format!("al:{}", self.id),
-            kind: self.kind,
+            kind,
             title,
             aliases,
             native: names.native.clone(),
@@ -317,8 +331,7 @@ pub fn discover(core: &Core) -> Result<Discover> {
         .iter()
         .enumerate()
         .map(|(ix, listing)| {
-            let kind = json!(listing.kind);
-            let kind = kind.as_str().unwrap_or_default();
+            let kind = media_type(listing.kind);
             format!(
                 "list{ix}: Page(perPage: 24) {{ media(type: {kind}, isAdult: false, {}) {{ ...card }} }}\n",
                 listing.filter
@@ -356,7 +369,7 @@ pub fn discover(core: &Core) -> Result<Discover> {
 /// A page of a listing, and whether there are more.
 pub fn browse(core: &Core, listing: &Listing, page: usize) -> Result<(Vec<Work>, bool)> {
     let (season, year) = season(now());
-    let variables = json!({ "page": page, "type": listing.kind, "season": season, "year": year });
+    let variables = json!({ "page": page, "type": media_type(listing.kind), "season": season, "year": year });
     // GraphQL refuses variables a query declares and does not use.
     let seasonal = if listing.filter.contains("$season") { ", $season: MediaSeason, $year: Int" } else { "" };
     results(core, &format!("$page: Int, $type: MediaType{seasonal}"), listing.filter, variables)
@@ -364,9 +377,14 @@ pub fn browse(core: &Core, listing: &Listing, page: usize) -> Result<(Vec<Work>,
 
 /// A page of results, and whether there are more.
 pub fn search(core: &Core, kind: Kind, text: &str, page: usize) -> Result<(Vec<Work>, bool)> {
-    let variables = json!({ "page": page, "type": kind, "search": text });
+    let variables = json!({ "page": page, "type": media_type(kind), "search": text });
     let declared = "$page: Int, $type: MediaType, $search: String";
-    results(core, declared, "search: $search, sort: SEARCH_MATCH", variables)
+    let format = match kind {
+        Kind::Anime => "",
+        Kind::Manga => ", format_not: NOVEL",
+        Kind::Novel => ", format: NOVEL",
+    };
+    results(core, declared, &format!("search: $search, sort: SEARCH_MATCH{format}"), variables)
 }
 
 fn results(core: &Core, declared: &str, filter: &str, variables: Value) -> Result<(Vec<Work>, bool)> {
@@ -404,7 +422,7 @@ pub fn details(core: &Core, id: i64) -> Result<Details> {
             .relations
             .iter()
             .flat_map(|r| &r.nodes)
-            .filter(|m| !matches!(m.format.as_deref(), Some("NOVEL" | "MUSIC")))
+            .filter(|m| !matches!(m.format.as_deref(), Some("MUSIC")))
             .map(Media::work)
             .collect(),
         similar: similar.filter_map(|r| Some(r.media_recommendation.as_ref()?.work())).collect(),
@@ -437,7 +455,7 @@ pub fn by_mal_ids(core: &Core, kind: Kind, ids: &[i64]) -> Result<Vec<(i64, Work
             core,
             "query ($ids: [Int], $type: MediaType) { Page(perPage: 50) {
                 media(idMal_in: $ids, type: $type) { idMal ...card } } }",
-            json!({ "ids": some, "type": kind }),
+            json!({ "ids": some, "type": media_type(kind) }),
         )?;
         let rows = data["Page"]["media"].as_array().into_iter().flatten();
         out.extend(rows.filter_map(|row| Some((row["idMal"].as_i64()?, Media::deserialize(row).ok()?.work()))));
@@ -468,5 +486,7 @@ mod tests {
         let work = Media::deserialize(&row).unwrap().work();
         assert_eq!((work.key.as_str(), work.title.as_str()), ("al:5", "Yotsuba to!"));
         assert!(work.facts.is_empty() && work.aliases.is_empty());
+        let row = json!({ "id": 6, "type": "MANGA", "format": "NOVEL", "title": {} });
+        assert_eq!(Media::deserialize(&row).unwrap().work().kind, Kind::Novel);
     }
 }

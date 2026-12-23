@@ -46,3 +46,7 @@ Android, inside the APK: Kotlin, kotlinx.coroutines, kotlinx.serialization,
 OkHttp, Okio, Brotli, Jsoup, RxJava, Injekt, NanoHTTPD (BSD-3-Clause), AndroidX Preference and
 quickjs-kt (Apache-2.0, with QuickJS, MIT). Their licences are listed in the app's
 licences screen.
+
+LNReader plugins get the libraries in `core/src/main/resources/novels/vendor.js` (cheerio,
+htmlparser2, dayjs, noble-ciphers and what they need); their licences are beside it in
+`vendor-licenses.txt`.

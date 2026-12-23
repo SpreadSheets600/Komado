@@ -96,10 +96,7 @@ impl Activity {
                 let (work, progress, at) = *opened;
                 let how_far = match work.kind {
                     _ if progress.done => "finished".to_owned(),
-                    Kind::Anime => format!("{} min left", ((progress.total - progress.position) / 60.).ceil().max(1.)),
-                    // Backups of other apps do not say how many pages there are.
-                    Kind::Manga if progress.total == 0. => format!("page {}", progress.position),
-                    Kind::Manga => format!("page {} of {}", progress.position, progress.total),
+                    kind => progress.place(kind),
                 };
                 let about = format!("{} · {how_far}", progress.label);
                 let (target, key) = (work.clone(), progress.entry.clone());

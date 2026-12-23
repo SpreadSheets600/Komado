@@ -125,6 +125,7 @@ fn kind_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Anime => "anime",
         Kind::Manga => "manga",
+        Kind::Novel => "novel",
     }
 }
 

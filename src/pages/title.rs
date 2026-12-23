@@ -573,7 +573,7 @@ impl TitlePage {
         let this = cx.weak_entity();
         let title = match self.work.kind {
             Kind::Anime => "Episodes",
-            Kind::Manga => "Chapters",
+            Kind::Manga | Kind::Novel => "Chapters",
         };
         menu(title, at, window, cx, move |cx| {
             let Some(page) = this.upgrade() else { return Vec::new() };
@@ -926,7 +926,7 @@ impl TitlePage {
         let (left, right) = gutters(window);
         let entries = match self.work.kind {
             Kind::Anime => "Episodes",
-            Kind::Manga => "Chapters",
+            Kind::Manga | Kind::Novel => "Chapters",
         };
         let related = !self.details.related.is_empty() || !self.details.similar.is_empty();
         let parts = segmented(
@@ -1097,7 +1097,7 @@ impl TitlePage {
                         div().absolute().left(px(8.)).right(px(8.)).bottom(px(8.)).child(bar(fraction, &colors))
                     }))
             }
-            Kind::Manga => div().flex_none().w(px(50.)).text_center().child(numeral(entry, 20., cx)),
+            Kind::Manga | Kind::Novel => div().flex_none().w(px(50.)).text_center().child(numeral(entry, 20., cx)),
         };
         div()
             .pl(left - px(10.))
@@ -1141,7 +1141,7 @@ impl TitlePage {
                             })
                             .children(
                                 started
-                                    .filter(|_| self.work.kind == Kind::Manga)
+                                    .filter(|_| self.work.kind != Kind::Anime)
                                     .map(|fraction| div().pt(px(5.)).max_w(px(220.)).child(bar(fraction, &colors))),
                             ),
                     )

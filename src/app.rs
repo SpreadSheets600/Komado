@@ -9,7 +9,7 @@ use crate::overlay::Overlay;
 use crate::pages::player::Player;
 use crate::pages::{
     activity::Activity, browse::Browse, downloads::Downloads, extensions::Extensions, home::Home, library::Library,
-    reader::Reader, settings::Settings, title::TitlePage,
+    novel::Novel, reader::Reader, settings::Settings, title::TitlePage,
 };
 use crate::theme::{DISPLAY, SANS, Theme, VERMILION, palette};
 use crate::ui::{SIDEBAR, compact, icon, pressable, scrim};
@@ -53,6 +53,7 @@ pub enum Route {
 pub enum Tab {
     Home,
     Comics,
+    Novels,
     Shows,
     Library,
     /// New episodes and chapters, and what was opened when.
@@ -66,13 +67,14 @@ pub enum Tab {
 
 type Place = (Tab, &'static str, &'static str);
 
-/// Where the bar on phones goes, and the top of the sidebar.
+/// Where the bar on phones goes. The sidebar has novels too, which are beside the comics on phones.
 const TABS: [Place; 4] = [
     (Tab::Home, "Home", "house"),
     (Tab::Comics, "Comics", "book-open"),
     (Tab::Shows, "Shows", "tv"),
     (Tab::Library, "Library", "library"),
 ];
+const NOVELS: Place = (Tab::Novels, "Novels", "book");
 const ACTIVITY: Place = (Tab::Activity, "Activity", "history");
 const DOWNLOADS: Place = (Tab::Downloads, "Downloads", "download");
 const EXTENSIONS: Place = (Tab::Extensions, "Extensions", "puzzle");
@@ -148,6 +150,7 @@ pub fn swap(route: Route, window: &Window, cx: &mut App) {
 enum Page {
     Title(Entity<TitlePage>),
     Reader(Entity<Reader>),
+    Novel(Entity<Novel>),
     #[cfg(not(target_os = "android"))]
     Player(Entity<Player>),
 }
@@ -157,6 +160,7 @@ pub struct Root {
     tab: Tab,
     home: Entity<Home>,
     comics: Entity<Home>,
+    novels: Entity<Home>,
     shows: Entity<Home>,
     browse: Entity<Browse>,
     library: Entity<Library>,
@@ -190,6 +194,7 @@ impl Root {
             tab: Tab::Home,
             home: cx.new(|_| Home::new(None)),
             comics: cx.new(|_| Home::new(Some(Kind::Manga))),
+            novels: cx.new(|_| Home::new(Some(Kind::Novel))),
             shows: cx.new(|_| Home::new(Some(Kind::Anime))),
             browse: cx.new(|cx| Browse::new(window, cx)),
             library: cx.new(Library::new),
@@ -229,6 +234,7 @@ impl Root {
             }
             Route::Entry { work, entries, ix } => match work.kind {
                 Kind::Manga => self.stack.push(Page::Reader(cx.new(|cx| Reader::new(work, entries, ix, window, cx)))),
+                Kind::Novel => self.stack.push(Page::Novel(cx.new(|cx| Novel::new(work, entries, ix, cx)))),
                 #[cfg(not(target_os = "android"))]
                 Kind::Anime => {
                     let player = cx.new(|cx| Player::new(work, entries, ix, window, cx));
@@ -265,7 +271,9 @@ impl Root {
             Some(Page::Title(page)) => page.update(cx, |page, cx| page.refresh(cx)),
             Some(_) => {}
             None => match self.tab {
-                Tab::Home | Tab::Comics | Tab::Shows => self.front().update(cx, |page, cx| page.refresh(cx)),
+                Tab::Home | Tab::Comics | Tab::Novels | Tab::Shows => {
+                    self.front().update(cx, |page, cx| page.refresh(cx))
+                }
                 Tab::Browse => self.browse.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Library => self.library.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Activity => self.activity.update(cx, |page, cx| page.refresh(cx)),
@@ -279,6 +287,7 @@ impl Root {
     fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = match self.stack.last() {
             Some(Page::Reader(page)) => page.read(cx).focus.clone(),
+            Some(Page::Novel(page)) => page.read(cx).focus.clone(),
             #[cfg(not(target_os = "android"))]
             Some(Page::Player(page)) => page.read(cx).focus.clone(),
             _ => self.focus.clone(),
@@ -290,6 +299,7 @@ impl Root {
     fn front(&self) -> Entity<Home> {
         match self.tab {
             Tab::Comics => self.comics.clone(),
+            Tab::Novels => self.novels.clone(),
             Tab::Shows => self.shows.clone(),
             _ => self.home.clone(),
         }
@@ -300,7 +310,9 @@ impl Root {
         match self.stack.last() {
             Some(Page::Title(page)) => page.read(cx).seed(),
             Some(_) => None,
-            None if matches!(self.tab, Tab::Home | Tab::Comics | Tab::Shows) => self.front().read(cx).seed(),
+            None if matches!(self.tab, Tab::Home | Tab::Comics | Tab::Novels | Tab::Shows) => {
+                self.front().read(cx).seed()
+            }
             None => None,
         }
     }
@@ -309,11 +321,12 @@ impl Root {
         match self.stack.last() {
             Some(Page::Title(page)) => (page.clone().into_any_element(), false),
             Some(Page::Reader(page)) => (page.clone().into_any_element(), true),
+            Some(Page::Novel(page)) => (page.clone().into_any_element(), true),
             #[cfg(not(target_os = "android"))]
             Some(Page::Player(page)) => (page.clone().into_any_element(), true),
             None => {
                 let page = match self.tab {
-                    Tab::Home | Tab::Comics | Tab::Shows => self.front().into_any_element(),
+                    Tab::Home | Tab::Comics | Tab::Novels | Tab::Shows => self.front().into_any_element(),
                     Tab::Browse => self.browse.clone().into_any_element(),
                     Tab::Library => self.library.clone().into_any_element(),
                     Tab::Activity => self.activity.clone().into_any_element(),
@@ -413,7 +426,7 @@ impl Root {
                     ),
             )
             .child(search)
-            .children(TABS.map(|place| self.place(place, cx)))
+            .children(TABS[..2].iter().chain([&NOVELS]).chain(&TABS[2..]).map(|place| self.place(*place, cx)))
             .child(self.place(ACTIVITY, cx))
             .child(self.place(DOWNLOADS, cx))
             .child(div().h(px(1.)).mx(px(8.)).my(px(12.)).bg(colors.line))
@@ -441,7 +454,7 @@ impl Root {
                 .shadow(vec![BoxShadow::new(px(0.), px(8.), black().opacity(0.5)).blur_radius(px(28.))])
         };
         let tabs = TABS.iter().enumerate().map(|(ix, &(tab, label, name))| {
-            let on = self.tab == tab;
+            let on = self.tab == tab || tab == Tab::Comics && self.tab == Tab::Novels;
             let accent = colors.accent;
             pressable(div().id(label), label, cx)
                 .aria_selected(on)
@@ -517,6 +530,7 @@ fn first_screen(name: &str, cx: &App) -> Option<Route> {
     Some(Route::Tab(match name {
         "home" => Tab::Home,
         "comics" => Tab::Comics,
+        "novels" => Tab::Novels,
         "shows" => Tab::Shows,
         "browse" => Tab::Browse,
         "library" => Tab::Library,

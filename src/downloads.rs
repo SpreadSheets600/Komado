@@ -4,7 +4,8 @@
 use crate::core::Core;
 use crate::extensions::from_any;
 use crate::host::USER_AGENT;
-use crate::model::{Entry, Kind, Link, Work};
+use crate::model::{Block, Entry, Kind, Link, Work};
+use crate::pages::novel::fetch_text;
 use crate::video::{Side, Stream, Video, preferred};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use futures::{StreamExt, executor::block_on, stream};
@@ -170,6 +171,16 @@ pub fn pages(core: &Core, work: &Work, entry: &Entry) -> Option<Vec<PathBuf>> {
     (!pages.is_empty()).then_some(pages)
 }
 
+/// The text of a novel's chapter that is on the device, with paths of pictures.
+pub fn text(core: &Core, work: &Work, entry: &Entry) -> Option<Vec<Block>> {
+    let folder = ready(core, work, entry)?;
+    let mut blocks: Vec<Block> = serde_json::from_slice(&fs::read(folder.join(TEXT)).ok()?).ok()?;
+    for name in blocks.iter_mut().filter_map(|block| block.url.as_mut()).filter(|name| !name.starts_with("http")) {
+        *name = folder.join(&name).to_string_lossy().into_owned();
+    }
+    Some(blocks)
+}
+
 /// An episode that is on the device, with addresses of files.
 pub fn video(core: &Core, work: &Work, entry: &Entry) -> Option<Video> {
     let folder = ready(core, work, entry)?;
@@ -314,6 +325,10 @@ async fn fetch(core: &Core, download: &Download) -> Result<()> {
             };
             from_any(core, &work, &download.entry, ask).await
         }
+        Kind::Novel => {
+            let ask = async |work: &Work, entry: &Entry| save_text(core, work, entry, folder, &meter).await;
+            from_any(core, &work, &download.entry, ask).await
+        }
         Kind::Anime => {
             let ask = async |work: &Work, entry: &Entry| {
                 meter.check()?;
@@ -354,25 +369,11 @@ async fn fetch_pages(core: &Core, work: &Work, entry: &Entry, folder: &Path, met
         }
     }
     let one = async |ix: usize, page: &Value| -> Result<()> {
-        if let Some(path) = there.get(&(ix + 1)) {
-            return meter.add(1, path.metadata()?.len());
-        }
-        let part = folder.join(format!("{:04}.part", ix + 1));
-        let mut tries = 0;
-        loop {
-            meter.check()?;
-            let params = json!({ "page": page, "target": part, "cover": false });
-            match core.host.source::<Value>(&extension, &link.source, "fetchImage", params).await {
-                Ok(_) => break,
-                Err(error) if tries + 1 >= TRIES => return Err(error),
-                Err(_) => tries += 1,
-            }
-        }
-        let format = image::ImageReader::open(&part)?.with_guessed_format()?.format();
-        let kind = format.and_then(|format| format.extensions_str().first().copied());
-        let kind = kind.with_context(|| format!("Page {} is not a picture.", ix + 1))?;
-        fs::rename(&part, part.with_extension(kind))?;
-        meter.add(1, part.with_extension(kind).metadata()?.len())
+        let path = match there.get(&(ix + 1)) {
+            Some(path) => path.clone(),
+            None => save_picture(core, work, page, folder, ix, meter).await?,
+        };
+        meter.add(1, path.metadata()?.len())
     };
     let mut all = stream::iter(pages.iter().enumerate()).map(|(ix, page)| one(ix, page)).buffer_unordered(AT_ONCE);
     while let Some(saved) = all.next().await {
@@ -380,6 +381,62 @@ async fn fetch_pages(core: &Core, work: &Work, entry: &Entry, folder: &Path, met
     }
     drop(all);
     Ok(fs::remove_file(folder.join(FROM))?)
+}
+
+/// One picture of a chapter, in a file named after its place there.
+async fn save_picture(
+    core: &Core,
+    work: &Work,
+    page: &Value,
+    folder: &Path,
+    ix: usize,
+    meter: &Meter<'_>,
+) -> Result<PathBuf> {
+    let link = work.link.as_ref().context("This series has no source.")?;
+    let extension = core.store.extension(&link.pkg)?;
+    let part = folder.join(format!("{:04}.part", ix + 1));
+    let mut tries = 0;
+    loop {
+        meter.check()?;
+        let params = json!({ "page": page, "target": part, "cover": false });
+        match core.host.source::<Value>(&extension, &link.source, "fetchImage", params).await {
+            Ok(_) => break,
+            Err(error) if tries + 1 >= TRIES => return Err(error),
+            Err(_) => tries += 1,
+        }
+    }
+    let format = image::ImageReader::open(&part)?.with_guessed_format()?.format();
+    let kind = format.and_then(|format| format.extensions_str().first().copied());
+    let path = part.with_extension(kind.with_context(|| format!("Page {} is not a picture.", ix + 1))?);
+    fs::rename(&part, &path)?;
+    Ok(path)
+}
+
+/// What the folder of a novel's chapter holds, besides its pictures.
+const TEXT: &str = "text.json";
+
+async fn save_text(core: &Core, work: &Work, entry: &Entry, folder: &Path, meter: &Meter<'_>) -> Result<()> {
+    meter.check()?;
+    let mut blocks = fetch_text(core, work, entry).await?;
+    meter.restart(1 + blocks.iter().filter(|block| block.url.is_some()).count() as u64);
+    for (ix, block) in blocks.iter_mut().enumerate() {
+        let Some(url) = &block.url else { continue };
+        let page = json!({ "index": ix, "url": "", "imageUrl": url });
+        match save_picture(core, work, &page, folder, ix, meter).await {
+            Ok(path) => {
+                meter.add(1, path.metadata()?.len())?;
+                block.url = path.file_name().map(|name| name.to_string_lossy().into_owned());
+            }
+            // The chapter is worth keeping without it.
+            Err(error) => {
+                log::warn!("a picture of {}: {error:#}", entry.label(work.kind));
+                meter.add(1, 0)?;
+            }
+        }
+    }
+    let text = serde_json::to_vec(&blocks)?;
+    fs::write(folder.join(TEXT), &text)?;
+    meter.add(1, text.len() as u64)
 }
 
 // Video

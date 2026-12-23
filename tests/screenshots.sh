@@ -33,13 +33,15 @@ shoot() { # name size screen seconds [what the pointer does]
 }
 
 failed=0
-manga=$(cat "$KOMADO_TEST_EXTENSIONS/Chapter.key")
-anime=$(cat "$KOMADO_TEST_EXTENSIONS/Episode.key")
+manga=$(cat "$KOMADO_TEST_EXTENSIONS/Comics.key")
+novel=$(cat "$KOMADO_TEST_EXTENSIONS/Novels.key")
+anime=$(cat "$KOMADO_TEST_EXTENSIONS/Shows.key")
 # The last four are where the first saved cover and the search field are.
 for view in "desktop 1440x900 340 300 420 140" "phone 390x844 80 340 200 119"; do
     read -r kind size card_x card_y field_x field_y <<<"$view"
     shoot "$kind-home" "$size" home 14
     shoot "$kind-comics" "$size" comics 12
+    shoot "$kind-novels" "$size" novels 12
     shoot "$kind-shows" "$size" shows 12 "mousemove 380 500 click --repeat 5 --delay 60 5 sleep 3"
     shoot "$kind-browse" "$size" browse 9
     shoot "$kind-shelves" "$size" home 12 "mousemove 380 500 click --repeat 12 --delay 60 5 sleep 4"
@@ -54,6 +56,8 @@ for view in "desktop 1440x900 340 300 420 140" "phone 390x844 80 340 200 119"; d
     shoot "$kind-settings" "$size" settings 5
     shoot "$kind-reader" "$size" "resume:$manga" 14 "click 1"
     shoot "$kind-reader-look" "$size" "resume:$manga" 14 "click 1 sleep 1 key s"
+    shoot "$kind-novel" "$size" "resume:$novel" 14
+    shoot "$kind-novel-look" "$size" "resume:$novel" 14 "click 1 sleep 1 key s"
     shoot "$kind-player" "$size" "resume:$anime" 16 "mousemove_relative 20 90"
 done
 exit $failed
