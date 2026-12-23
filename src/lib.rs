@@ -97,7 +97,10 @@ fn follow_downloads(cx: &mut App) {
             turn += 1;
             cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
             // Those that waited for Wi-Fi may go on now.
-            if cfg!(target_os = "android") && turn % 40 == 0 && core.store.next_download().is_ok_and(|d| d.is_some()) {
+            if cfg!(target_os = "android")
+                && turn.is_multiple_of(40)
+                && core.store.next_download().is_ok_and(|d| d.is_some())
+            {
                 downloads::start(&core);
             }
             let version = core.queue.version();
