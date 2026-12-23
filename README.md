@@ -25,16 +25,19 @@ its own colour.
   Mangayomi's own web view or video extractors.
 - **Several sources a title**: switch between them on its page, and when one is down the next one
   that has the chapter or episode is used.
+- **AniList, both ways**: your list comes into the library, and what you finish or add here goes
+  there. It asks for little enough to stay well inside AniList's limit of 30 a minute.
 - **Trackers**: AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi. AniList,
   MyAnimeList and Shikimori ask for a client ID of your own, made in your account there with
-  `http://127.0.0.1:52817/` as its redirect address.
+  `http://127.0.0.1:52817/` as its redirect address. AniList takes a token as well.
 - **Backups**, also those of Mihon and Aniyomi, and the same library on several devices through a
   WebDAV server or a folder something else keeps in step.
 - Dark, black or light, in the colour of the artwork or in one you choose.
 - Works with a keyboard, a mouse or a thumb, from 360 pixels wide.
 
-**Komado comes without sources and names none.** Open *Extensions*, paste the link of a repository
-you trust, and install from it. Extensions are programs written by other people.
+**Comics from MangaDex work from the start**, and can be removed like any extension. Komado comes
+with no other source and names none: open *Extensions*, paste the link of a repository you trust,
+and install from it. Extensions are programs written by other people.
 
 ## Getting it
 

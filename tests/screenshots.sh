@@ -46,6 +46,8 @@ PY
 }
 
 failed=0
+# The pictures are of the test site, whatever others offer.
+choose own.removed 1
 manga=$(cat "$KOMADO_TEST_EXTENSIONS/Comics.key")
 novel=$(cat "$KOMADO_TEST_EXTENSIONS/Novels.key")
 anime=$(cat "$KOMADO_TEST_EXTENSIONS/Shows.key")

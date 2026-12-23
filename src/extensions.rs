@@ -358,6 +358,38 @@ fn store_package(row: &Value, from: &Url) -> Option<Package> {
 
 // Installing
 
+/// What comes with Komado, so that there is something to read before anyone adds a repository.
+pub const OWN: &str = "komado.mangadex";
+/// Set once someone removed it.
+const OWN_GONE: &str = "own.removed";
+
+pub fn own(lang: &str) -> Package {
+    let entry = json!({
+        "name": "MangaDex", "id": 7_362_001, "lang": lang, "baseUrl": "https://mangadex.org",
+        "isManga": true, "itemType": 0,
+    });
+    Package {
+        pkg: OWN.into(),
+        name: "MangaDex".into(),
+        version: "1".into(),
+        code: 1,
+        lang: lang.into(),
+        adult: false,
+        apk: String::new(),
+        icon: String::new(),
+        kind: Kind::Manga,
+        signer: None,
+        script: Some(entry),
+    }
+}
+
+/// Installs it, or renews it for another language or version, unless it was removed.
+pub async fn keep_own(core: Core) -> Result<()> {
+    let package = own(&core.language());
+    let known = core.store.extensions()?.into_iter().any(|extension| extension.package == package);
+    if known || core.flag(OWN_GONE) { Ok(()) } else { install(core, package).await.map(drop) }
+}
+
 pub async fn install(core: Core, package: Package) -> Result<Installed> {
     let path = {
         let (core, package) = (core.clone(), package.clone());
@@ -365,9 +397,15 @@ pub async fn install(core: Core, package: Package) -> Result<Installed> {
             let dir = core.data.join("extensions");
             std::fs::create_dir_all(&dir)?;
             let kind = if package.script.is_some() { "js" } else { "apk" };
-            let path = dir.join(format!("{}-{}.{kind}", package.pkg, package.code));
+            let own = package.pkg == OWN;
+            let version = if own { format!("{}-{}", package.code, package.lang) } else { package.code.to_string() };
+            let path = dir.join(format!("{}-{version}.{kind}", package.pkg));
             if !path.exists() {
-                let mut file = core.get(&package.apk, MAX_FILE)?;
+                let mut file = if own {
+                    include_bytes!("../assets/sources/mangadex.js").to_vec()
+                } else {
+                    core.get(&package.apk, MAX_FILE)?
+                };
                 if let Some(entry) = &package.script {
                     // Where the host looks for it.
                     file.splice(0..0, format!("//{entry}\n").into_bytes());
@@ -399,6 +437,9 @@ pub async fn install(core: Core, package: Package) -> Result<Installed> {
     };
     let installed = Installed { package, path, sources };
     core.store.save_extension(&installed)?;
+    if installed.package.pkg == OWN {
+        core.store.set_setting(OWN_GONE, "0")?;
+    }
     if let Some(previous) = previous.filter(|p| p.path != installed.path) {
         remove_file(&previous.path);
     }
@@ -407,6 +448,9 @@ pub async fn install(core: Core, package: Package) -> Result<Installed> {
 
 pub async fn uninstall(core: Core, extension: Installed) -> Result<()> {
     core.store.remove_extension(&extension.package.pkg)?;
+    if extension.package.pkg == OWN {
+        core.store.set_setting(OWN_GONE, "1")?;
+    }
     core.host.call::<Value>("unload", json!({ "pkg": extension.package.pkg })).await.ok();
     remove_file(&extension.path);
     Ok(())

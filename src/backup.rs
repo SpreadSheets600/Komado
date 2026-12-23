@@ -17,7 +17,7 @@ use std::{
 const MOST: u64 = 256 << 20;
 
 /// Settings that belong to one device, or that nobody else should read.
-const OWN: [&str; 5] = ["account.", "client.", "sync.", "downloads.folder", "updates.at"];
+const OWN: [&str; 6] = ["account.", "anilist.", "client.", "sync.", "downloads.folder", "updates.at"];
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Backup {
@@ -147,7 +147,8 @@ pub async fn reinstall(core: &Core, backup: &Backup) -> usize {
     let offered: Vec<Package> = core.store.repos().unwrap_or_default().into_iter().flat_map(|r| r.packages).collect();
     let installed = core.store.extensions().unwrap_or_default();
     for package in &backup.extensions {
-        if installed.iter().any(|extension| extension.package.pkg == package.pkg) {
+        let own = package.pkg == extensions::OWN;
+        if own || installed.iter().any(|extension| extension.package.pkg == package.pkg) {
             continue;
         }
         let Some(package) = offered.iter().find(|offer| offer.pkg == package.pkg) else {

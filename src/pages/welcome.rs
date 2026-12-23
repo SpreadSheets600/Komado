@@ -74,7 +74,11 @@ impl Render for Welcome {
             .gap(px(10.))
             .pt(px(6.))
             .child(
-                button("extensions", "Add extensions", Some("puzzle"), Tone::Primary, cx)
+                button("start", "Start", Some("arrow-right"), Tone::Primary, cx)
+                    .on_click(|_, window, cx| leave(Tab::Home, window, cx)),
+            )
+            .child(
+                button("extensions", "Add extensions", Some("puzzle"), Tone::Quiet, cx)
                     .on_click(|_, window, cx| leave(Tab::Extensions, window, cx)),
             )
             .child(button("backup", "Bring in a backup", Some("folder-open"), Tone::Quiet, cx).on_click(
@@ -82,12 +86,8 @@ impl Render for Welcome {
                     leave(Tab::Library, window, cx);
                     bring_in(cx);
                 },
-            ))
-            .child(
-                button("look-around", "Look around first", None, Tone::Quiet, cx)
-                    .on_click(|_, window, cx| leave(Tab::Home, window, cx)),
-            );
-        let about = "Titles and artwork are here already. What you watch and read comes from extensions, which you add from repositories other people keep: those for Mihon, Aniyomi, Mangayomi and LNReader all work.";
+            ));
+        let about = "Comics are ready to read. Shows, novels and more comics come from extensions, which you add from repositories other people keep: those for Mihon, Aniyomi, Mangayomi and LNReader all work.";
         div()
             .relative()
             .size_full()

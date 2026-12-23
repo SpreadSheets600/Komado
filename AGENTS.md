@@ -29,7 +29,8 @@ those images after any UI change.
 | `src/ui.rs` | Shared components (buttons, segmented controls, cards, shelves) |
 | `src/pages/` | One file per screen. `home.rs` is Home, Comics, Novels and Shows; `reader.rs` shows pages, `novel.rs` text; `welcome.rs` is what someone new sees |
 | `src/art.rs` | Images: disk cache, decoding, memory budget |
-| `src/anilist.rs` | Discovery (AniList GraphQL) |
+| `src/anilist.rs` | Discovery (AniList GraphQL), and the limit on what is asked of AniList |
+| `src/anilist_sync.rs` | The library and someone's AniList list, kept alike |
 | `src/host.rs` | Client for the extension host |
 | `src/extensions.rs` | Extension repositories, installing, title matching |
 | `src/store.rs` | SQLite: library, progress, settings |
@@ -49,7 +50,10 @@ those images after any UI change.
 
 ## Rules
 
-- Komado ships no sources and names none. People add their own extension repositories.
+- Komado ships one source, MangaDex, through the public API it has for apps (`assets/sources/mangadex.js`). It
+  names no other: people add their own extension repositories.
+- Everything asked of AniList goes through `anilist::ask`, with what it costs. AniList allows 30 a minute and
+  counts every list in a question and every title saved, not requests.
 - Network and file work goes through `blocking::unblock`, never on the UI thread. Single SQLite rows
   are fine where they are needed.
 - Every screen has to work at 390 px and at 1440 px wide, and with a keyboard.

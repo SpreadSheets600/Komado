@@ -1,3 +1,4 @@
+use crate::anilist_sync;
 use crate::app::{Route, Tab, go, refresh};
 use crate::core::Core;
 use crate::input::{FieldEvent, TextField};
@@ -376,6 +377,7 @@ pub fn work_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
         let own = work.clone();
         items.push(Item::new(label, name, move |_, cx| {
             Core::get(cx).store.set_in_library(&own, !saved).ok();
+            anilist_sync::soon();
             refresh(cx);
         }));
         let own = work.clone();

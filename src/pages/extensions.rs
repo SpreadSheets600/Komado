@@ -75,7 +75,8 @@ impl Extensions {
         let bare = |text: &str| text.to_lowercase().replace(' ', "");
         let wanted = bare(self.filter.read(cx).text());
         let matches = |package: &Package| bare(&package.name).contains(&wanted);
-        let offered = || self.repos.iter().flat_map(|repo| &repo.packages);
+        let own = extensions::own(&language);
+        let offered = || self.repos.iter().flat_map(|repo| &repo.packages).chain([&own]);
         let mut rows = vec![Row::Top];
 
         let installed: Vec<_> = self.installed.iter().filter(|e| e.package.kind == self.kind).collect();
@@ -250,8 +251,7 @@ impl Extensions {
                 page.arrange(cx);
             }),
         );
-        let any = !repos.is_empty() || !self.installed.is_empty();
-        let about = "Series come from extensions, and extensions from repositories other people keep. Paste a link to one for Mihon, Aniyomi, Mangayomi or LNReader. Add only those you trust: extensions are programs.";
+        let about = "Comics from MangaDex are here from the start. Everything else comes from repositories other people keep: paste a link to one for Mihon, Aniyomi, Mangayomi or LNReader. Add only those you trust, extensions are programs.";
         div()
             .flex()
             .flex_col()
@@ -275,16 +275,14 @@ impl Extensions {
             .when(!repos.is_empty(), |el| {
                 el.child(panel(cx).py(px(10.)).pr(px(6.)).flex().flex_col().gap(px(4.)).children(repos))
             })
-            .when(any, |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .gap(px(10.))
-                        .when(narrow, |el| el.flex_col())
-                        .child(kinds)
-                        .child(div().when(!narrow, |el| el.flex_1()).child(field("search", &self.filter, cx))),
-                )
-            })
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .when(narrow, |el| el.flex_col())
+                    .child(kinds)
+                    .child(div().when(!narrow, |el| el.flex_1()).child(field("search", &self.filter, cx))),
+            )
     }
 
     fn line(&self, package: &Package, window: &mut Window, cx: &mut Context<Self>) -> Div {

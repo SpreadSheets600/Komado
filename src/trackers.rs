@@ -1,6 +1,7 @@
 //! Lists kept on other sites. What is finished here is marked there, and what is there can come here.
 
 use crate::anilist;
+use crate::anilist_sync;
 use crate::core::Core;
 use crate::extensions::similarity;
 use crate::model::{Entry, Kind, Work};
@@ -102,11 +103,6 @@ impl Service {
         self != Self::MangaUpdates || kind != Kind::Anime
     }
 
-    /// Whether everything on its list can be brought here.
-    pub fn gives_lists(self) -> bool {
-        matches!(self, Self::AniList | Self::MyAnimeList)
-    }
-
     pub fn page(self, kind: Kind, id: &str) -> String {
         let word = if kind == Kind::Anime { "anime" } else { "manga" };
         match self {
@@ -148,7 +144,7 @@ fn base36(mut number: u64) -> String {
 #[serde(default)]
 pub struct Account {
     pub name: String,
-    user: String,
+    pub user: String,
     token: String,
     refresh: String,
     /// When the token stops working. 0 for one that does not.
@@ -172,6 +168,9 @@ fn keep(core: &Core, service: Service, account: &Account) -> Result<()> {
 }
 
 pub fn disconnect(core: &Core, service: Service) -> Result<()> {
+    if service == Service::AniList {
+        anilist_sync::forget(core)?;
+    }
     core.store.set_setting(&service.setting(), "")
 }
 
@@ -200,11 +199,11 @@ impl Status {
     }
 
     /// Its place among the names a site has for them, in the order of `ALL`.
-    fn word<T: Copy>(self, words: [T; 5]) -> T {
+    pub fn word<T: Copy>(self, words: [T; 5]) -> T {
         words[self as usize]
     }
 
-    fn of<T: PartialEq>(words: [T; 5], word: T) -> Self {
+    pub fn of<T: PartialEq>(words: [T; 5], word: T) -> Self {
         words.iter().position(|known| *known == word).map_or(Self::Current, |ix| Self::ALL[ix])
     }
 }
@@ -286,7 +285,10 @@ fn send(core: &Core, method: &str, url: &str, headers: &[(&str, &str)], body: Bo
 /// Asks as the person signed in.
 fn ask(core: &Core, service: Service, method: &str, path: &str, body: Body) -> Result<(u16, Value)> {
     let base = match service {
-        Service::AniList => anilist::API,
+        Service::AniList => {
+            let Body::Json(body) = body else { bail!("AniList is only asked in JSON.") };
+            return Ok((200, ask_anilist(core, 1, 1, &body)?));
+        }
         Service::MyAnimeList => "https://api.myanimelist.net/v2",
         Service::Kitsu => "https://kitsu.app/api/edge",
         Service::MangaUpdates => "https://api.mangaupdates.com/v1",
@@ -304,11 +306,22 @@ fn ask(core: &Core, service: Service, method: &str, path: &str, body: Body) -> R
         _ => {}
     }
     let (status, answer) = send(core, method, &format!("{base}{path}"), &headers, body)?;
-    let refused = answer["errors"][0]["message"].as_str().is_some_and(|text| text.contains("Invalid token"));
-    if status == 401 || service == Service::AniList && refused {
+    if status == 401 {
         return Err(signed_out(service));
     }
     Ok((status, answer))
+}
+
+/// Asks AniList as the person signed in. See `anilist::ask` for what it costs.
+pub fn ask_anilist(core: &Core, cost: u32, spare: u32, body: &Value) -> Result<Value> {
+    let service = Service::AniList;
+    let (status, answer) = anilist::ask(core, Some(&token(core, service)?), cost, spare, body)?;
+    let said = answer["errors"][0]["message"].as_str().unwrap_or_default();
+    if status == 401 || said.contains("Invalid token") {
+        return Err(signed_out(service));
+    }
+    // Some of what was asked can have worked.
+    if answer["data"].is_null() { good(service, (status, answer)) } else { Ok(answer) }
 }
 
 fn signed_out(service: Service) -> anyhow::Error {
@@ -697,6 +710,10 @@ pub fn track(core: &Core, service: Service, work: &Work) -> Result<Option<Track>
                 let pairs = found.names.iter().flat_map(|name| ours.iter().map(move |own| similarity(name, own)));
                 pairs.fold(0f32, f32::max)
             };
+            let missed = format!("unmatched:{}:{}", service.name(), work.key);
+            if core.store.cached::<()>(&missed).is_some_and(|((), age)| age < 7 * 86_400) {
+                return Ok(None);
+            }
             let all = search(core, service, work.kind, &work.title)?;
             // A novel and the comic made from it share their name.
             let same_kind = |found: &Match| found.detail.contains("NOVEL") == (work.kind == Kind::Novel);
@@ -704,7 +721,11 @@ pub fn track(core: &Core, service: Service, work: &Work) -> Result<Option<Track>
                 .into_iter()
                 .map(|found| (near(&found), found))
                 .max_by(|a, b| a.0.total_cmp(&b.0).then(same_kind(&a.1).cmp(&same_kind(&b.1))));
-            best.filter(|(near, _)| *near > 0.9).map(|(_, found)| (found.id, found.title))
+            let best = best.filter(|(near, _)| *near > 0.9).map(|(_, found)| (found.id, found.title));
+            if best.is_none() {
+                core.store.cache(&missed, &())?;
+            }
+            best
         }
     };
     let Some((id, title)) = id else { return Ok(None) };
@@ -779,7 +800,7 @@ pub fn read(core: &Core, service: Service, kind: Kind, id: &str) -> Result<Optio
 }
 
 // In the order of `Status::ALL`.
-const ANILIST: [&str; 5] = ["CURRENT", "PLANNING", "COMPLETED", "PAUSED", "DROPPED"];
+pub const ANILIST: [&str; 5] = ["CURRENT", "PLANNING", "COMPLETED", "PAUSED", "DROPPED"];
 const KITSU: [&str; 5] = ["current", "planned", "completed", "on_hold", "dropped"];
 const SHIKIMORI: [&str; 5] = ["watching", "planned", "completed", "on_hold", "dropped"];
 const MANGA_UPDATES: [i64; 5] = [0, 1, 2, 4, 3];
@@ -922,16 +943,17 @@ pub fn reached<'a>(core: &Core, work: &Work, entries: impl IntoIterator<Item = &
             log::error!("keeping what {} has to hear: {error}", service.name());
         }
     }
+    anilist_sync::soon();
     let core = core.clone();
     std::thread::spawn(move || deliver(&core));
 }
 
-/// Tells the sites what they have not heard yet. Blocks.
+/// Tells the sites what they have not heard yet, except AniList: see `anilist_sync`. Blocks.
 pub fn deliver(core: &Core) {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _held = ONE_AT_A_TIME.lock().unwrap();
     for (work, service, number) in core.store.awaiting().unwrap_or_default() {
-        if account(core, service).is_none() {
+        if service == Service::AniList || account(core, service).is_none() {
             continue;
         }
         let told = move_up(core, service, &work, number);
@@ -954,7 +976,7 @@ fn move_up(core: &Core, service: Service, work: &Work, number: u32) -> Result<()
 }
 
 /// The mark after `number` was finished. It never goes back, and what is completed stays so.
-fn moved(mark: Mark, number: u32) -> Mark {
+pub fn moved(mark: Mark, number: u32) -> Mark {
     if mark.progress >= number || mark.status == Status::Completed {
         return mark;
     }
@@ -962,35 +984,11 @@ fn moved(mark: Mark, number: u32) -> Mark {
     Mark { status, progress: number, ..mark }
 }
 
-/// Brings a site's whole list into the library, and says how many titles came. Blocks.
-pub fn bring_in(core: &Core, service: Service) -> Result<usize> {
+/// Brings someone's MyAnimeList into the library, and says how many titles came. Blocks.
+pub fn bring_in(core: &Core) -> Result<usize> {
     let mut count = 0;
     for kind in [Kind::Anime, Kind::Manga] {
-        let account = account(core, service).ok_or_else(|| signed_out(service))?;
-        let rows = match service {
-            Service::AniList => {
-                let user: i64 = account.user.parse()?;
-                let query = anilist::with_card(
-                    "query ($user: Int, $type: MediaType) { MediaListCollection(userId: $user, type: $type) {
-                        lists { isCustomList entries { status progress media { ...card } } } } }",
-                );
-                let body = json!({ "query": query, "variables": { "user": user, "type": anilist::media_type(kind) } });
-                let answer = good(service, ask(core, service, "POST", "", Body::Json(body))?)?;
-                let lists = answer["data"]["MediaListCollection"]["lists"].as_array().cloned().unwrap_or_default();
-                let entries = lists.iter().filter(|list| list["isCustomList"] != true).flat_map(|list| {
-                    let entries = list["entries"].as_array().cloned().unwrap_or_default();
-                    entries.into_iter().filter_map(|row| {
-                        let status = Status::of(ANILIST, row["status"].as_str()?);
-                        let work = anilist::works(&json!([row["media"]])).pop()?;
-                        Some((work, status, row["progress"].as_u64().unwrap_or(0) as u32))
-                    })
-                });
-                entries.collect::<Vec<_>>()
-            }
-            Service::MyAnimeList => mal_list(core, kind)?,
-            _ => bail!("{} has no list to bring in.", service.name()),
-        };
-        for (work, status, progress) in rows {
+        for (work, status, progress) in mal_list(core, kind)? {
             if status == Status::Dropped {
                 continue;
             }
@@ -999,10 +997,7 @@ pub fn bring_in(core: &Core, service: Service) -> Result<usize> {
             if !core.store.in_library(&work.key)? {
                 core.store.set_in_library(&work, true)?;
             }
-            if status != Status::Current {
-                let list = core.store.add_category(status.name(kind))?;
-                core.store.set_category(&work.key, list, true)?;
-            }
+            anilist_sync::shelve(core, &work, status)?;
             // Only their numbers are known until a source lists them.
             let done: Vec<Entry> = (1..=progress).map(|number| Entry::numbered(number as f64)).collect();
             core.store.set_done(&work, &done.iter().collect::<Vec<_>>(), true)?;
