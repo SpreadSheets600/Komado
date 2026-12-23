@@ -46,10 +46,10 @@ density=$(adb shell wm density | grep -oE '[0-9]+' | tail -1)
 px() { echo $(($1 * density / 160)); }
 tap() { adb shell input tap "$(px "$1")" "$(px "$2")"; }
 failed=0
-shoot() { # name seconds
+shoot() { # name seconds [activity]
     sleep "$2"
     adb exec-out screencap -p >"$out/$1.png"
-    if ! adb shell dumpsys activity activities | grep -E "[rR]esumedActivity" | grep -q "$app"; then
+    if ! adb shell dumpsys activity activities | grep -E "[rR]esumedActivity" | grep -q "$app.*${3:-GpuiActivity}"; then
         echo "::error::Komado is not on the screen for $1"
         failed=1
     fi
@@ -60,15 +60,17 @@ launch() {
     sleep 20
 }
 
+# A fresh system sets up its input devices for a while, which cancels gestures.
+sleep 45
 adb logcat -c
 launch
 shoot home 5
 adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
 shoot continue 4
 tap 100 510
-shoot player 20
+shoot player 20 PlayerActivity
 tap 450 200
-shoot player-controls 1
+shoot player-controls 1 PlayerActivity
 launch
 adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
 sleep 3
