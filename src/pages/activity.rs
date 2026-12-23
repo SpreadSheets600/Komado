@@ -1,6 +1,7 @@
 use crate::app::{Route, Tab, go, refresh};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
+use crate::mascot::Pose;
 use crate::model::{Progress, Work};
 use crate::overlay::{Item, menu};
 use crate::pages::library::work_menu;
@@ -110,7 +111,7 @@ impl Activity {
             }
             Row::Bottom => self.bottom(cx).pb(safe_bottom(window)),
         };
-        div().pl(left).pr(right).child(row.w_full().max_w(px(860.))).into_any_element()
+        div().pl(left).pr(right).child(row.w_full().max_w(COLUMN)).into_any_element()
     }
 
     fn top(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -140,15 +141,7 @@ impl Activity {
             .flex_col()
             .items_start()
             .gap(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .w_full()
-                    .items_end()
-                    .justify_between()
-                    .child(page_title("Activity", about, window, cx))
-                    .child(action.bg(colors.raised)),
-            )
+            .child(page_title("Activity", about, Some(action.bg(colors.raised).into_any_element()), window, cx))
             .child(parts)
     }
 
@@ -158,23 +151,21 @@ impl Activity {
             return div();
         }
         match self.part {
-            Part::New => div()
-                .pt(px(20.))
-                .child(notice(
-                    "bell",
+            Part::New => div().pt(px(20.)).child(
+                notice(
+                    Pose::Sleep,
                     "Nothing new yet",
                     "Komado looks for new episodes and chapters of the titles in your library, and lists them here.",
                     cx,
-                ))
+                )
                 .child(
-                    div().flex().child(
-                        button("library", "Open library", Some("library"), Tone::Quiet, cx)
-                            .on_click(|_, window, cx| go(Route::Tab(Tab::Library), window, cx)),
-                    ),
+                    button("library", "Open library", Some("library"), Tone::Quiet, cx)
+                        .on_click(|_, window, cx| go(Route::Tab(Tab::Library), window, cx)),
                 ),
+            ),
             Part::History => {
                 let text = "What you read and watch shows up here, so you can go back to it.";
-                div().pt(px(20.)).child(notice("history", "No history", text, cx))
+                div().pt(px(20.)).child(notice(Pose::Wait, "No history", text, cx))
             }
         }
     }
@@ -195,27 +186,21 @@ fn line(
     pressable(div().id(("line", ix)), format!("{}, {about}", work.title), cx)
         .flex()
         .items_center()
-        .gap(px(14.))
+        .gap(px(16.))
         .mx(px(-10.))
         .p(px(8.))
         .rounded(PANEL)
         .hover(|s| s.bg(colors.raised))
         .active(|s| s.opacity(0.8))
         .when(faded, |el| el.opacity(0.55))
-        .child(div().flex_none().w(px(46.)).h(px(66.)).child(picture(
-            cover.as_ref(),
-            px(8.),
-            colors.raised,
-            window,
-            cx,
-        )))
+        .child(div().flex_none().w(px(46.)).h(px(66.)).child(picture(cover.as_ref(), SMALL, colors.raised, window, cx)))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(3.))
+                .gap(px(4.))
                 .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).truncate().child(work.title.clone()))
                 .child(div().text_size(px(14.)).truncate().text_color(colors.muted).child(about)),
         )

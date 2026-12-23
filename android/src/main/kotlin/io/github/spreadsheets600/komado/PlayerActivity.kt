@@ -30,7 +30,6 @@ import android.widget.Button
 import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -44,9 +43,14 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.ForwardingRenderer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
@@ -74,14 +78,18 @@ class PlayerActivity : Activity() {
     private lateinit var unlock: View
     private lateinit var sheet: View
     private lateinit var choices: LinearLayout
-    private lateinit var busy: ProgressBar
+    private lateinit var busy: View
 
+    private val bold by lazy { Typeface.createFromAsset(assets, "BricolageGrotesque-SemiBold.ttf") }
     private var accent = 0
     private var start = 0L
     private var hasPrevious = false
     private var hasNext = false
     private var speed = 1f
     private var subtitleSize = 1f
+
+    /** How much later subtitles come than the file says. The playing thread reads it. */
+    @Volatile private var subtitleDelay = 0L
     private var goesOn = true
     private var skips = "button"
     private var parts = listOf<Part>()
@@ -112,6 +120,9 @@ class PlayerActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.player)
+        val texts = listOf(R.id.message, R.id.hint, R.id.episode, R.id.position, R.id.duration, R.id.skip)
+        for (id in texts) findViewById<TextView>(id).typeface = bold
+        findViewById<TextView>(R.id.series).typeface = Typeface.createFromAsset(assets, "DelaGothicOne-Subset.ttf")
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         hideSystemBars()
@@ -140,11 +151,12 @@ class PlayerActivity : Activity() {
         findViewById<TextView>(R.id.series).text = about.optString("title")
 
         skip.backgroundTintList = ColorStateList.valueOf(accent)
-        busy.indeterminateTintList = ColorStateList.valueOf(accent)
+        playButton.backgroundTintList = ColorStateList.valueOf(accent)
+        playButton.imageTintList = ColorStateList.valueOf(getColor(R.color.background))
         bar.setPlayedColor(accent)
         bar.setScrubberColor(accent)
 
-        player = ExoPlayer.Builder(this).setHandleAudioBecomingNoisy(true).build()
+        player = ExoPlayer.Builder(this, renderers()).setHandleAudioBecomingNoisy(true).build()
         player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
         player.setPlaybackSpeed(speed)
         player.addListener(listener)
@@ -186,9 +198,25 @@ class PlayerActivity : Activity() {
         show(true)
     }
 
+    /** Media3's own, with subtitles that can come sooner or later. */
+    private fun renderers() = object : DefaultRenderersFactory(this) {
+        override fun buildTextRenderers(
+            context: Context,
+            output: TextOutput,
+            outputLooper: Looper,
+            extensionRendererMode: Int,
+            out: ArrayList<Renderer>,
+        ) {
+            out += object : ForwardingRenderer(TextRenderer(output, outputLooper)) {
+                override fun render(positionUs: Long, elapsedRealtimeUs: Long) =
+                    super.render(positionUs - subtitleDelay * 1000, elapsedRealtimeUs)
+            }
+        }
+    }
+
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
-            busy.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
+            load(state == Player.STATE_BUFFERING)
             if (state != Player.STATE_ENDED) return
             report("at")
             when {
@@ -232,7 +260,7 @@ class PlayerActivity : Activity() {
                 servers = Choice()
                 videos = Choice()
                 message.visibility = View.GONE
-                busy.visibility = View.VISIBLE
+                load(true)
             }
             "play" -> play(JSONObject(text))
             "choices" -> {
@@ -247,10 +275,10 @@ class PlayerActivity : Activity() {
                 start = maxOf(start, player.currentPosition)
                 player.stop()
                 message.visibility = View.GONE
-                busy.visibility = View.VISIBLE
+                load(true)
             }
             "fail" -> {
-                busy.visibility = View.GONE
+                load(false)
                 message.text = text
                 message.visibility = View.VISIBLE
                 show(true)
@@ -333,6 +361,12 @@ class PlayerActivity : Activity() {
             if (!shown) target.visibility = View.GONE
         }
         if (!on) hideSystemBars() else hideSoon()
+    }
+
+    /** The cat, in the place of the buttons it would sit on. */
+    private fun load(on: Boolean) {
+        busy.visibility = if (on) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.middle).visibility = if (on) View.INVISIBLE else View.VISIBLE
     }
 
     private fun hideSoon() {
@@ -595,6 +629,13 @@ class PlayerActivity : Activity() {
             event("setting", "player.subtitle-size", subtitleSize.toDouble(), 0.0)
             fillSheet()
         }
+        if (player.currentTracks.containsType(C.TRACK_TYPE_TEXT)) {
+            val now = if (subtitleDelay == 0L) "In time" else "%+.1f s".format(subtitleDelay / 1000f)
+            group("Subtitle timing", listOf("Sooner", now, "Later"), 1) {
+                subtitleDelay = if (it == 1) 0 else subtitleDelay + (it - 1) * 500
+                fillSheet()
+            }
+        }
         val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
         group("Speed", speeds.map { "${it.toString().removeSuffix(".0")}×" }, speeds.indexOf(speed)) {
             speed = speeds[it]
@@ -632,6 +673,7 @@ class PlayerActivity : Activity() {
         choices.addView(
             TextView(this).apply {
                 text = title
+                typeface = bold
                 textSize = 13f
                 setTextColor(getColor(R.color.muted))
                 setPadding(dp(22), dp(10), dp(22), dp(8))
@@ -643,7 +685,7 @@ class PlayerActivity : Activity() {
             val chip = TextView(this).apply {
                 text = name.ifBlank { "Option ${at + 1}" }
                 textSize = 14f
-                typeface = Typeface.DEFAULT_BOLD
+                typeface = bold
                 isClickable = true
                 isFocusable = true
                 isSelected = at == on

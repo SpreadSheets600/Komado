@@ -3,6 +3,7 @@ use crate::app::{Route, Tab, go};
 use crate::core::Core;
 use crate::extensions::{Installed, Items, Source, sources};
 use crate::input::{FieldEvent, TextField};
+use crate::mascot::Pose;
 use crate::model::{Kind, Work};
 use crate::overlay::say;
 use crate::pages::{
@@ -259,16 +260,38 @@ impl Browse {
     fn load(&mut self, cx: &mut Context<Self>) {
         let page = self.page + 1;
         let text = self.field.read(cx).text().trim().to_owned();
-        let request = find(Core::get(cx), self.kind, self.listing, self.source.clone(), self.show.clone(), text, page);
+        let core = Core::get(cx);
+        // Last time's first page is there to look at while the source is asked again.
+        let key = self.source.as_ref().filter(|_| page == 1 && text.is_empty()).and_then(|(_, source)| {
+            let shown = match self.show {
+                Show::Popular => "popular",
+                Show::Latest => "latest",
+                Show::Filtered(_) => return None,
+            };
+            Some(format!("{shown}:{}", source.id))
+        });
+        if let Some((found, _)) = key.as_ref().and_then(|key| core.store.cached::<Vec<Work>>(key)) {
+            self.found = found;
+        }
+        let request = find(core.clone(), self.kind, self.listing, self.source.clone(), self.show.clone(), text, page);
         self.loading = true;
         self.error = None;
+        cx.notify();
         self.search = cx.spawn(async move |this, cx| {
             let found = request.await;
+            if let (Some(key), Ok((works, _))) = (key, &found)
+                && let Err(error) = core.store.cache(&key, works)
+            {
+                log::warn!("keeping {key}: {error}");
+            }
             this.update(cx, |browse, cx| {
                 browse.loading = false;
                 match found {
                     Ok((works, more)) => {
                         browse.page = page;
+                        if page == 1 {
+                            browse.found.clear();
+                        }
                         // Sources repeat titles across pages when their lists move.
                         let new: Vec<_> =
                             works.into_iter().filter(|new| browse.found.iter().all(|old| old.key != new.key)).collect();
@@ -296,9 +319,10 @@ impl Browse {
                 return self.end_of_all(window, cx).pl(left).pr(right).into_any_element();
             };
             let width = card_width(window);
-            let cards = works.iter().enumerate().map(|(at, work)| work_card(at, work, width, window, cx)).collect();
+            let cards =
+                works.iter().enumerate().map(|(at, work)| work_card(at, work, None, width, window, cx)).collect();
             let id = format!("{name}-{ix}");
-            return shelf(id, name, None, &handle, cards, window, cx).pt_0().pb(px(14.)).into_any_element();
+            return shelf(id, name, None, &handle, cards, window, cx).pt_0().pb(px(16.)).into_any_element();
         }
         let (count, width, gap) = columns(window);
         let start = (ix - 1) * count;
@@ -307,8 +331,8 @@ impl Browse {
         }
         let works = &self.found[start..(start + count).min(self.found.len())];
         let cards: Vec<_> =
-            works.iter().enumerate().map(|(at, work)| work_card(start + at, work, width, window, cx)).collect();
-        div().flex().gap(gap).pl(left).pr(right).pb(px(26.)).children(cards).into_any_element()
+            works.iter().enumerate().map(|(at, work)| work_card(start + at, work, None, width, window, cx)).collect();
+        div().flex().gap(gap).pl(left).pr(right).pb(px(24.)).children(cards).into_any_element()
     }
 
     fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -353,19 +377,21 @@ impl Browse {
             .pb(px(24.))
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(px(16.))
             .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .justify_between()
-                    .pr(right)
-                    .child(page_title("Browse", Some(about), window, cx))
-                    .child(
+                page_title(
+                    "Browse",
+                    Some(about),
+                    Some(
                         icon_button("extensions", "puzzle", "Extensions", cx)
                             .bg(colors.raised)
-                            .on_click(|_, window, cx| go(Route::Tab(Tab::Extensions), window, cx)),
+                            .on_click(|_, window, cx| go(Route::Tab(Tab::Extensions), window, cx))
+                            .into_any_element(),
                     ),
+                    window,
+                    cx,
+                )
+                .pr(right),
             )
             .child(
                 div()
@@ -402,7 +428,7 @@ impl Browse {
             let without = (!self.without.is_empty()).then(|| format!("Nothing in {}.", self.without.join(", ")));
             return page.text_size(px(14.)).text_color(palette(cx).muted).children(without);
         };
-        page.child(notice("search", "Search all sources", text, cx))
+        page.child(notice(Pose::Wait, "Search all sources", text, cx))
     }
 
     fn footer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -417,8 +443,8 @@ impl Browse {
                 .on_click(cx.listener(|browse, _, _, cx| browse.load(cx)));
             let error = error.clone();
             let pass = check_button(&error, cx, |browse: &mut Self, cx| browse.load(cx));
-            page.child(notice("triangle-alert", "That did not load", error, cx))
-                .child(div().flex().flex_wrap().gap(px(10.)).children(pass).child(retry))
+            let both = div().flex().flex_wrap().justify_center().gap(px(12.)).children(pass).child(retry);
+            page.child(notice(Pose::Worry, "That did not load", error, cx).child(both))
         } else if self.loading {
             page.child(loading("browse-loading", cx))
         } else if self.found.is_empty() {
@@ -428,7 +454,7 @@ impl Browse {
                 button("elsewhere", "Search your sources", Some("layers"), Tone::Primary, cx)
                     .on_click(cx.listener(|browse, _, _, cx| browse.show_everywhere(cx)))
             });
-            page.child(notice("search", "No titles found", text, cx)).child(div().flex().children(elsewhere))
+            page.child(notice(Pose::Worry, "No titles found", text, cx).children(elsewhere))
         } else {
             page
         }
@@ -449,14 +475,14 @@ pub fn field(symbol: &'static str, field: &Entity<TextField>, cx: &App) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(11.))
-        .h(px(50.))
-        .px(px(17.))
+        .gap(px(12.))
+        .h(CONTROL)
+        .px(px(16.))
         .rounded_full()
         .bg(colors.raised)
         .border_1()
         .border_color(colors.line)
-        .text_size(px(16.))
+        .text_size(px(15.))
         .child(icon(symbol, 18., colors.muted))
         .child(div().flex_1().min_w_0().child(field.clone()))
 }

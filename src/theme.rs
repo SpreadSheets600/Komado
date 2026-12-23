@@ -6,11 +6,11 @@ use gpui::{App, Global, Hsla, Rgba, hsla};
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
-pub const SANS: &str = "DM Sans";
-/// The text of novels.
-pub const READING: &str = "Literata";
-/// Titles and headings.
-pub const DISPLAY: &str = "Space Grotesk";
+pub const SANS: &str = "Bricolage Grotesque";
+/// Titles, headings and numerals: the letters of posters. Latin, kana and the few kanji the app uses.
+pub const DISPLAY: &str = "Dela Gothic One";
+/// The places in a ranked shelf. Digits only.
+pub const DIGITS: &str = "Rampart One";
 
 /// Seal-stamp vermilion, used until artwork sets another colour.
 pub const VERMILION: Hsla = hsla(0.028, 0.78, 0.58, 1.);
@@ -29,7 +29,7 @@ pub const ACCENTS: [(&str, &str, Hsla); 7] = [
 /// Laid over pages in the evening.
 pub const WARMTH: Hsla = hsla(0.08, 1., 0.45, 1.);
 
-/// What is around the pages of a comic.
+/// What is around the pages of a manga.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Backdrop {
     /// The app's own.
@@ -47,29 +47,6 @@ impl Backdrop {
             Self::Black => gpui::black(),
             Self::Grey => hsla(0., 0., 0.22, 1.),
             Self::White => gpui::white(),
-        }
-    }
-}
-
-/// What a novel is printed on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub enum Paper {
-    /// The app's own.
-    #[default]
-    App,
-    Black,
-    Sepia,
-    White,
-}
-
-impl Paper {
-    /// The paper and the ink.
-    pub fn colors(self, colors: &Palette) -> (Hsla, Hsla) {
-        match self {
-            Self::App => (colors.bg, colors.text.opacity(0.88)),
-            Self::Black => (gpui::black(), hsla(0., 0., 0.7, 1.)),
-            Self::Sepia => (hsla(0.11, 0.42, 0.87, 1.), hsla(0.07, 0.35, 0.18, 1.)),
-            Self::White => (hsla(0.12, 0.2, 0.97, 1.), hsla(0., 0., 0.13, 1.)),
         }
     }
 }

@@ -41,6 +41,9 @@ impl Core {
         let http = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(60)))
             .timeout_connect(Some(Duration::from_secs(12)))
+            // A page of covers is many small files from one place. Connecting takes longer than they do.
+            .max_idle_connections(32)
+            .max_idle_connections_per_host(16)
             .user_agent(concat!("Komado/", env!("CARGO_PKG_VERSION")))
             .build()
             .new_agent();

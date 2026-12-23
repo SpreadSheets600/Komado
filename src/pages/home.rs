@@ -1,23 +1,28 @@
 use crate::anilist::{self, Discover, LISTINGS, Listing, listings};
 use crate::anilist_sync;
 use crate::app::{Route, Tab, go};
-use crate::art::{ArtKey, Fit, preload};
+use crate::art::{ArtKey, Fit, fetch, preload};
 use crate::core::Core;
+use crate::mascot::Pose;
 use crate::model::{Kind, Progress, Work};
 use crate::pages::library::work_menu;
 use crate::store::now;
-use crate::theme::{DISPLAY, palette, palette_of};
+use crate::theme::{DIGITS, DISPLAY, palette, palette_of};
 use crate::ui::*;
+use futures::stream::{self, StreamExt};
 use gpui::{prelude::*, *};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-const CACHE: &str = "discover-3";
-/// Trending lists move slowly.
+const CACHE: &str = "discover-4";
+/// How long each title stays at the top.
 const HERO_TIME: Duration = Duration::from_secs(9);
 
+/// Listings shown by their place in them.
+const TOP: [&str; 2] = ["anime", "manga"];
+
 /// The listings shown on Home, which has every kind.
-const MIXED: [&str; 6] = ["shows", "comics", "novels", "season", "best-shows", "best-comics"];
+const MIXED: [&str; 6] = ["anime", "manga", "season", "manhwa", "best-anime", "best-manga"];
 
 #[derive(Clone, Copy)]
 enum Section {
@@ -28,7 +33,7 @@ enum Section {
     End,
 }
 
-/// A page of shelves under one large title at a time: Home, Comics, Novels and Shows.
+/// A page of shelves under one large title at a time: Home, Manga and Anime.
 pub struct Home {
     /// The only kind shown, or all.
     kind: Option<Kind>,
@@ -113,7 +118,10 @@ impl Home {
             this.update(cx, |home, cx| {
                 home.loading = false;
                 match found {
-                    Ok(found) => home.show(found, cx),
+                    Ok(found) => {
+                        home.show(found, cx);
+                        home.fetch_covers(cx);
+                    }
                     Err(error) => home.error = Some(error.to_string()),
                 }
                 cx.notify();
@@ -123,12 +131,33 @@ impl Home {
         .detach();
     }
 
+    /// Brings the covers further down before they are scrolled to.
+    fn fetch_covers(&self, cx: &App) {
+        let core = Core::get(cx);
+        let shown = self.sections.iter().filter_map(|(section, _)| match section {
+            Section::Listing(listing) => Some(self.discover.list(listing)),
+            _ => None,
+        });
+        let covers: Vec<_> = shown.flatten().filter_map(|work| ArtKey::cover(work, Fit::Thumb)).collect();
+        cx.background_spawn(async move {
+            let fetched = covers.into_iter().map(|cover| {
+                let core = core.clone();
+                async move { fetch(&core, &cover).await }
+            });
+            let mut fetched = stream::iter(fetched).buffer_unordered(4);
+            while let Some(done) = fetched.next().await {
+                if let Err(error) = done {
+                    log::debug!("a cover: {error}");
+                }
+            }
+        })
+        .detach();
+    }
+
     fn show(&mut self, discover: Discover, cx: &mut Context<Self>) {
         let ranked = |kind: Kind, count: usize| {
             let trending = listings(kind).next().map_or(&[][..], |listing| discover.list(listing));
-            // Many novels have no other picture than their cover.
-            let wide =
-                |(_, work): &(usize, Work)| work.cover.is_some() && (work.banner.is_some() || work.kind == Kind::Novel);
+            let wide = |(_, work): &(usize, Work)| work.cover.is_some() && work.banner.is_some();
             (1..).zip(trending.iter().cloned()).filter(wide).take(count).collect::<Vec<_>>()
         };
         self.heroes = match self.kind {
@@ -208,7 +237,11 @@ impl Home {
                 let more = outlined(("all", ix), "See all", cx)
                     .aria_label(format!("See all of {}", listing.title))
                     .on_click(move |_, window, cx| go(Route::Listing(listing), window, cx));
-                works(listing.id, listing.title, Some(more), &handle, self.discover.list(listing), window, cx)
+                let found = self.discover.list(listing);
+                if TOP.contains(&listing.id) {
+                    return top_ten(listing.id, listing.title, Some(more), &handle, found, window, cx);
+                }
+                works(listing.id, listing.title, Some(more), &handle, found, window, cx)
             }
             Section::End => div().h(safe_bottom(window)).into_any_element(),
         }
@@ -224,24 +257,6 @@ impl Home {
             ("Extensions", "puzzle", Tab::Extensions),
             ("Settings", "settings", Tab::Settings),
         ];
-        // Comics and novels share a place in the bar, and are chosen between here.
-        let names = match self.kind {
-            Some(Kind::Manga | Kind::Novel) => {
-                vec![(Kind::Manga.shelf(), Tab::Comics), (Kind::Novel.shelf(), Tab::Novels)]
-            }
-            Some(Kind::Anime) => vec![(Kind::Anime.shelf(), Tab::Shows)],
-            None => vec![("Komado", Tab::Home)],
-        };
-        let own = self.kind.map(|kind| kind.shelf());
-        let names = names.into_iter().map(|(name, tab)| {
-            let on = own.is_none_or(|own| own == name);
-            pressable(div().id(name), name, cx)
-                .aria_selected(on)
-                .py(px(8.))
-                .text_color(colors.text.opacity(if on { 1. } else { 0.65 }))
-                .child(name)
-                .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
-        });
         div()
             .absolute()
             .top(safe_top(window) + px(10.))
@@ -251,13 +266,10 @@ impl Home {
             .items_center()
             .child(
                 div()
-                    .flex()
                     .flex_1()
-                    .gap(px(14.))
                     .font_family(DISPLAY)
-                    .font_weight(FontWeight::BOLD)
-                    .text_size(px(21.))
-                    .children(names),
+                    .text_size(px(20.))
+                    .child(self.kind.map_or("Komado", |kind| kind.shelf())),
             )
             .child(div().flex().mr(px(-8.)).rounded_full().bg(colors.bg.opacity(0.55)).children(
                 places.into_iter().map(|(label, name, tab)| {
@@ -274,22 +286,22 @@ impl Home {
         let (left, right) = gutters(window);
         let view = window.viewport_size().height;
         let height =
-            if narrow { (view * 0.72).clamp(px(460.), px(660.)) } else { (view * 0.62).clamp(px(440.), px(640.)) };
-        let frame = div().relative().w_full().h(height);
+            if narrow { (view * 0.72).clamp(px(460.), px(660.)) } else { (view * 0.7).clamp(px(460.), px(760.)) };
+        let frame = div().relative().w_full().h(height).overflow_hidden();
         let shortcuts = narrow.then(|| self.shortcuts(window, cx));
 
         let Some((rank, work)) = self.heroes.get(self.hero).cloned() else {
             let error = self.error.clone();
-            let body = div().absolute().left(left).right(right).bottom(px(40.));
+            let body = div().absolute().left(left).right(right).bottom(height * 0.2);
             return frame
                 .child(match error {
-                    Some(error) => body.child(notice("triangle-alert", "Nothing to show yet", error, cx)).child(
-                        div().flex().child(
+                    Some(error) => body.child(
+                        notice(Pose::Worry, "Nothing to show yet", error, cx).child(
                             button("retry", "Try again", Some("refresh-cw"), Tone::Quiet, cx)
                                 .on_click(cx.listener(|home, _, _, cx| home.load(cx))),
                         ),
                     ),
-                    None => body.child(loading("home-loading", cx)),
+                    None => div().size_full().flex().items_center().justify_center().child(loading("home-loading", cx)),
                 })
                 .children(shortcuts)
                 .into_any_element();
@@ -303,7 +315,11 @@ impl Home {
         let over = div().absolute().inset_0().child(backdrop(&work, window, cx)).with_animation(
             ("hero", self.hero),
             Animation::new(Duration::from_millis(900)).with_easing(ease_in_out),
-            |el, t| el.opacity(t),
+            |el, t| {
+                // It comes a little closer as it appears.
+                let out = relative(-0.06 * (1. - t).powi(2));
+                el.opacity(t).left(out).right(out).top(out).bottom(out)
+            },
         );
 
         let open = |resume: bool| {
@@ -329,95 +345,188 @@ impl Home {
                 cx.notify();
             }))
         };
-        let dots = div().flex().flex_none().ml(px(-4.)).children((0..self.heroes.len()).map(|ix| {
-            let on = ix == self.hero;
-            pressable(div().id(("dot", ix)), format!("Show {}", self.heroes[ix].1.title), cx)
-                .flex()
-                .items_center()
-                .h(px(24.))
-                .px(px(2.))
-                .child(
-                    div().h(px(7.)).rounded_full().bg(colors.text.opacity(if on { 0.95 } else { 0.35 })).with_spring(
-                        ("dot-width", ix),
-                        SpringAnimation::new(SpringConfig::new(300., 32., 1.)).to(if on { 22f32 } else { 7. }),
-                        |el, width| el.w(px(width.max(1.))),
-                    ),
-                )
-                .on_click(cx.listener(move |home, _, _, cx| {
-                    home.turn(ix, cx);
-                    home.rotate(cx);
-                }))
-        }));
+        let panels = page_width(window) >= px(1040.);
+        let dots = (!panels).then(|| {
+            div().flex().flex_none().ml(px(-4.)).children((0..self.heroes.len()).map(|ix| {
+                let on = ix == self.hero;
+                pressable(div().id(("dot", ix)), format!("Show {}", self.heroes[ix].1.title), cx)
+                    .flex()
+                    .items_center()
+                    .h(px(24.))
+                    .px(px(2.))
+                    .child(
+                        div()
+                            .h(px(7.))
+                            .rounded_full()
+                            .bg(if on { colors.accent } else { colors.text.opacity(0.3) })
+                            .with_spring(
+                                ("dot-width", ix),
+                                SpringAnimation::new(SpringConfig::new(300., 32., 1.)).to(if on { 22f32 } else { 7. }),
+                                |el, width| el.w(px(width.max(1.))),
+                            ),
+                    )
+                    .on_click(cx.listener(move |home, _, _, cx| {
+                        home.turn(ix, cx);
+                        home.rotate(cx);
+                    }))
+            }))
+        });
+        let panels = panels.then(|| self.panels(window, cx));
         let genres = work.genres.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
         let facts: Vec<_> = work.facts.iter().cloned().chain((!genres.is_empty()).then_some(genres)).collect();
 
+        // Everything comes in anew with each title.
+        let turn = self.hero;
+        let rising = |ix: usize, el: AnyElement| rise(el, ElementId::from(("hero-line", turn * 8 + ix)), ix * 2);
         let about = div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
-            .max_w(px(660.))
+            .max_w(px(620.))
             .gap(px(12.))
-            .child(kicker(&format!("#{rank} trending"), cx))
-            .child(
+            .child(rising(0, label(format!("No. {rank} trending"), cx).into_any_element()))
+            .child(rising(
+                1,
                 pressable(div().id("hero-open"), format!("Open {}", work.title), cx)
                     // In line with the text around it, border and all.
                     .ml(px(-2.))
                     .rounded(RADIUS)
-                    .child(series_title(&work.title, if narrow { [40., 32., 26.] } else { [52., 42., 32.] }, cx))
-                    .on_click(open(false)),
-            )
-            .child(
+                    .child(series_title(&work.title, if narrow { [34., 27., 21.] } else { [50., 38., 28.] }, cx))
+                    .on_click(open(false))
+                    .into_any_element(),
+            ))
+            .child(rising(
+                2,
                 div()
                     .text_size(px(14.))
                     .font_weight(FontWeight::MEDIUM)
                     .truncate()
                     .text_color(colors.text.opacity(0.75))
-                    .child(facts.join("  ·  ")),
-            )
+                    .child(facts.join("  ·  "))
+                    .into_any_element(),
+            ))
             .when(!narrow, |el| {
                 el.children(work.blurb.as_ref().map(|blurb| {
-                    div()
-                        .max_w(px(560.))
-                        .text_size(px(15.))
-                        .line_height(px(23.))
-                        .line_clamp(2)
-                        .text_ellipsis()
-                        .text_color(colors.text.opacity(0.75))
-                        .child(blurb.replace('\n', " "))
+                    rising(
+                        3,
+                        div()
+                            .max_w(px(560.))
+                            .text_size(px(15.))
+                            .line_height(px(23.))
+                            .line_clamp(2)
+                            .text_ellipsis()
+                            .text_color(colors.text.opacity(0.75))
+                            .child(blurb.replace('\n', " "))
+                            .into_any_element(),
+                    )
                 }))
             })
-            .child(div().flex().flex_wrap().gap(px(10.)).pt(px(4.)).child(start).child(save));
+            .child(rising(
+                4,
+                div().flex().flex_wrap().gap(px(12.)).pt(px(4.)).child(start).child(save).into_any_element(),
+            ));
         frame
             .id("hero")
             .on_scroll(cx.listener(Self::pushed))
             .child(div().absolute().inset_0().children(under))
             .child(over)
-            .child(scrim(0., colors.bg, 1.).top(relative(0.3)))
-            .child(scrim(0., colors.bg, 0.7).top(relative(0.55)))
+            .child(scrim(0., colors.bg, if narrow { 0.95 } else { 0.8 }).top(relative(if narrow { 0.3 } else { 0.4 })))
             .when(narrow, |el| el.child(scrim(180., colors.bg, 0.6).bottom(relative(0.75))))
-            .when(!narrow, |el| el.child(scrim(90., colors.bg, 0.86).right(relative(0.3))))
+            .when(!narrow, |el| el.child(scrim(90., colors.bg, 0.92).right(relative(0.35))))
+            // The picture ends in the dots manga are shaded with.
+            .child(div().absolute().left_0().right_0().bottom_0().h(height * 0.24).child(halftone(
+                colors.bg,
+                if narrow { 8. } else { 11. },
+                Dots::Down,
+            )))
             .child(
                 div()
                     .absolute()
                     .left(left)
                     .right(right)
-                    .bottom(px(8.))
+                    .bottom(px(if narrow { 8. } else { 26. }))
                     .flex()
                     .map(|el| if narrow { el.flex_col().gap(px(12.)) } else { el.items_end().justify_between() })
                     .child(about)
-                    .child(dots),
+                    .children(dots)
+                    .children(panels),
             )
             .children(shortcuts)
             .into_any_element()
+    }
+
+    /// The titles to come, side by side like the panels of a page. The one on screen stands out.
+    fn panels(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        const HEIGHT: f32 = 124.;
+        const WIDTH: f32 = 86.;
+        let colors = palette(cx);
+        let panels: Vec<_> = (0..self.heroes.len())
+            .map(|ix| {
+                let work = &self.heroes[ix].1;
+                let on = ix == self.hero;
+                let cover = ArtKey::cover(work, Fit::Panel);
+                let own = palette_of(tint(work), cx);
+                let time = on.then(|| {
+                    div().h_full().rounded_full().bg(colors.accent).with_animation(
+                        ("time", self.hero),
+                        // It crawls: more frames would not show.
+                        Animation::new(HERO_TIME).with_max_fps(12.),
+                        |el, t| el.w(relative(t)),
+                    )
+                });
+                pressable(div().id(("panel", ix)), format!("Show {}", work.title), cx)
+                    .relative()
+                    .flex_none()
+                    .border_0()
+                    .w(px(WIDTH))
+                    .h(px(HEIGHT + 24.))
+                    .ml(px(if ix == 0 { 0. } else { 7. - HEIGHT * SLANT }))
+                    .child(
+                        div()
+                            .absolute()
+                            .w(px(WIDTH))
+                            .h(px(HEIGHT))
+                            .child(leaning(own.surface, None))
+                            .child(picture(cover.as_ref(), px(0.), transparent_black(), window, cx))
+                            .child(leaning(transparent_black(), on.then_some(colors.accent)))
+                            .with_spring(
+                                ("panel-up", ix),
+                                SpringAnimation::new(SNAPPY).to(if on { 1f32 } else { 0. }),
+                                |el, t| el.top(px(12. - 12. * t)).opacity((0.55 + 0.45 * t).min(1.)),
+                            ),
+                    )
+                    .hover(|s| s.opacity(0.85))
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom(px(3.))
+                            .left(px(2.))
+                            .w(px(WIDTH - HEIGHT * SLANT - 4.))
+                            .h(px(3.))
+                            .rounded_full()
+                            .when(on, |el| el.bg(colors.text.opacity(0.2)))
+                            .children(time),
+                    )
+                    .on_click(cx.listener(move |home, _, _, cx| {
+                        home.turn(ix, cx);
+                        home.rotate(cx);
+                    }))
+            })
+            .collect();
+        div().flex().flex_none().children(panels)
     }
 
     fn continue_row(&self, handle: &ScrollHandle, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.recent.is_empty() {
             return div().into_any_element();
         }
-        let width = if compact(window) { px(248.) } else { px(300.) };
         let recent = self.recent.clone();
+        // A few share the row, many go past its end.
+        let (left, right) = gutters(window);
+        let least = if compact(window) { px(248.) } else { px(300.) };
+        let gaps = px(16.) * (recent.len() - 1) as f32;
+        let width = ((page_width(window) - left - right - gaps) / recent.len() as f32).clamp(least, px(460.));
         let items = recent
             .iter()
             .enumerate()
@@ -441,7 +550,7 @@ impl Home {
             .map(|(ix, airing)| {
                 let when = if airing.at <= at { "out now".into() } else { relative_time(airing.at - at) };
                 let work = airing.work.clone();
-                card(ix, &work, Some(format!("Ep {} · {when}", airing.episode)), width, window, cx)
+                card(ix, &work, Some(format!("Ep {} · {when}", airing.episode)), None, width, window, cx)
                     .on_click(move |_, window, cx| go(Route::Title { work: work.clone(), resume: false }, window, cx))
                     .into_any_element()
             })
@@ -464,7 +573,46 @@ pub fn works(
         return div().into_any_element();
     }
     let width = card_width(window);
-    let items = works.iter().enumerate().map(|(ix, work)| work_card(ix, work, width, window, cx)).collect();
+    let items = works.iter().enumerate().map(|(ix, work)| work_card(ix, work, None, width, window, cx)).collect();
+    shelf(id, title, more, handle, items, window, cx).into_any_element()
+}
+
+/// The first ten of a listing, each with its place behind it.
+fn top_ten(
+    id: &'static str,
+    title: &'static str,
+    more: Option<Stateful<Div>>,
+    handle: &ScrollHandle,
+    works: &[Work],
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    if works.is_empty() {
+        return div().into_any_element();
+    }
+    let colors = palette(cx);
+    let width = card_width(window);
+    let size = f32::from(width) * 0.86;
+    let items = works
+        .iter()
+        .take(10)
+        .enumerate()
+        .map(|(ix, work)| {
+            let room = if ix < 9 { size * 0.62 } else { size * 1.16 };
+            let own = palette_of(tint(work), cx);
+            let place = div()
+                .absolute()
+                .left_0()
+                .top(width * 1.5 - px(size * 1.02))
+                .font_family(DIGITS)
+                .text_size(px(size))
+                .line_height(relative(1.))
+                .text_color(if ix < 3 { own.accent } else { colors.text.opacity(0.45) })
+                .child((ix + 1).to_string());
+            let card = work_card(ix, work, None, width, window, cx);
+            div().relative().flex_none().pl(px(room)).child(place).child(card).into_any_element()
+        })
+        .collect();
     shelf(id, title, more, handle, items, window, cx).into_any_element()
 }
 
@@ -477,12 +625,13 @@ pub fn save_button(saved: bool, cx: &App) -> Stateful<Div> {
 pub fn work_card(
     id: impl Into<ElementId>,
     work: &Work,
+    badge: Option<usize>,
     width: Pixels,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let (target, held) = (work.clone(), work.clone());
-    card(id, work, None, width, window, cx)
+    card(id, work, None, badge, width, window, cx)
         .on_click(move |_, window, cx| go(Route::Title { work: target.clone(), resume: false }, window, cx))
         .on_aux_click(move |event, window, cx| work_menu(held.clone(), event.position(), window, cx))
         .into_any_element()
@@ -513,6 +662,9 @@ fn resume_card(
         .h(width * 0.5625)
         .rounded(PANEL)
         .bg(own.surface)
+        // A border would show as a frame around the picture.
+        .border_0()
+        .focus_visible(move |s| s.shadow(vec![ring(own.accent)]))
         .active(|s| s.opacity(0.8))
         .hover(move |s| s.shadow(vec![ring(own.accent)]))
         .child(picture(art.as_ref(), PANEL, own.raised, window, cx))
@@ -520,9 +672,9 @@ fn resume_card(
         .child(
             div()
                 .absolute()
-                .left(px(14.))
-                .right(px(14.))
-                .bottom(px(13.))
+                .left(px(16.))
+                .right(px(16.))
+                .bottom(px(16.))
                 .flex()
                 .flex_col()
                 .gap(px(4.))
@@ -534,7 +686,7 @@ fn resume_card(
                         .text_color(own.text.opacity(0.8))
                         .child(format!("{} · {left}", progress.label)),
                 )
-                .child(div().pt(px(5.)).child(bar(progress.fraction(), &own))),
+                .child(div().pt(px(4.)).child(bar(progress.fraction(), &own))),
         )
         .on_click(move |_, window, cx| go(Route::Title { work: target.clone(), resume: true }, window, cx))
         .on_aux_click(move |event, window, cx| work_menu(held.clone(), event.position(), window, cx))

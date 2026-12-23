@@ -2,6 +2,7 @@ use crate::app::{Route, go, refresh};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
 use crate::downloads::{self, Download, State, size};
+use crate::mascot::Pose;
 use crate::model::Work;
 use crate::overlay::{Item, menu, say};
 use crate::theme::palette;
@@ -82,10 +83,10 @@ impl Downloads {
                 let text = "Use the arrow beside a chapter or an episode, and it can be read or watched without a \
                             connection.";
                 let end = div().pb(safe_bottom(window));
-                if empty { end.pt(px(20.)).child(notice("download", "Nothing downloaded", text, cx)) } else { end }
+                if empty { end.pt(px(20.)).child(notice(Pose::Sleep, "Nothing downloaded", text, cx)) } else { end }
             }
         };
-        div().pl(left).pr(right).child(row.w_full().max_w(px(860.))).into_any_element()
+        div().pl(left).pr(right).child(row.w_full().max_w(COLUMN)).into_any_element()
     }
 
     fn top(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -95,18 +96,14 @@ impl Downloads {
         let bytes: u64 = self.rows.iter().map(|row| if let Row::Kept(kept) = row { kept.bytes } else { 0 }).sum();
         let paused = core.flag("downloads.paused");
         let (name, label) = if paused { ("play", "Go on downloading") } else { ("pause", "Pause downloads") };
-        div()
-            .flex()
-            .items_end()
-            .justify_between()
-            .child(page_title("Downloads", (bytes > 0).then(|| format!("{} on this device", size(bytes))), window, cx))
-            .when(waiting, |el| {
-                el.child(
-                    icon_button("pause", name, label, cx)
-                        .bg(colors.raised)
-                        .on_click(move |_, _, cx| settle(downloads::set_paused(&Core::get(cx), !paused), cx)),
-                )
-            })
+        let about = (bytes > 0).then(|| format!("{} on this device", size(bytes)));
+        let pause = waiting.then(|| {
+            icon_button("pause", name, label, cx)
+                .bg(colors.raised)
+                .on_click(move |_, _, cx| settle(downloads::set_paused(&Core::get(cx), !paused), cx))
+                .into_any_element()
+        });
+        page_title("Downloads", about, pause, window, cx)
     }
 }
 
@@ -125,19 +122,13 @@ fn line(ix: usize, work: &Work, about: String, window: &mut Window, cx: &mut App
     pressable(div().id(("line", ix)), format!("{}, {about}", work.title), cx)
         .flex()
         .items_center()
-        .gap(px(14.))
+        .gap(px(16.))
         .mx(px(-10.))
         .p(px(8.))
         .rounded(PANEL)
         .hover(|s| s.bg(colors.raised))
         .active(|s| s.opacity(0.8))
-        .child(div().flex_none().w(px(46.)).h(px(66.)).child(picture(
-            cover.as_ref(),
-            px(8.),
-            colors.raised,
-            window,
-            cx,
-        )))
+        .child(div().flex_none().w(px(46.)).h(px(66.)).child(picture(cover.as_ref(), SMALL, colors.raised, window, cx)))
         .on_click(move |_, window, cx| go(Route::Title { work: target.clone(), resume: false }, window, cx))
 }
 
@@ -148,7 +139,7 @@ fn words(title: &str, about: String, cx: &App) -> Div {
         .min_w_0()
         .flex()
         .flex_col()
-        .gap(px(3.))
+        .gap(px(4.))
         .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).truncate().child(title.to_owned()))
         .child(div().text_size(px(14.)).line_clamp(2).text_ellipsis().text_color(colors.muted).child(about))
 }
@@ -177,7 +168,7 @@ fn coming(ix: usize, download: Download, window: &mut Window, cx: &mut App) -> D
         settle(downloads::remove(&Core::get(cx), &key, std::slice::from_ref(&id)), cx);
     });
     let progress = (*bytes > 0 && *state == State::Waiting)
-        .then(|| div().pt(px(5.)).max_w(px(420.)).child(bar(download.fraction(), &colors)));
+        .then(|| div().pt(px(4.)).max_w(px(420.)).child(bar(download.fraction(), &colors)));
     div().child(
         line(ix, work, about.clone(), window, cx)
             .child(words(&work.title, about, cx).children(progress))

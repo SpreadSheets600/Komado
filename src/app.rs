@@ -9,14 +9,19 @@ use crate::overlay::Overlay;
 use crate::pages::player::Player;
 use crate::pages::{
     self, activity::Activity, browse::Browse, calendar::Calendar, downloads::Downloads, extensions::Extensions,
-    home::Home, library::Library, novel::Novel, reader::Reader, settings::Settings, title::TitlePage, welcome::Welcome,
+    home::Home, library::Library, reader::Reader, settings::Settings, title::TitlePage, welcome::Welcome,
 };
 use crate::theme::{DISPLAY, SANS, Theme, VERMILION, palette};
-use crate::ui::{SIDEBAR, compact, icon, pressable, scrim};
+use crate::ui::{
+    Dots, FOLDED, RAIL, SIDEBAR, SNAPPY, TITLEBAR, compact, halftone, has_titlebar, icon, icon_button, pressable, scrim,
+};
 use gpui::{prelude::*, *};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
 
-actions!(komado, [Back, Search, NextControl, PreviousControl, ShowKeys]);
+actions!(komado, [Back, Search, NextControl, PreviousControl, ShowKeys, FoldSidebar]);
 
 const CONTEXT: &str = "Komado";
 
@@ -29,6 +34,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("/", Search, Some("Komado && !TextField")),
         KeyBinding::new("?", ShowKeys, Some("Komado && !TextField")),
         KeyBinding::new(command!("f"), Search, Some(CONTEXT)),
+        KeyBinding::new(command!("b"), FoldSidebar, Some(CONTEXT)),
     ]);
 }
 
@@ -53,9 +59,8 @@ pub enum Route {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Home,
-    Comics,
-    Novels,
-    Shows,
+    Manga,
+    Anime,
     Library,
     /// When episodes air.
     Calendar,
@@ -70,19 +75,37 @@ pub enum Tab {
 
 type Place = (Tab, &'static str, &'static str);
 
-/// Where the bar on phones goes. The sidebar has novels too, which are beside the comics on phones.
+/// Where the bar on phones goes.
 const TABS: [Place; 4] = [
     (Tab::Home, "Home", "house"),
-    (Tab::Comics, "Comics", "book-open"),
-    (Tab::Shows, "Shows", "tv"),
+    (Tab::Manga, "Manga", "book-open"),
+    (Tab::Anime, "Anime", "tv"),
     (Tab::Library, "Library", "library"),
 ];
-const NOVELS: Place = (Tab::Novels, "Novels", "book");
-const CALENDAR: Place = (Tab::Calendar, "Calendar", "calendar");
-const ACTIVITY: Place = (Tab::Activity, "Activity", "history");
-const DOWNLOADS: Place = (Tab::Downloads, "Downloads", "download");
-const EXTENSIONS: Place = (Tab::Extensions, "Extensions", "puzzle");
-const SETTINGS: Place = (Tab::Settings, "Settings", "settings");
+/// Where the sidebar goes besides, in two groups.
+const KEEPING: [Place; 3] = [
+    (Tab::Calendar, "Calendar", "calendar"),
+    (Tab::Activity, "Activity", "history"),
+    (Tab::Downloads, "Downloads", "download"),
+];
+const RUNNING: [Place; 2] = [(Tab::Extensions, "Extensions", "puzzle"), (Tab::Settings, "Settings", "settings")];
+/// Between two places in the sidebar, and between its groups.
+const PLACE: f32 = 45.;
+const GROUP: f32 = 22.;
+
+/// The name of a page without artwork, in the large letters behind it.
+fn behind(tab: Tab) -> Option<&'static str> {
+    Some(match tab {
+        Tab::Home | Tab::Manga | Tab::Anime => return None,
+        Tab::Library => "本棚",
+        Tab::Calendar => "放送表",
+        Tab::Activity => "履歴",
+        Tab::Downloads => "保存",
+        Tab::Browse => "探す",
+        Tab::Extensions => "拡張",
+        Tab::Settings => "設定",
+    })
+}
 
 struct Nav {
     root: WeakEntity<Root>,
@@ -155,7 +178,6 @@ enum Page {
     Welcome(Entity<Welcome>),
     Title(Entity<TitlePage>),
     Reader(Entity<Reader>),
-    Novel(Entity<Novel>),
     #[cfg(not(target_os = "android"))]
     Player(Entity<Player>),
 }
@@ -164,9 +186,8 @@ pub struct Root {
     focus: FocusHandle,
     tab: Tab,
     home: Entity<Home>,
-    comics: Entity<Home>,
-    novels: Entity<Home>,
-    shows: Entity<Home>,
+    manga: Entity<Home>,
+    anime: Entity<Home>,
     browse: Entity<Browse>,
     library: Entity<Library>,
     calendar: Entity<Calendar>,
@@ -178,6 +199,9 @@ pub struct Root {
     stack: Vec<Page>,
     /// Counts page changes, so each one plays its transition.
     visit: usize,
+    /// Which way the page on screen came in, in pixels.
+    from: Point<Pixels>,
+    folded: bool,
     seed: Hsla,
     _subscriptions: [Subscription; 2],
 }
@@ -199,9 +223,8 @@ impl Root {
             focus,
             tab: Tab::Home,
             home: cx.new(|_| Home::new(None)),
-            comics: cx.new(|_| Home::new(Some(Kind::Manga))),
-            novels: cx.new(|_| Home::new(Some(Kind::Novel))),
-            shows: cx.new(|_| Home::new(Some(Kind::Anime))),
+            manga: cx.new(|_| Home::new(Some(Kind::Manga))),
+            anime: cx.new(|_| Home::new(Some(Kind::Anime))),
             browse: cx.new(|cx| Browse::new(window, cx)),
             library: cx.new(Library::new),
             calendar: cx.new(|_| Calendar::new()),
@@ -212,9 +235,12 @@ impl Root {
             overlay,
             stack: Vec::new(),
             visit: 0,
+            from: point(px(0.), px(0.)),
+            folded: Core::get(cx).flag("look.folded"),
             seed: VERMILION,
             _subscriptions: [focus_lost, returned],
         };
+        FOLDED.store(root.folded, Ordering::Relaxed);
         root.refresh(cx);
         match std::env::var("KOMADO_OPEN").as_deref() {
             Ok("welcome") => root.welcome(cx),
@@ -235,6 +261,10 @@ impl Root {
     }
 
     fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        self.from = match route {
+            Route::Tab(_) | Route::Listing(_) => point(px(0.), px(22.)),
+            Route::Title { .. } | Route::Entry { .. } => point(px(36.), px(0.)),
+        };
         match route {
             Route::Tab(tab) => {
                 self.stack.clear();
@@ -250,7 +280,6 @@ impl Root {
             }
             Route::Entry { work, entries, ix } => match work.kind {
                 Kind::Manga => self.stack.push(Page::Reader(cx.new(|cx| Reader::new(work, entries, ix, window, cx)))),
-                Kind::Novel => self.stack.push(Page::Novel(cx.new(|cx| Novel::new(work, entries, ix, cx)))),
                 #[cfg(not(target_os = "android"))]
                 Kind::Anime => {
                     let player = cx.new(|cx| Player::new(work, entries, ix, window, cx));
@@ -271,6 +300,7 @@ impl Root {
             }
             self.tab = Tab::Home;
         }
+        self.from = point(px(-36.), px(0.));
         self.arrive(window, cx);
         true
     }
@@ -282,14 +312,21 @@ impl Root {
         cx.notify();
     }
 
+    fn fold(&mut self, cx: &mut Context<Self>) {
+        self.folded = !self.folded;
+        FOLDED.store(self.folded, Ordering::Relaxed);
+        if let Err(error) = Core::get(cx).store.set_setting("look.folded", if self.folded { "1" } else { "0" }) {
+            log::error!("remembering the sidebar: {error}");
+        }
+        cx.refresh_windows();
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         match self.stack.last() {
             Some(Page::Title(page)) => page.update(cx, |page, cx| page.refresh(cx)),
             Some(_) => {}
             None => match self.tab {
-                Tab::Home | Tab::Comics | Tab::Novels | Tab::Shows => {
-                    self.front().update(cx, |page, cx| page.refresh(cx))
-                }
+                Tab::Home | Tab::Manga | Tab::Anime => self.front().update(cx, |page, cx| page.refresh(cx)),
                 Tab::Browse => self.browse.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Library => self.library.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Calendar => self.calendar.update(cx, |page, cx| page.refresh(cx)),
@@ -304,7 +341,6 @@ impl Root {
     fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = match self.stack.last() {
             Some(Page::Reader(page)) => page.read(cx).focus.clone(),
-            Some(Page::Novel(page)) => page.read(cx).focus.clone(),
             #[cfg(not(target_os = "android"))]
             Some(Page::Player(page)) => page.read(cx).focus.clone(),
             _ => self.focus.clone(),
@@ -315,9 +351,8 @@ impl Root {
     /// The page of shelves for this tab.
     fn front(&self) -> Entity<Home> {
         match self.tab {
-            Tab::Comics => self.comics.clone(),
-            Tab::Novels => self.novels.clone(),
-            Tab::Shows => self.shows.clone(),
+            Tab::Manga => self.manga.clone(),
+            Tab::Anime => self.anime.clone(),
             _ => self.home.clone(),
         }
     }
@@ -327,9 +362,7 @@ impl Root {
         match self.stack.last() {
             Some(Page::Title(page)) => page.read(cx).seed(),
             Some(_) => None,
-            None if matches!(self.tab, Tab::Home | Tab::Comics | Tab::Novels | Tab::Shows) => {
-                self.front().read(cx).seed()
-            }
+            None if matches!(self.tab, Tab::Home | Tab::Manga | Tab::Anime) => self.front().read(cx).seed(),
             None => None,
         }
     }
@@ -339,12 +372,11 @@ impl Root {
             Some(Page::Welcome(page)) => (page.clone().into_any_element(), true),
             Some(Page::Title(page)) => (page.clone().into_any_element(), false),
             Some(Page::Reader(page)) => (page.clone().into_any_element(), true),
-            Some(Page::Novel(page)) => (page.clone().into_any_element(), true),
             #[cfg(not(target_os = "android"))]
             Some(Page::Player(page)) => (page.clone().into_any_element(), true),
             None => {
                 let page = match self.tab {
-                    Tab::Home | Tab::Comics | Tab::Novels | Tab::Shows => self.front().into_any_element(),
+                    Tab::Home | Tab::Manga | Tab::Anime => self.front().into_any_element(),
                     Tab::Browse => self.browse.clone().into_any_element(),
                     Tab::Library => self.library.clone().into_any_element(),
                     Tab::Calendar => self.calendar.clone().into_any_element(),
@@ -361,98 +393,180 @@ impl Root {
     fn place(&self, (tab, label, name): Place, cx: &App) -> Stateful<Div> {
         let colors = palette(cx);
         let on = self.tab == tab;
-        let color = if on { colors.text } else { colors.muted };
         pressable(div().id(label), label, cx)
             .aria_selected(on)
-            .relative()
             .flex()
+            .flex_none()
             .items_center()
-            .gap(px(13.))
+            .gap(px(12.))
             .h(px(42.))
-            .px(px(12.))
-            .rounded(px(11.))
+            .px(px(10.))
+            .overflow_hidden()
+            .rounded_full()
             .text_size(px(14.))
-            .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-            .text_color(color)
-            .map(|el| if on { el.bg(colors.raised) } else { el.hover(|s| s.bg(colors.raised.opacity(0.6))) })
-            .when(on, |el| {
-                el.child(
-                    div().absolute().left(px(-14.)).top(px(9.)).w(px(3.)).h(px(20.)).rounded_full().bg(colors.accent),
-                )
-            })
+            .whitespace_nowrap()
+            .font_weight(if on { FontWeight::BOLD } else { FontWeight::MEDIUM })
+            .text_color(if on { colors.text } else { colors.muted })
+            .when(!on, |el| el.hover(|s| s.bg(colors.text.opacity(0.05)).text_color(colors.text)))
+            .active(|s| s.opacity(0.7))
             .child(icon(name, 18., if on { colors.accent } else { colors.muted }))
             .child(label)
+            .when(self.folded, |el| el.tooltip(move |_, cx| cx.new(|_| Tip(label)).into()))
             .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
     }
 
-    fn sidebar(&self, window: &Window, cx: &App) -> impl IntoElement {
+    fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = palette(cx);
         let safe = window.insets().safe_area;
+        let folded = self.folded;
         let search = pressable(div().id("search"), "Search", cx)
             .flex()
+            .flex_none()
             .items_center()
-            .gap(px(10.))
+            .gap(px(12.))
             .h(px(42.))
-            .mb(px(14.))
-            .px(px(11.))
-            .rounded(px(11.))
+            .px(px(10.))
+            .overflow_hidden()
+            .rounded_full()
             .bg(colors.raised)
-            .border_1()
-            .border_color(colors.line)
             .hover(|s| s.bg(colors.line))
             .text_size(px(14.))
             .text_color(colors.muted)
-            .child(icon("search", 17., colors.muted))
+            .child(icon("search", 18., colors.muted))
             .child(div().flex_1().child("Search"))
             .child(
                 div()
-                    .px(px(7.))
-                    .rounded(px(6.))
+                    .px(px(8.))
+                    .rounded_full()
                     .bg(colors.line)
                     .text_size(px(12.))
                     .line_height(px(20.))
+                    .whitespace_nowrap()
                     .child(if cfg!(target_os = "macos") { "⌘F" } else { "Ctrl F" }),
             )
             .on_click(|_, window, cx| search(window, cx));
-        div()
+        let toggle = |label: &'static str| {
+            icon_button("fold", "panel-left", label, cx)
+                .size(px(38.))
+                .occlude()
+                .on_click(cx.listener(|root, _, _, cx| root.fold(cx)))
+        };
+        // The mark behind the place one is on slides to the next.
+        let groups: [&[Place]; 3] = [&TABS, &KEEPING, &RUNNING];
+        let mut top = 0.;
+        let mut at = None;
+        for group in groups {
+            for place in group {
+                if place.0 == self.tab {
+                    at = Some(top);
+                }
+                top += PLACE;
+            }
+            top += GROUP;
+        }
+        let mark = at.map(|at| {
+            div().absolute().left_0().right_0().h(px(42.)).rounded_full().bg(colors.accent.opacity(0.16)).with_spring(
+                "mark",
+                SpringAnimation::new(SNAPPY).to(at),
+                |el, at| el.top(px(at)),
+            )
+        });
+        let places = div().relative().flex().flex_col().gap(px(GROUP)).children(mark).children(groups.map(|group| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(PLACE - 42.))
+                // The space after the last place of a group is part of the group.
+                .pb(px(PLACE - 42.))
+                .children(group.iter().map(|place| self.place(*place, cx)))
+        }));
+        let name = div()
+            .flex()
             .flex_none()
-            .w(SIDEBAR)
+            .items_center()
+            .h(px(62.))
+            .pl(px(8.))
+            .overflow_hidden()
+            .child(icon("komado", 26., colors.accent))
+            .child(
+                div()
+                    .flex_1()
+                    .pl(px(12.))
+                    .font_family(DISPLAY)
+                    .text_size(px(18.))
+                    .whitespace_nowrap()
+                    .text_color(colors.text)
+                    .child("Komado"),
+            )
+            .when(!folded, |el| el.child(toggle("Fold the sidebar")));
+        let name = if has_titlebar(window) { handle(name) } else { name };
+        div()
+            .id("sidebar")
+            .flex_none()
             .h_full()
-            .pt(safe.top)
+            .pt(safe.top + px(4.))
             .px(px(12.))
-            .pb(px(14.))
+            .pb(px(16.))
             .flex()
             .flex_col()
-            .gap(px(3.))
+            .overflow_x_hidden()
+            .overflow_y_scroll()
             .bg(colors.surface)
             .border_r_1()
             .border_color(colors.line)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(11.))
-                    .h(px(74.))
-                    .px(px(10.))
-                    .child(icon("komado", 25., colors.accent))
-                    .child(
-                        div()
-                            .font_family(DISPLAY)
-                            .font_weight(FontWeight::BOLD)
-                            .text_size(px(19.))
-                            .text_color(colors.text)
-                            .child("Komado"),
-                    ),
-            )
+            .child(name)
+            .when(folded, |el| el.child(div().pb(px(6.)).pl(px(2.)).child(toggle("Unfold the sidebar"))))
             .child(search)
-            .children(TABS[..2].iter().chain([&NOVELS]).chain(&TABS[2..]).map(|place| self.place(*place, cx)))
-            .child(self.place(CALENDAR, cx))
-            .child(self.place(ACTIVITY, cx))
-            .child(self.place(DOWNLOADS, cx))
-            .child(div().h(px(1.)).mx(px(8.)).my(px(12.)).bg(colors.line))
-            .child(self.place(EXTENSIONS, cx))
-            .child(div().flex_1())
-            .child(self.place(SETTINGS, cx))
+            .child(div().flex_none().h(px(18.)))
+            .child(places)
+            .with_spring("folding", SpringAnimation::new(SNAPPY).to(if folded { 0f32 } else { 1. }), |el, t| {
+                el.w(RAIL + (SIDEBAR - RAIL) * t.clamp(0., 1.))
+            })
+    }
+
+    /// The window's own buttons, and a strip to move it by.
+    fn titlebar(&self, immersive: bool, narrow: bool, window: &Window, cx: &App) -> impl IntoElement {
+        let colors = palette(cx);
+        let beside = match (immersive || narrow, self.folded) {
+            (true, _) => px(0.),
+            (_, true) => RAIL,
+            (_, false) => SIDEBAR,
+        };
+        let control = |label: &'static str, name: &'static str, area: WindowControlArea, act: fn(&mut Window)| {
+            let closes = matches!(area, WindowControlArea::Close);
+            div()
+                .id(label)
+                .role(Role::Button)
+                .aria_label(label)
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(46.))
+                .h_full()
+                .occlude()
+                .window_control_area(area)
+                .hover(move |s| s.bg(if closes { VERMILION } else { colors.text.opacity(0.12) }))
+                .child(icon(name, 15., colors.text))
+                // Windows presses its own.
+                .when(cfg!(not(target_os = "windows")), |el| el.on_click(move |_, window, _| act(window)))
+        };
+        let hides = immersive && !matches!(self.stack.last(), Some(Page::Welcome(_)));
+        let grow = if window.is_maximized() { "Restore" } else { "Maximise" };
+        div()
+            .id("titlebar")
+            .absolute()
+            .top_0()
+            .left(beside)
+            .right_0()
+            .h(TITLEBAR)
+            .flex()
+            // Over a page or a video they wait for the pointer.
+            .when(hides, |el| el.opacity(0.).hover(|s| s.opacity(1.)))
+            .child(scrim(180., colors.bg, 0.8))
+            .child(handle(div().relative().flex_1().h_full()))
+            .child(control("Minimise", "minus", WindowControlArea::Min, |window| window.minimize_window()))
+            .child(control(grow, "square", WindowControlArea::Max, |window| window.zoom_window()))
+            .child(control("Close", "x", WindowControlArea::Close, |window| window.remove_window()))
     }
 
     /// The floating bar of a phone. The tab one is on is wider, and says its name.
@@ -474,8 +588,7 @@ impl Root {
                 .shadow(vec![BoxShadow::new(px(0.), px(8.), colors.shadow).blur_radius(px(28.))])
         };
         let tabs = TABS.iter().enumerate().map(|(ix, place)| {
-            // Novels are in the place of the comics while one is there.
-            let (tab, label, name) = if place.0 == Tab::Comics && self.tab == Tab::Novels { NOVELS } else { *place };
+            let (tab, label, name) = *place;
             let on = self.tab == tab;
             let accent = colors.accent;
             pressable(div().id(label), label, cx)
@@ -494,14 +607,10 @@ impl Root {
                 .child(icon(name, 21., if on { colors.on_accent } else { colors.muted }))
                 .when(on, |el| el.child(label))
                 .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
-                .with_spring(
-                    ("tab", ix),
-                    SpringAnimation::new(SpringConfig::new(420., 36., 1.)).to(if on { 1f32 } else { 0. }),
-                    move |el, t| {
-                        let t = t.clamp(0., 1.);
-                        el.w(bare + (NAMED - bare) * t).bg(accent.opacity(t))
-                    },
-                )
+                .with_spring(("tab", ix), SpringAnimation::new(SNAPPY).to(if on { 1f32 } else { 0. }), move |el, t| {
+                    let t = t.clamp(0., 1.);
+                    el.w(bare + (NAMED - bare) * t).bg(accent.opacity(t))
+                })
         });
         let searching = self.tab == SEARCH;
         div()
@@ -511,7 +620,7 @@ impl Root {
             .bottom_0()
             // Pages scroll underneath, and a press here is not for them.
             .block_mouse_except_scroll()
-            .pt(px(34.))
+            .pt(px(32.))
             .pb(safe.bottom.max(px(6.)) + px(8.))
             .child(scrim(0., colors.bg, 0.94))
             .child(
@@ -519,10 +628,10 @@ impl Root {
                     .relative()
                     .flex()
                     .justify_center()
-                    .gap(px(9.))
-                    .child(float(div().flex().p(px(5.)).children(tabs)))
+                    .gap(px(8.))
+                    .child(float(div().flex().p(px(4.)).children(tabs)))
                     .child(
-                        float(div().relative().w(HEIGHT).p(px(5.))).child(
+                        float(div().relative().w(HEIGHT).p(px(4.))).child(
                             pressable(div().id("search"), "Search", cx)
                                 .aria_selected(searching)
                                 .flex()
@@ -540,6 +649,52 @@ impl Root {
     }
 }
 
+/// What is behind a page that has no artwork of its own.
+fn wallpaper(word: &'static str, narrow: bool, cx: &App) -> Div {
+    let colors = palette(cx);
+    let glow = linear_gradient(
+        180.,
+        linear_color_stop(colors.accent.opacity(0.1), 0.),
+        linear_color_stop(colors.accent.opacity(0.), 1.),
+    );
+    let (size, dots) = if narrow { (60., (220., 170.)) } else { (150., (520., 330.)) };
+    div()
+        .absolute()
+        .inset_0()
+        .overflow_hidden()
+        .child(div().absolute().top_0().left_0().right_0().h(px(340.)).bg(glow))
+        .child(div().absolute().top_0().right_0().w(px(dots.0)).h(px(dots.1)).child(halftone(
+            colors.accent.opacity(0.32),
+            if narrow { 10. } else { 13. },
+            Dots::Corner,
+        )))
+        .child(
+            div()
+                .absolute()
+                .top(px(if narrow { 44. } else { 48. }))
+                .right(px(if narrow { 12. } else { 30. }))
+                .font_family(DISPLAY)
+                .text_size(px(size))
+                .line_height(relative(1.))
+                .whitespace_nowrap()
+                // Solid, or the dots behind make it hard to read.
+                .text_color(colors.bg.blend(colors.accent.opacity(0.13)))
+                .child(word),
+        )
+}
+
+/// Makes an element move the window.
+fn handle(el: Div) -> Div {
+    let el = el.window_control_area(WindowControlArea::Drag);
+    if cfg!(target_os = "windows") {
+        return el;
+    }
+    el.on_mouse_down(MouseButton::Left, |event, window, _| match event.click_count {
+        2 => window.titlebar_double_click(),
+        _ => window.start_window_move(),
+    })
+}
+
 /// Opens the search page, ready to type.
 fn search(window: &Window, cx: &mut App) {
     with_root(window, cx, |root, window, cx| {
@@ -551,9 +706,8 @@ fn search(window: &Window, cx: &mut App) {
 fn first_screen(name: &str, cx: &App) -> Option<Route> {
     Some(Route::Tab(match name {
         "home" => Tab::Home,
-        "comics" => Tab::Comics,
-        "novels" => Tab::Novels,
-        "shows" => Tab::Shows,
+        "manga" => Tab::Manga,
+        "anime" => Tab::Anime,
         "browse" => Tab::Browse,
         "library" => Tab::Library,
         "calendar" => Tab::Calendar,
@@ -575,6 +729,27 @@ fn first_screen(name: &str, cx: &App) -> Option<Route> {
     }))
 }
 
+/// The name of something that only shows its icon.
+struct Tip(&'static str);
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = palette(cx);
+        div()
+            .ml(px(10.))
+            .px(px(12.))
+            .py(px(6.))
+            .rounded_full()
+            .bg(colors.raised)
+            .border_1()
+            .border_color(colors.line)
+            .font_family(SANS)
+            .text_size(px(13.))
+            .text_color(colors.text)
+            .child(self.0)
+    }
+}
+
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(seed) = self.page_seed(cx) {
@@ -594,6 +769,9 @@ impl Render for Root {
         let colors = palette(cx);
         let (page, immersive) = self.page();
         let narrow = compact(window);
+        let from = self.from;
+        let wallpaper =
+            self.stack.is_empty().then(|| behind(self.tab)).flatten().map(|word| wallpaper(word, narrow, cx));
         // A field being typed in is worth more than the bar.
         let typing = window.insets().ime.bottom > px(0.);
         div()
@@ -609,6 +787,7 @@ impl Render for Root {
                 }
             }))
             .on_action(|_: &Search, window, cx| search(window, cx))
+            .on_action(cx.listener(|root, _: &FoldSidebar, _, cx| root.fold(cx)))
             .on_action(cx.listener(|root, _: &ShowKeys, window, cx| {
                 root.go(Route::Tab(Tab::Settings), window, cx);
                 root.settings.update(cx, |page, cx| page.show_keys(cx));
@@ -624,12 +803,15 @@ impl Render for Root {
             .font_family(SANS)
             .flex()
             .when(!immersive && !narrow, |el| el.child(self.sidebar(window, cx)))
-            .child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().child(page).with_animation(
-                ("visit", self.visit),
-                Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()),
-                |el, t| el.opacity(t).top(px(10. * (1. - t))),
+            .child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().children(wallpaper).child(
+                div().relative().size_full().child(page).with_animation(
+                    ("visit", self.visit),
+                    Animation::new(Duration::from_millis(340)).with_easing(ease_out_quint()),
+                    move |el, t| el.opacity(t).left(from.x * (1. - t)).top(from.y * (1. - t)),
+                ),
             ))
             .when(!immersive && narrow && !typing, |el| el.child(self.bar(window, cx)))
+            .when(has_titlebar(window), |el| el.child(self.titlebar(immersive, narrow, window, cx)))
             .child(self.overlay.clone())
     }
 }

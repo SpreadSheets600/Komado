@@ -15,21 +15,24 @@ mod end_to_end;
 mod extensions;
 mod host;
 mod input;
+mod mascot;
 mod model;
 #[cfg(not(target_os = "android"))]
 mod mpv;
 mod overlay;
 mod pages;
 mod store;
-mod sync;
 mod theme;
 mod trackers;
+mod trial;
 mod ui;
 mod updates;
 mod video;
 
 use crate::core::Core;
-use gpui::{App, Bounds, Pixels, Size, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui::{
+    App, Bounds, Pixels, Size, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions, prelude::*, px, size,
+};
 
 /// Everything after the platform is there: fonts, keys and the window.
 fn start(core: Core, cx: &mut App) {
@@ -49,7 +52,12 @@ fn start(core: Core, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: bounds,
         window_min_size: Some(size(px(360.), px(480.))),
-        titlebar: Some(TitlebarOptions { title: Some("Komado".into()), ..Default::default() }),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Komado".into()),
+            appears_transparent: ui::wants_own_frame(),
+            ..Default::default()
+        }),
+        window_decorations: ui::wants_own_frame().then_some(WindowDecorations::Client),
         app_id: Some("komado".into()),
         ..Default::default()
     };
@@ -59,7 +67,6 @@ fn start(core: Core, cx: &mut App) {
     follow_downloads(cx);
     pages::settings::keep_own(cx);
     let core = Core::get(cx);
-    sync::start(core.clone());
     anilist_sync::start(core.clone());
     std::thread::spawn(move || trackers::deliver(&core));
 }

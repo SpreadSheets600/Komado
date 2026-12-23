@@ -54,6 +54,7 @@ icons![
     "file-down",
     "flag",
     "flame",
+    "flask-conical",
     "folder",
     "folder-open",
     "gauge",
@@ -75,6 +76,7 @@ icons![
     "list",
     "list-checks",
     "list-filter",
+    "loader-circle",
     "lock",
     "lock-open",
     "log-out",
@@ -84,6 +86,7 @@ icons![
     "monitor",
     "moon",
     "palette",
+    "panel-left",
     "panel-right",
     "pause",
     "pencil",
@@ -99,6 +102,7 @@ icons![
     "scroll-text",
     "search",
     "settings",
+    "shuffle",
     "shield-check",
     "skip-back",
     "skip-forward",
@@ -137,14 +141,11 @@ impl AssetSource for Assets {
 
 pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     vec![
-        Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-Regular.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-Medium.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-SemiBold.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-Bold.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/Literata-Regular.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/Literata-Italic.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/Literata-Bold.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/SpaceGrotesk-Medium.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/SpaceGrotesk-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-SemiBold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/DelaGothicOne-Subset.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/RampartOne-Digits.ttf")),
     ]
 }

@@ -196,7 +196,7 @@ impl Overlay {
                 .gap(px(12.))
                 .h(px(if narrow { 50. } else { 42. }))
                 .px(px(12.))
-                .rounded(px(11.))
+                .rounded(px(14.))
                 .hover(|s| s.bg(colors.raised))
                 .active(|s| s.opacity(0.7))
                 .text_size(px(15.))
@@ -218,7 +218,7 @@ impl Overlay {
             .flex_col()
             .child(
                 div()
-                    .px(px(14.))
+                    .px(px(16.))
                     .pt(px(8.))
                     .pb(px(8.))
                     .text_size(px(13.))
@@ -309,7 +309,7 @@ impl Render for Overlay {
                         surface(body)
                             .relative()
                             .max_h(room * 0.75)
-                            .rounded_t(px(24.))
+                            .rounded_t(PANEL)
                             .px(px(10.))
                             .pt(px(10.))
                             .pb(insets.bottom + px(14.)),
@@ -329,7 +329,7 @@ impl Render for Overlay {
                     .flex()
                     .justify_center()
                     .px(px(16.))
-                    .child(moved(surface(body).relative().w_full().max_w(px(440.)).rounded(px(22.)).p(px(12.)), -10.))
+                    .child(moved(surface(body).relative().w_full().max_w(px(440.)).rounded(PANEL).p(px(12.)), -10.))
                     .into_any_element(),
             };
             div().absolute().inset_0().child(shade).child(placed)
@@ -348,7 +348,7 @@ impl Render for Overlay {
                         .id("said")
                         .role(Role::Status)
                         .max_w(px(520.))
-                        .rounded(px(22.))
+                        .rounded(PANEL)
                         .px(px(20.))
                         .py(px(12.))
                         .text_size(px(14.))

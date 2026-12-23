@@ -4,8 +4,7 @@
 use crate::core::Core;
 use crate::extensions::from_any;
 use crate::host::USER_AGENT;
-use crate::model::{Block, Entry, Kind, Link, Work};
-use crate::pages::novel::fetch_text;
+use crate::model::{Entry, Kind, Link, Work};
 use crate::video::{Side, Stream, Video, preferred};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use futures::{StreamExt, executor::block_on, stream};
@@ -177,16 +176,6 @@ pub fn pages(core: &Core, work: &Work, entry: &Entry) -> Option<Vec<PathBuf>> {
     (!pages.is_empty()).then_some(pages)
 }
 
-/// The text of a novel's chapter that is on the device, with paths of pictures.
-pub fn text(core: &Core, work: &Work, entry: &Entry) -> Option<Vec<Block>> {
-    let folder = ready(core, work, entry)?;
-    let mut blocks: Vec<Block> = serde_json::from_slice(&fs::read(folder.join(TEXT)).ok()?).ok()?;
-    for name in blocks.iter_mut().filter_map(|block| block.url.as_mut()).filter(|name| !name.starts_with("http")) {
-        *name = folder.join(&name).to_string_lossy().into_owned();
-    }
-    Some(blocks)
-}
-
 /// An episode that is on the device, with addresses of files.
 pub fn video(core: &Core, work: &Work, entry: &Entry) -> Option<Video> {
     let folder = ready(core, work, entry)?;
@@ -232,9 +221,11 @@ pub fn start(core: &Core) {
     }
     let core = core.clone();
     std::thread::spawn(move || {
+        let mut any = false;
         while !paused(&core)
             && let Some(next) = core.store.next_download().ok().flatten()
         {
+            any = true;
             tell_system(&core, Some(&next));
             let (work, key) = (next.work.key.clone(), next.entry.key());
             let result = block_on(fetch(&core, &next));
@@ -256,7 +247,7 @@ pub fn start(core: &Core) {
         core.queue.running.store(false, Ordering::Relaxed);
         core.queue.changed();
         tell_system(&core, None);
-        if !paused(&core) {
+        if any && !paused(&core) {
             let failed = core.store.downloads().unwrap_or_default().iter().filter(|d| d.state == State::Failed).count();
             let text = match failed {
                 0 => "Everything is downloaded.".to_owned(),
@@ -329,10 +320,6 @@ async fn fetch(core: &Core, download: &Download) -> Result<()> {
                 keep_only(folder, &work.link.as_ref().map(|link| link.url.clone()).unwrap_or_default())?;
                 fetch_pages(core, work, entry, folder, &meter).await
             };
-            from_any(core, &work, &download.entry, ask).await
-        }
-        Kind::Novel => {
-            let ask = async |work: &Work, entry: &Entry| save_text(core, work, entry, folder, &meter).await;
             from_any(core, &work, &download.entry, ask).await
         }
         Kind::Anime => {
@@ -418,33 +405,6 @@ async fn save_picture(
     Ok(path)
 }
 
-/// What the folder of a novel's chapter holds, besides its pictures.
-const TEXT: &str = "text.json";
-
-async fn save_text(core: &Core, work: &Work, entry: &Entry, folder: &Path, meter: &Meter<'_>) -> Result<()> {
-    meter.check()?;
-    let mut blocks = fetch_text(core, work, entry).await?;
-    meter.restart(1 + blocks.iter().filter(|block| block.url.is_some()).count() as u64);
-    for (ix, block) in blocks.iter_mut().enumerate() {
-        let Some(url) = &block.url else { continue };
-        let page = json!({ "index": ix, "url": "", "imageUrl": url });
-        match save_picture(core, work, &page, folder, ix, meter).await {
-            Ok(path) => {
-                meter.add(1, path.metadata()?.len())?;
-                block.url = path.file_name().map(|name| name.to_string_lossy().into_owned());
-            }
-            // The chapter is worth keeping without it.
-            Err(error) => {
-                log::warn!("a picture of {}: {error:#}", entry.label(work.kind));
-                meter.add(1, 0)?;
-            }
-        }
-    }
-    let text = serde_json::to_vec(&blocks)?;
-    fs::write(folder.join(TEXT), &text)?;
-    meter.add(1, text.len() as u64)
-}
-
 // Video
 
 /// What an episode's folder holds, with the names of its files in place of addresses.
@@ -521,6 +481,12 @@ fn extension(url: &str) -> Option<String> {
 struct Web<'a> {
     core: &'a Core,
     headers: &'a HashMap<String, String>,
+}
+
+/// Whether the address of a video leads anywhere. Blocks.
+pub fn answers(core: &Core, video: &Video) -> Result<()> {
+    // The answer is enough: what follows it is the whole episode.
+    Web { core, headers: &video.headers }.ask(&video.url, None).map(drop)
 }
 
 impl Web<'_> {

@@ -1,12 +1,11 @@
-//! Backups and syncing, as the settings show them.
+//! Backups, as the settings show them.
 
 use crate::app::refresh;
 use crate::backup;
 use crate::core::Core;
-use crate::overlay::{Ask, Item, form, menu, say};
+use crate::overlay::say;
 use crate::pages::settings::Settings;
 use crate::store::now;
-use crate::sync::{self, Place};
 use crate::theme::palette;
 use crate::ui::*;
 use anyhow::Result;
@@ -117,116 +116,6 @@ pub fn bring_in(cx: &mut App) {
                 cx,
             );
             refresh(cx);
-        });
-    })
-    .detach();
-}
-
-pub fn syncing(cx: &mut Context<Settings>) -> Div {
-    let core = Core::get(cx);
-    let setting = |key: &str| core.store.setting(key).filter(|text| !text.is_empty());
-    let place = sync::place(&core);
-    let state = match &place {
-        None => {
-            "Keeps your library, lists and progress alike on several devices, through a WebDAV folder such as one on \
-                 Nextcloud or a NAS, or a folder another program keeps in step."
-                .to_owned()
-        }
-        Some(place) => {
-            let at = match place {
-                Place::Folder(folder) => folder.clone(),
-                Place::Web { url, .. } => url.clone(),
-            };
-            let when = match (setting("sync.error"), setting("sync.at").and_then(|at| at.parse::<i64>().ok())) {
-                (Some(error), _) => error,
-                (None, Some(at)) if now() - at < 90 => "Synced just now.".into(),
-                (None, Some(at)) => format!("Synced {} minutes ago.", (now() - at) / 60),
-                (None, None) => "Not synced yet.".into(),
-            };
-            format!("{at}\n{when}")
-        }
-    };
-    let on = place.is_some();
-    panel(cx).flex().flex_col().gap(px(4.)).child(heading("Sync", cx).text_size(px(17.))).child(about(state, cx)).child(
-        div()
-            .flex()
-            .flex_wrap()
-            .gap(px(8.))
-            .pt(px(12.))
-            .when(on, |el| {
-                el.child(
-                    button("sync-now", "Sync now", Some("refresh-cw"), Tone::Quiet, cx).on_click(|_, _, cx| run(cx)),
-                )
-                .child(button("sync-off", "Turn off", Some("x"), Tone::Quiet, cx).on_click(|_, _, cx| set(None, cx)))
-            })
-            .when(!on, |el| {
-                el.child(
-                    button("sync-on", "Choose a place", Some("cloud"), Tone::Quiet, cx)
-                        .on_click(|event: &ClickEvent, window, cx| choose(event.position(), window, cx)),
-                )
-            }),
-    )
-}
-
-fn choose(at: Point<Pixels>, window: &Window, cx: &mut App) {
-    menu("Sync through", at, window, cx, |_| {
-        let mut items = vec![Item::new("A WebDAV server", "globe", |window, cx| {
-            let asks = vec![
-                Ask::new("https://example.com/dav/komado"),
-                Ask::new("Name"),
-                Ask { secret: true, ..Ask::new("Password") },
-            ];
-            let about =
-                "The address of a folder on it. Many servers want an app password here, made in your account there.";
-            form("Sync through WebDAV", about, asks, "Start", window, cx, |mut texts, _, cx| {
-                let password = texts.pop().unwrap_or_default();
-                let user = texts.pop().unwrap_or_default();
-                set(Some(Place::Web { url: texts.pop().unwrap_or_default(), user, password }), cx);
-            });
-        })];
-        // Android gives apps no folders of others.
-        if cfg!(not(target_os = "android")) {
-            items.push(Item::new("A folder", "folder", |_, cx| {
-                let options = PathPromptOptions {
-                    files: false,
-                    directories: true,
-                    multiple: false,
-                    prompt: Some("Sync here".into()),
-                };
-                let chosen = cx.prompt_for_paths(options);
-                cx.spawn(async move |cx| {
-                    let Ok(Ok(Some(paths))) = chosen.await else { return };
-                    let Some(path) = paths.first() else { return };
-                    let folder = path.to_string_lossy().into_owned();
-                    cx.update(|cx| set(Some(Place::Folder(folder)), cx));
-                })
-                .detach();
-            }));
-        }
-        items
-    });
-}
-
-fn set(place: Option<Place>, cx: &mut App) {
-    let on = place.is_some();
-    if let Err(error) = sync::set_place(&Core::get(cx), place) {
-        return say(error.to_string(), cx);
-    }
-    refresh(cx);
-    cx.refresh_windows();
-    if on {
-        run(cx);
-    }
-}
-
-fn run(cx: &mut App) {
-    let core = Core::get(cx);
-    cx.spawn(async move |cx| {
-        let done = blocking::unblock(move || sync::sync(&core)).await;
-        cx.update(|cx| {
-            say(done.map_or_else(|error| error.to_string(), |()| "Synced.".into()), cx);
-            refresh(cx);
-            cx.refresh_windows();
         });
     })
     .detach();

@@ -3,6 +3,7 @@ use crate::art::{self, Art, ArtKey, Fit, Origin};
 use crate::core::Core;
 use crate::downloads;
 use crate::extensions::from_any;
+use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour, story_order};
 use crate::overlay::{Item, menu, say};
 use crate::pages::stay_awake;
@@ -663,7 +664,7 @@ impl Reader {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(18.))
+                    .gap(px(16.))
                     .child(heading(format!("End of {}", self.entry().label(self.work.kind).to_lowercase()), cx))
                     .child(chapter_end(&self.work, &self.entries, self.ix, cx).on_click(cx.listener(
                         |reader, _, window, cx| {
@@ -959,7 +960,7 @@ pub fn top_bar(work: &Work, entry: &Entry, window: &Window, cx: &App) -> Div {
         .left_0()
         .right_0()
         .occlude()
-        .pt(window.insets().safe_area.top + px(12.))
+        .pt(safe_top(window) + px(if has_titlebar(window) { 2. } else { 12. }))
         .pb(px(30.))
         .px(bar_side(window))
         .bg(shade(180., cx))
@@ -978,7 +979,7 @@ pub fn bottom_bar(row: Div, window: &Window, cx: &App) -> Div {
         .left_0()
         .right_0()
         .occlude()
-        .pt(px(34.))
+        .pt(px(32.))
         .pb(window.insets().safe_area.bottom + px(14.))
         .px(bar_side(window))
         .bg(shade(0., cx))
@@ -1074,7 +1075,7 @@ fn stack(art: &Art, width: Pixels, grey: bool) -> Div {
     }))
 }
 
-async fn fetch_pages(core: &Core, work: &Work, entry: &Entry) -> Result<Vec<Origin>> {
+pub async fn fetch_pages(core: &Core, work: &Work, entry: &Entry) -> Result<Vec<Origin>> {
     let link = work.link.as_ref().ok_or_else(|| anyhow::anyhow!("This series has no source."))?;
     let extension = core.store.extension(&link.pkg)?;
     let params = json!({ "url": entry.url, "name": entry.name });
@@ -1097,7 +1098,7 @@ impl Render for Reader {
                 .items_center()
                 .justify_center()
                 .p(px(24.))
-                .child(notice("triangle-alert", "This chapter did not load", error, cx).child(again))
+                .child(notice(Pose::Worry, "This chapter did not load", error, cx).child(again))
                 .into_any_element()
         } else if self.loading {
             let waiting = loading("pages-loading", cx);

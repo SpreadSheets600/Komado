@@ -3,10 +3,7 @@ use crate::core::Core;
 use crate::downloads;
 use crate::extensions;
 use crate::overlay::say;
-use crate::pages::{
-    keeping::{backups, syncing},
-    tracking::accounts,
-};
+use crate::pages::{keeping::backups, tracking::accounts};
 use crate::theme::{ACCENTS, Base, Theme, palette, palette_in};
 use crate::ui::*;
 use crate::updates::EVERY;
@@ -151,7 +148,7 @@ pub fn look(cx: &App) -> Div {
             .flex_1()
             .min_w_0()
             .max_w(px(200.))
-            .gap(px(9.))
+            .gap(px(8.))
             .rounded(px(18.))
             .p(px(4.))
             .active(|s| s.opacity(0.8))
@@ -174,7 +171,7 @@ pub fn look(cx: &App) -> Div {
             .size(px(38.))
             .flex_none()
             .rounded_full()
-            .p(px(3.))
+            .p(px(4.))
             .active(|s| s.opacity(0.7))
             .child(
                 div()
@@ -195,7 +192,7 @@ pub fn look(cx: &App) -> Div {
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(7.))
+                .gap(px(8.))
                 .pt(px(12.))
                 .child(
                     chip("artwork", "From the artwork", accent.is_empty(), cx)
@@ -218,33 +215,35 @@ fn sketch(base: Base, on: bool, cx: &App) -> Div {
         .border_2()
         .border_color(if on { palette(cx).accent } else { palette(cx).line })
         .bg(own.bg)
-        .p(px(11.))
+        .p(px(12.))
         .flex()
         .flex_col()
         .justify_end()
-        .gap(px(7.))
+        .gap(px(8.))
         .child(div().w(relative(0.62)).h(px(9.)).rounded_full().bg(own.text))
         .child(div().w(relative(0.4)).h(px(6.)).rounded_full().bg(own.muted))
-        .child(div().flex().gap(px(6.)).pt(px(3.)).children(covers))
+        .child(div().flex().gap(px(6.)).pt(px(4.)).children(covers))
 }
 
 /// What the keyboard does where.
 fn keys(cx: &App) -> Div {
     let colors = palette(cx);
     let search = if cfg!(target_os = "macos") { "⌘F or /" } else { "Ctrl F or /" };
-    let places: [(&str, &[(&str, &str)]); 4] = [
+    let sidebar = if cfg!(target_os = "macos") { "⌘B" } else { "Ctrl B" };
+    let places: [(&str, &[(&str, &str)]); 3] = [
         (
             "Everywhere",
             &[
                 (search, "Search"),
                 ("Tab", "Next control"),
                 ("Esc", "Back"),
+                (sidebar, "Fold or unfold the sidebar"),
                 ("?", "This list"),
                 ("Right click", "More about a title"),
             ],
         ),
         (
-            "Comics",
+            "Manga",
             &[
                 ("← →", "Turn the page"),
                 ("Space, ↑ ↓", "Go down and up"),
@@ -256,17 +255,7 @@ fn keys(cx: &App) -> Div {
             ],
         ),
         (
-            "Novels",
-            &[
-                ("Space, ← →", "A screen on and back"),
-                ("N, P", "Next and previous chapter"),
-                ("+ −", "Size of the letters"),
-                ("A", "Scroll by itself"),
-                ("S", "Settings"),
-            ],
-        ),
-        (
-            "Shows",
+            "Anime",
             &[
                 ("Space or K", "Play and pause"),
                 ("← →", "5 seconds back and on"),
@@ -278,23 +267,23 @@ fn keys(cx: &App) -> Div {
             ],
         ),
     ];
-    panel(cx).flex().flex_col().gap(px(18.)).child(heading("Keyboard", cx).text_size(px(17.))).children(places.map(
+    panel(cx).flex().flex_col().gap(px(16.)).child(heading("Keyboard", cx).text_size(px(17.))).children(places.map(
         |(place, keys)| {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(7.))
+                .gap(px(8.))
                 .child(div().text_size(px(13.)).text_color(colors.muted).child(place.to_owned()))
                 .children(keys.iter().map(|(key, does)| {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(14.))
+                        .gap(px(16.))
                         .text_size(px(14.))
                         .child(
                             div().w(px(130.)).flex_none().flex().child(
                                 div()
-                                    .px(px(9.))
+                                    .px(px(8.))
                                     .rounded(px(7.))
                                     .bg(colors.raised)
                                     .font_weight(FontWeight::SEMIBOLD)
@@ -394,7 +383,7 @@ impl Render for Settings {
             Part::Reading => vec![
                 setting(
                     "reader.layout",
-                    "Comic pages",
+                    "Manga pages",
                     "Komado picks one from the shape of the pages. A series keeps what you choose while reading it.",
                     &[
                         ("", "Automatic"),
@@ -496,7 +485,7 @@ impl Render for Settings {
                 }
                 shown
             }
-            Part::Accounts => vec![accounts(cx), syncing(cx), backups(cx)],
+            Part::Accounts => vec![accounts(cx), backups(cx)],
             Part::About => {
                 let about =
                         panel(cx)
@@ -526,7 +515,7 @@ impl Render for Settings {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .pb(safe_bottom(window))
-            .child(page_title("Settings", None::<&str>, window, cx).px(left))
+            .child(page_title("Settings", None::<&str>, None, window, cx).px(left))
             .child(
                 div()
                     .id("parts")
@@ -539,6 +528,15 @@ impl Render for Settings {
                     .children(parts)
                     .child(div().flex_none().w(right - px(8.))),
             )
-            .child(div().pl(left).pr(right).child(div().flex().flex_col().gap(px(12.)).max_w(px(760.)).children(shown)))
+            .child(div().pl(left).pr(right).child(if two_abreast(window) {
+                let (mut first, mut second) = (Vec::new(), Vec::new());
+                for (ix, one) in shown.into_iter().enumerate() {
+                    if ix % 2 == 0 { first.push(one) } else { second.push(one) }
+                }
+                let side = |shown| div().flex_1().min_w_0().flex().flex_col().gap(px(12.)).children(shown);
+                div().flex().items_start().gap(px(12.)).max_w(COLUMN).child(side(first)).child(side(second))
+            } else {
+                div().flex().flex_col().gap(px(12.)).children(shown)
+            }))
     }
 }

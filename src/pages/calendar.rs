@@ -2,6 +2,7 @@ use crate::anilist::{self, Airing, civil};
 use crate::app::{Route, go};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
+use crate::mascot::Pose;
 use crate::pages::library::work_menu;
 use crate::store::now;
 use crate::theme::{DISPLAY, palette};
@@ -130,8 +131,7 @@ impl Calendar {
                 .child(
                     div()
                         .font_family(DISPLAY)
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(px(24.))
+                        .text_size(px(22.))
                         .line_height(px(30.))
                         .text_color(color)
                         .child(number.to_string()),
@@ -154,9 +154,9 @@ impl Calendar {
         div()
             .flex()
             .flex_col()
-            .gap(px(18.))
-            .pb(px(14.))
-            .child(page_title("Calendar", Some("When episodes air, in your time."), window, cx).pl(left))
+            .gap(px(16.))
+            .pb(px(16.))
+            .child(page_title("Calendar", Some("When episodes air, in your time."), None, window, cx).pl(left))
             .child(
                 div()
                     .id("days")
@@ -177,14 +177,22 @@ impl Calendar {
         }
         let (left, right) = gutters(window);
         let shown = self.shown();
-        let row = match shown.get(ix - 1) {
-            Some(airing) => {
-                let first = ix == 1 || shown[ix - 2].at != airing.at;
-                self.airing(ix, airing.clone(), first, window, cx)
-            }
-            None => self.bottom(shown.is_empty(), cx).pb(safe_bottom(window)),
+        let abreast = if two_abreast(window) { 2 } else { 1 };
+        let from = (ix - 1) * abreast;
+        let row = if from < shown.len() {
+            let cells = (from..from + abreast).map(|ix| {
+                let cell = shown.get(ix).map(|airing| {
+                    // Side by side, each line of them says when it is.
+                    let first = ix == 0 || ix == from && abreast > 1 || shown[ix - 1].at != airing.at;
+                    self.airing(ix, airing.clone(), first, window, cx)
+                });
+                div().flex_1().min_w_0().children(cell)
+            });
+            div().flex().gap(px(24.)).children(cells.collect::<Vec<_>>())
+        } else {
+            self.bottom(shown.is_empty(), cx).pb(safe_bottom(window))
         };
-        div().w_full().pl(left).pr(right).child(row.max_w(px(860.))).into_any_element()
+        div().w_full().pl(left).pr(right).child(row.max_w(COLUMN)).into_any_element()
     }
 
     fn airing(&self, ix: usize, airing: Airing, first: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -202,14 +210,14 @@ impl Calendar {
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap(px(14.))
+            .gap(px(16.))
             .p(px(8.))
             .rounded(PANEL)
             .hover(|s| s.bg(colors.raised))
             .active(|s| s.opacity(0.8))
             .child(div().flex_none().w(px(54.)).h(px(78.)).child(picture(
                 cover.as_ref(),
-                px(8.),
+                SMALL,
                 colors.raised,
                 window,
                 cx,
@@ -220,7 +228,7 @@ impl Calendar {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(3.))
+                    .gap(px(4.))
                     .child(
                         div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).truncate().child(work.title.clone()),
                     )
@@ -253,8 +261,8 @@ impl Calendar {
 
     fn bottom(&self, empty: bool, cx: &mut Context<Self>) -> Div {
         if let Some(error) = self.error.clone() {
-            return div().child(notice("triangle-alert", "The calendar did not load", error, cx)).child(
-                div().flex().child(
+            return div().child(
+                notice(Pose::Worry, "The calendar did not load", error, cx).child(
                     button("retry", "Try again", Some("refresh-cw"), Tone::Quiet, cx)
                         .on_click(cx.listener(|page, _, _, cx| page.show(page.day, cx))),
                 ),
@@ -264,7 +272,7 @@ impl Calendar {
             return div().child(loading("calendar-loading", cx));
         }
         let text = if self.own { "Nothing in your library airs this day." } else { "Nothing airs this day." };
-        div().when(empty, |el| el.child(notice("calendar", "A quiet day", text, cx)))
+        div().when(empty, |el| el.child(notice(Pose::Sleep, "A quiet day", text, cx)))
     }
 }
 
@@ -274,9 +282,9 @@ fn weekday(at: i64) -> &'static str {
 }
 
 impl Render for Calendar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The top, the episodes, and the end.
-        let rows = 2 + self.shown().len();
+        let rows = 2 + self.shown().len().div_ceil(if two_abreast(window) { 2 } else { 1 });
         if rows != self.list.item_count() {
             self.list.splice(0..self.list.item_count(), rows);
         }

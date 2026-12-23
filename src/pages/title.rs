@@ -4,8 +4,9 @@ use crate::app::{Route, Tab, back, go};
 use crate::art::{self, ArtKey, Fit};
 use crate::core::Core;
 use crate::downloads::{self, Download, State};
-use crate::extensions::{Installed, Item, Items, Source, entries, find, sources};
+use crate::extensions::{About, Installed, Item, Items, Source, about, entries, find, sources};
 use crate::input::{FieldEvent, TextField};
+use crate::mascot::Pose;
 use crate::model::{Entry, Kind, Link, Progress, Work, resume_index, story_order};
 use crate::overlay::{Item as MenuItem, menu, say};
 use crate::pages::{
@@ -22,7 +23,6 @@ use crate::ui::*;
 use anyhow::Result;
 use futures::stream::{FuturesUnordered, StreamExt};
 use gpui::{prelude::*, *};
-use serde::Deserialize;
 use serde_json::json;
 use std::{collections::HashMap, sync::Arc};
 
@@ -232,41 +232,40 @@ impl TitlePage {
 
     /// Titles opened from a source have only what that source says about them.
     fn load_source_details(&mut self, cx: &mut Context<Self>) {
-        #[derive(Deserialize)]
-        struct Found {
-            cover: Option<String>,
-            background: Option<String>,
-            description: Option<String>,
-            author: Option<String>,
-            #[serde(default)]
-            genres: Vec<String>,
-        }
         let core = Core::get(cx);
         let Some(link) = self.work.origin().cloned() else { return };
-        cx.spawn(async move |this, cx| {
-            let found: Result<Found> = async {
-                let extension = core.store.extension(&link.pkg)?;
-                let params = json!({ "url": link.url, "title": link.title });
-                core.host.source(&extension, &link.source, "details", params).await
+        let key = format!("about:{}", self.work.key);
+        if let Some((known, age)) = core.store.cached::<About>(&key) {
+            self.show_about(known, cx);
+            if age < DETAILS_FRESH {
+                return;
             }
-            .await;
-            this.update(cx, |page, cx| {
-                let found = match found {
-                    Ok(found) => found,
-                    Err(error) => return log::warn!("details of {}: {error}", page.work.title),
-                };
-                let work = &mut page.work;
-                work.cover = found.cover.or(work.cover.take());
-                work.banner = found.background;
-                work.blurb = found.description.as_deref().map(anilist::plain_text);
-                work.genres = found.genres;
-                work.genres.retain(|genre| genre.chars().any(char::is_alphanumeric));
-                work.credit = found.author;
-                cx.notify();
+        }
+        cx.spawn(async move |this, cx| {
+            let found = about(&core, &link).await;
+            if let Ok(found) = &found
+                && let Err(error) = core.store.cache(&key, found)
+            {
+                log::warn!("keeping {key}: {error}");
+            }
+            this.update(cx, |page, cx| match found {
+                Ok(found) => page.show_about(found, cx),
+                Err(error) => log::warn!("details of {}: {error}", page.work.title),
             })
             .ok();
         })
         .detach();
+    }
+
+    fn show_about(&mut self, found: About, cx: &mut Context<Self>) {
+        let work = &mut self.work;
+        work.cover = found.cover.or(work.cover.take());
+        work.banner = found.background;
+        work.blurb = found.description.as_deref().map(anilist::plain_text);
+        work.genres = found.genres;
+        work.genres.retain(|genre| genre.chars().any(char::is_alphanumeric));
+        work.credit = found.author;
+        cx.notify();
     }
 
     /// Lists the title's episodes or chapters, after finding it in a source if it has none.
@@ -578,7 +577,7 @@ impl TitlePage {
         let this = cx.weak_entity();
         let title = match self.work.kind {
             Kind::Anime => "Episodes",
-            Kind::Manga | Kind::Novel => "Chapters",
+            Kind::Manga => "Chapters",
         };
         menu(title, at, window, cx, move |cx| {
             let Some(page) = this.upgrade() else { return Vec::new() };
@@ -721,7 +720,7 @@ impl TitlePage {
             .enumerate()
             .map(|(ix, item)| {
                 let link = extension.link(source, item);
-                card(("match", ix), &extension.work(source, item), Some(String::new()), px(112.), window, cx)
+                card(("match", ix), &extension.work(source, item), Some(String::new()), None, px(112.), window, cx)
                     .on_click(cx.listener(move |page, _, _, cx| page.choose(link.clone(), cx)))
             })
             .collect();
@@ -735,15 +734,15 @@ impl TitlePage {
             .child(if let Some(error) = &picker.error {
                 div().text_color(colors.muted).child(error.clone()).into_any_element()
             } else if picker.loading {
-                loading("picker-loading", cx).into_any_element()
+                spinner("picker-loading", cx).into_any_element()
             } else if empty {
                 div().text_color(colors.muted).child("Nothing by that name here.").into_any_element()
             } else {
                 div()
                     .id("matches")
                     .flex()
-                    .gap(px(14.))
-                    .p(px(3.))
+                    .gap(px(16.))
+                    .p(px(4.))
                     .overflow_x_scroll()
                     .restrict_scroll_to_axis()
                     .children(found)
@@ -789,7 +788,7 @@ impl TitlePage {
                 .child(div().size(size).child(picture(key.as_ref(), size / 2., colors.raised, window, cx)))
                 .child(
                     div()
-                        .pt(px(9.))
+                        .pt(px(8.))
                         .w_full()
                         .text_center()
                         .text_size(px(13.))
@@ -838,8 +837,13 @@ impl TitlePage {
                     .right_0()
                     .h(height)
                     .child(art)
-                    .child(scrim(0., colors.bg, 1.).top(relative(0.1)))
-                    .when(!narrow, |el| el.child(scrim(0., colors.bg, 0.5)).child(scrim(90., colors.bg, 0.8))),
+                    .child(scrim(0., colors.bg, if narrow { 1. } else { 0.9 }).top(relative(0.1)))
+                    .when(!narrow, |el| el.child(scrim(90., colors.bg, 0.95)))
+                    .child(div().absolute().left_0().right_0().bottom_0().h(height * 0.3).child(halftone(
+                        colors.bg,
+                        if narrow { 8. } else { 11. },
+                        Dots::Down,
+                    ))),
             )
             .child(
                 div()
@@ -850,11 +854,11 @@ impl TitlePage {
                     .map(|el| {
                         if narrow {
                             el.flex_col()
-                                .gap(px(22.))
+                                .gap(px(24.))
                                 .pt(safe_top(window) + px(58.))
                                 .child(div().flex().justify_center().child(cover))
                         } else {
-                            el.items_start().gap(px(36.)).pt(px(112.)).child(cover)
+                            el.items_start().gap(px(40.)).pt(safe_top(window) + px(72.)).child(cover)
                         }
                     })
                     .child(info),
@@ -862,8 +866,8 @@ impl TitlePage {
             .child(
                 icon_button("back", "arrow-left", "Back", cx)
                     .absolute()
-                    .top(safe_top(window) + px(if narrow { 10. } else { 24. }))
-                    .left(left - px(4.))
+                    .top(safe_top(window) + px(12.))
+                    .left(left)
                     .bg(colors.bg.opacity(0.7))
                     .on_click(|_, window, cx| back(window, cx)),
             )
@@ -909,7 +913,7 @@ impl TitlePage {
             pressable(div().id("blurb"), if whole { "Show less" } else { "Show all of it" }, cx)
                 // In line with the text around it, border and all.
                 .mx(px(-2.))
-                .max_w(px(760.))
+                .max_w(px(700.))
                 .rounded(RADIUS)
                 .text_size(px(15.))
                 .line_height(px(24.))
@@ -922,8 +926,11 @@ impl TitlePage {
                 }))
         });
         let mut facts = self.work.facts.iter();
-        let above = [Some(self.work.kind.shelf()), facts.next().map(String::as_str)];
-        let above = above.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let kind = self.work.kind.shelf();
+        let above = match facts.next() {
+            Some(form) if form != kind => format!("{kind} · {form}"),
+            _ => kind.to_owned(),
+        };
         // What was saved may be older than the episode.
         let next = self.details.next.filter(|(_, at)| *at > now());
         let next = next.map(|(episode, at)| format!("Episode {episode} {}", relative_time(at - now())));
@@ -939,10 +946,10 @@ impl TitlePage {
             .flex_col()
             .min_w_0()
             .when(!narrow, |el| el.flex_1().pt(px(10.)))
-            .gap(px(13.))
-            .child(kicker(&above, cx))
-            .child(series_title(&self.work.title, if narrow { [32., 27., 23.] } else { [46., 38., 30.] }, cx))
-            .when(!facts.is_empty(), |el| el.child(div().flex().flex_wrap().gap(px(7.)).children(facts)))
+            .gap(px(12.))
+            .child(label(above, cx))
+            .child(series_title(&self.work.title, if narrow { [28., 23., 19.] } else { [44., 34., 25.] }, cx))
+            .when(!facts.is_empty(), |el| el.child(div().flex().flex_wrap().gap(px(8.)).children(facts)))
             .children(
                 self.work.credit.clone().map(|name| div().text_size(px(14.)).text_color(colors.muted).child(name)),
             )
@@ -950,8 +957,8 @@ impl TitlePage {
                 div()
                     .flex()
                     .flex_wrap()
-                    .gap(px(10.))
-                    .py(px(3.))
+                    .gap(px(12.))
+                    .py(px(4.))
                     .children(start)
                     .child(save)
                     .child(lists)
@@ -977,7 +984,7 @@ impl TitlePage {
         let (left, right) = gutters(window);
         let entries = match self.work.kind {
             Kind::Anime => "Episodes",
-            Kind::Manga | Kind::Novel => "Chapters",
+            Kind::Manga => "Chapters",
         };
         let more = [&self.details.related, &self.details.similar].iter().any(|works| !works.is_empty());
         let related = more || !self.details.cast.is_empty();
@@ -992,9 +999,9 @@ impl TitlePage {
                 cx.notify();
             }),
         );
-        let row = div().flex().flex_wrap().items_center().gap(px(10.));
+        let row = div().flex().flex_wrap().items_center().gap(px(12.));
         let row = if related { row.child(parts) } else { row.child(heading(entries, cx).pr(px(8.))) };
-        let page = div().pl(left).pr(right).pt(px(34.)).pb(px(12.)).flex().flex_col().gap(px(16.));
+        let page = div().w_full().pl(left).pr(right).pt(px(32.)).pb(px(12.)).flex().flex_col().gap(px(16.));
         if self.part == Part::Related {
             return page.child(row);
         }
@@ -1052,15 +1059,15 @@ impl TitlePage {
         let (note, action) = match &self.stage {
             Stage::Looking | Stage::Loading => return Some(loading("entries-loading", cx).into_any_element()),
             Stage::Ready if self.entries.is_empty() => (
-                notice("list", format!("No {unit}s here"), "This source has the title but nothing in it yet.", cx),
+                notice(Pose::Sleep, format!("No {unit}s here"), "This source has the title but nothing in it yet.", cx),
                 None,
             ),
             Stage::Ready => return None,
             Stage::NoSources => (
                 notice(
-                    "puzzle",
+                    Pose::Wait,
                     format!("No sources for {} yet", kind.shelf().to_lowercase()),
-                    format!("Komado comes without any. Add an extension repository and its {unit}s show up here."),
+                    format!("Add the link of an extension repository, install from it, and its {unit}s show up here."),
                     cx,
                 ),
                 Some(
@@ -1069,14 +1076,14 @@ impl TitlePage {
                 ),
             ),
             Stage::NotFound => (
-                notice("search", "Not in your sources", "Choose a source above to look for it by another name.", cx),
+                notice(Pose::Worry, "Not in your sources", "Choose a source above to look for it by another name.", cx),
                 None,
             ),
             Stage::Failed(error) => {
                 let error = error.clone();
                 let pass = check_button(&error, cx, |page, cx| page.connect(cx));
-                let both = div().flex().flex_wrap().gap(px(10.)).children(pass).child(again(cx));
-                return Some(notice("triangle-alert", "That did not load", error, cx).child(both).into_any_element());
+                let both = div().flex().flex_wrap().justify_center().gap(px(12.)).children(pass).child(again(cx));
+                return Some(notice(Pose::Worry, "That did not load", error, cx).child(both).into_any_element());
             }
         };
         Some(note.children(action).into_any_element())
@@ -1149,7 +1156,7 @@ impl TitlePage {
                         div().absolute().left(px(8.)).right(px(8.)).bottom(px(8.)).child(bar(fraction, &colors))
                     }))
             }
-            Kind::Manga | Kind::Novel => div().flex_none().w(px(50.)).text_center().child(numeral(entry, 20., cx)),
+            Kind::Manga => div().flex_none().w(px(50.)).text_center().child(numeral(entry, 20., cx)),
         };
         div()
             .pl(left - px(10.))
@@ -1159,9 +1166,8 @@ impl TitlePage {
                     .flex()
                     .items_center()
                     .gap(px(if narrow { 10. } else { 20. }))
-                    .max_w(px(1000.))
                     .px(px(8.))
-                    .py(px(7.))
+                    .py(px(8.))
                     .rounded(PANEL)
                     .hover(|s| s.bg(colors.raised))
                     .child(lead)
@@ -1171,7 +1177,7 @@ impl TitlePage {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(3.))
+                            .gap(px(4.))
                             .child(
                                 div()
                                     .text_size(px(16.))
@@ -1194,7 +1200,7 @@ impl TitlePage {
                             .children(
                                 started
                                     .filter(|_| self.work.kind != Kind::Anime)
-                                    .map(|fraction| div().pt(px(5.)).max_w(px(220.)).child(bar(fraction, &colors))),
+                                    .map(|fraction| div().pt(px(4.)).max_w(px(220.)).child(bar(fraction, &colors))),
                             ),
                     )
                     .child(self.download_button(ix, cx))
@@ -1225,12 +1231,7 @@ impl TitlePage {
 }
 
 fn numeral(entry: &Entry, size: f32, cx: &App) -> Div {
-    div()
-        .font_family(DISPLAY)
-        .font_weight(FontWeight::BOLD)
-        .text_size(px(size))
-        .text_color(palette(cx).accent)
-        .child(entry.number_label())
+    div().font_family(DISPLAY).text_size(px(size)).text_color(palette(cx).accent).child(entry.number_label())
 }
 
 impl Render for TitlePage {
