@@ -6,4 +6,3 @@ build/
 .kotlin/
 local.properties
 /android/src/main/jniLibs/
-.claude/

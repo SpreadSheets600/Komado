@@ -31,6 +31,7 @@ those images after any UI change.
 | `src/pages/` | One file per screen. `home.rs` is Home, Manga, Novels and Anime; `surprise.rs` is a title at random; `welcome.rs` is what someone new sees |
 | `src/waves.rs` | The dithered waves behind every page, and the rule that nothing moves when nobody is there |
 | `src/opening.rs` | What Komado opens with |
+| `assets/readme/draw.py` | The README's pictures, from a folder of screenshots taken at `GPUI_X11_SCALE_FACTOR=2` |
 | `src/mascot.rs` | The cat that plays while something loads. Drawn by `assets/mascot/draw.py` |
 | `src/art.rs` | Images: disk cache, decoding, how much memory they take, and what goes once nobody is there |
 | `src/anilist.rs` | Discovery (AniList GraphQL), and the limit on what is asked of AniList |
@@ -94,6 +95,8 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
   ask it. Two-way sync is tested against it, never against someone's account.
 - No comments and no docstrings, in any language: names and structure say what code does, and commits why. The
   exceptions are notices of copyright, and `host/compat`, which stays as its authors left it.
+- Never name or credit a coding assistant, or any other tool a change was made with. That goes for code, commits,
+  branches, pull requests, issues, releases and the README, unless the owner asks for it.
 - Tests are for what loses data, lets someone in, or reads a format others wrote. Looks are for the screenshots.
 - GPL-3.0-or-later, because the host comes from SCANCORE.
 
