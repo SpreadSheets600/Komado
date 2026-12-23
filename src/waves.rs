@@ -317,6 +317,8 @@ impl Sketch {
 
     fn draw(&self) -> Arc<RenderImage> {
         let shades = self.shades();
+        // Clear, but of the first shade: the card mixes what is beside each other, and black would show.
+        let [b, g, r, _] = self.shades[0];
         let line = self.columns * DOTS * 4;
         let mut dots = Vec::with_capacity(line * self.rows * DOTS);
         for row in 0..self.rows {
@@ -324,7 +326,7 @@ impl Sketch {
             let from = row / self.grain * self.grain * self.columns;
             for column in 0..self.columns {
                 let color = match shades[from + column / self.grain * self.grain] {
-                    0 => [0; 4],
+                    0 => [b, g, r, 0],
                     shade => self.shades[shade - 1],
                 };
                 for _ in 0..DOTS {
