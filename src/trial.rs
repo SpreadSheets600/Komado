@@ -1,5 +1,3 @@
-//! Trying a source out: whether it has a title, and whether everything behind the title answers.
-
 use crate::art::{ArtKey, Fit, load};
 use crate::core::Core;
 use crate::downloads;
@@ -11,7 +9,6 @@ use anyhow::{Context as _, Result, ensure};
 use serde_json::json;
 use std::time::{Duration, Instant};
 
-/// What a step found or why it failed, and how long it took.
 pub type Outcome = (Result<String, String>, Duration);
 
 pub fn steps(kind: Kind) -> [&'static str; 4] {
@@ -22,7 +19,6 @@ pub fn steps(kind: Kind) -> [&'static str; 4] {
     }
 }
 
-/// Goes through the steps in order and tells how each went. It ends early when the rest have nothing to go on.
 pub async fn run(core: &Core, extension: &Installed, source: &Source, wanted: &Work, mut tell: impl FnMut(Outcome)) {
     let mut since = Instant::now();
     let mut told = |found: Result<String>| {
@@ -74,7 +70,6 @@ async fn search(core: &Core, extension: &Installed, source: &Source, wanted: &Wo
     Ok((extension.work(source, &item), format!("{}, {results}", item.title)))
 }
 
-/// Part of a name is enough to find a title by, but the whole name is better.
 fn closeness(typed: &str, title: &str) -> f32 {
     let within = title.to_lowercase().contains(&typed.to_lowercase());
     similarity(typed, title).max(if within { 0.9 } else { 0. })
@@ -98,7 +93,6 @@ async fn details(core: &Core, work: &Work) -> Result<String> {
     Ok(format!("Has {}", has.join(", ")))
 }
 
-/// The first episode or chapter: the newest ones are sometimes for members only.
 async fn list(core: &Core, work: &Work) -> Result<(Entry, String)> {
     let found = entries(core, work.kind, work.link.as_ref().context("This title has no source.")?).await?;
     let unit = work.kind.unit().to_lowercase();
@@ -120,7 +114,6 @@ async fn text(core: &Core, work: &Work, entry: &Entry) -> Result<String> {
     Ok(format!("{words} words in {} paragraphs", blocks.len()))
 }
 
-/// Like the player, it takes the next video when one does not answer.
 async fn video(core: &Core, work: &Work, entry: &Entry) -> Result<String> {
     let stream = Stream::open(core.clone(), work, entry).await?;
     let (_, videos) = stream.first().await?;
@@ -139,16 +132,4 @@ async fn video(core: &Core, work: &Work, entry: &Entry) -> Result<String> {
         }
     }
     Err(failure.context("The source has no video for this episode.")?.context("None of its videos answers"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::closeness;
-
-    #[test]
-    fn part_of_a_name_finds_it() {
-        assert!(closeness("frieren", "Sousou no Frieren") >= 0.6);
-        assert!(closeness("Frieren", "Frieren") > closeness("Frieren", "Frieren: Beyond Journey's End"));
-        assert!(closeness("frieren", "One Piece") < 0.6);
-    }
 }

@@ -1,6 +1,3 @@
-//! What Komado opens with: the cat falls into place square by square, the name follows, and both
-//! give way to the app.
-
 use crate::mascot::portrait;
 use crate::pixel::{self, chance};
 use crate::theme::{DISPLAY, Palette};
@@ -8,7 +5,6 @@ use gpui::{prelude::*, *};
 use std::time::Duration;
 
 pub const TIME: Duration = Duration::from_millis(1700);
-/// When the cat sits, the name is written, and the app comes out.
 const SAT: f32 = 0.5;
 const WRITTEN: f32 = 0.72;
 const OVER: f32 = 0.8;
@@ -39,7 +35,6 @@ pub fn opening(colors: Palette) -> impl IntoElement {
     })
 }
 
-/// The cat, its squares on their way down until `t` is 1. The lowest are there first.
 fn falling(t: f32) -> impl IntoElement {
     canvas(
         |_, _, _| {},

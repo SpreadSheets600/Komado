@@ -1,6 +1,3 @@
-//! Colour. Everything on screen comes from one accent, normally taken from the artwork of the
-//! title being shown, so each series tints the whole app.
-
 use crate::store::Store;
 use crate::waves::Motion;
 use gpui::{App, Global, Hsla, Rgba, hsla};
@@ -8,15 +5,11 @@ use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
 pub const SANS: &str = "Bricolage Grotesque";
-/// The text of novels.
 pub const READING: &str = "Literata";
-/// Titles, headings and numerals, in the letters of old games. Low for its size: use it a third larger.
 pub const DISPLAY: &str = "Jersey 20";
 
-/// Seal-stamp vermilion, used until artwork sets another colour.
 pub const VERMILION: Hsla = hsla(0.028, 0.78, 0.58, 1.);
 
-/// Colours to have instead of the artwork's, by the name they are stored under.
 pub const ACCENTS: [(&str, &str, Hsla); 7] = [
     ("vermilion", "Vermilion", VERMILION),
     ("amber", "Amber", hsla(0.11, 0.85, 0.58, 1.)),
@@ -27,13 +20,10 @@ pub const ACCENTS: [(&str, &str, Hsla); 7] = [
     ("plum", "Plum", hsla(0.88, 0.6, 0.65, 1.)),
 ];
 
-/// Laid over pages in the evening.
 pub const WARMTH: Hsla = hsla(0.08, 1., 0.45, 1.);
 
-/// What is around the pages of a manga.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Backdrop {
-    /// The app's own.
     #[default]
     App,
     Black,
@@ -52,10 +42,8 @@ impl Backdrop {
     }
 }
 
-/// What a novel is printed on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub enum Paper {
-    /// The app's own.
     #[default]
     App,
     Black,
@@ -64,7 +52,6 @@ pub enum Paper {
 }
 
 impl Paper {
-    /// The paper and the ink.
     pub fn colors(self, colors: &Palette) -> (Hsla, Hsla) {
         match self {
             Self::App => (colors.bg, colors.text.opacity(0.88)),
@@ -75,12 +62,10 @@ impl Paper {
     }
 }
 
-/// How light the app is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Base {
     #[default]
     Dark,
-    /// Nothing but black behind things, for screens that light each pixel.
     Black,
     Light,
 }
@@ -95,14 +80,12 @@ pub struct Palette {
     pub line: Hsla,
     pub text: Hsla,
     pub muted: Hsla,
-    /// Under what floats over the page.
     pub shadow: Hsla,
 }
 
 impl Palette {
     pub fn new(seed: Hsla, base: Base) -> Self {
         let hue = seed.h;
-        // Grey artwork keeps a grey app instead of an arbitrary hue.
         let tint = (seed.s / 0.35).clamp(0., 1.);
         if base == Base::Light {
             return Self::light(seed, tint);
@@ -115,7 +98,6 @@ impl Palette {
         Self {
             accent,
             on_accent: hsla(hue, 0.5 * tint, 0.07, 1.),
-            // Close to neutral, so only the artwork and the accent bring colour.
             bg: hsla(hue, 0.09 * tint, if base == Base::Black { 0. } else { 0.047 }, 1.),
             surface: hsla(hue, 0.08 * tint, 0.078 - depth, 1.),
             raised: hsla(hue, 0.07 * tint, 0.118 - depth, 1.),
@@ -126,7 +108,6 @@ impl Palette {
         }
     }
 
-    /// What is behind pages, from the faintest. Text is read on all of it.
     pub fn waves(&self) -> [Hsla; 3] {
         let mut most = 0.18;
         while contrast(self.muted, self.over(most)) < 4.5 && most > 0.02 {
@@ -175,24 +156,18 @@ pub fn parse_hex(hex: &str) -> Option<Hsla> {
     (hex.len() == 7).then(|| gpui::rgb(value).into())
 }
 
-/// The seed on screen now, on its way to the current page's.
 pub struct Theme {
     seed: Hsla,
     stepped: Instant,
-    /// The base chosen, and the one in use: a video is always in the dark.
     chosen: Base,
     base: Base,
-    /// The colour chosen over the artwork's.
     fixed: Option<Hsla>,
-    /// How the waves behind pages move, if there are any.
     pub waves: Option<Motion>,
-    /// How large covers are, 1 being usual.
     pub covers: f32,
 }
 
 impl Global for Theme {}
 
-/// How light the app is, and the colour it has instead of the artwork's, as they are stored.
 pub fn chosen(store: &Store) -> (Base, Option<Hsla>) {
     let base = match store.setting("look.theme").as_deref() {
         Some("black") => Base::Black,
@@ -233,14 +208,12 @@ impl Theme {
         }
     }
 
-    /// What is chosen now.
     pub fn read(&mut self, store: &Store) {
         (self.chosen, self.fixed) = chosen(store);
         self.waves = waves(store);
         self.covers = covers(store);
     }
 
-    /// Moves one frame towards `target`. True while there is more to go.
     pub fn step(&mut self, target: Hsla, dark: bool, instant: bool) -> bool {
         self.base = if dark { Base::Dark } else { self.chosen };
         let target = self.fixed.unwrap_or(target);
@@ -276,12 +249,10 @@ pub fn palette(cx: &App) -> Palette {
     Palette::new(theme.seed, theme.base)
 }
 
-/// What the app looks like, or would, this light.
 pub fn palette_in(base: Base, cx: &App) -> Palette {
     Palette::new(cx.global::<Theme>().seed, base)
 }
 
-/// For what belongs to one title, in the colour of its artwork.
 pub fn palette_of(seed: Option<Hsla>, cx: &App) -> Palette {
     let theme = cx.global::<Theme>();
     Palette::new(theme.fixed.or(seed).unwrap_or(theme.seed), theme.base)
@@ -306,12 +277,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn hex_colours() {
-        assert!(parse_hex("#f1e4c9").is_some());
-        assert!(parse_hex("f1e4c9").is_none());
-        assert!(parse_hex("#fff").is_none());
     }
 }

@@ -27,14 +27,12 @@ const SORTS: [(&str, &str); 5] = [
     ("left", "Most left"),
     ("title", "Title"),
 ];
-/// What is kept when each of them is on.
 const FILTERS: [(&str, &str); 4] = [
     ("library.left", "With something left"),
     ("library.started", "Started"),
     ("library.finished", "Finished"),
     ("library.kept", "With downloads"),
 ];
-/// Lists whose titles are only shown in them.
 const APART: &str = "lists.apart";
 
 pub struct Library {
@@ -43,11 +41,9 @@ pub struct Library {
     kind: Option<Kind>,
     category: Option<i64>,
     field: Entity<TextField>,
-    /// Places in `saved` in the order shown.
     shown: Vec<usize>,
     list: ListState,
     columns: usize,
-    /// The keys of the titles chosen to do something with, while choosing.
     chosen: Option<HashSet<String>>,
     _typed: Subscription,
 }
@@ -95,7 +91,6 @@ impl Library {
             self.kind.is_none_or(|kind| saved.work.kind == kind)
                 && match self.category {
                     Some(id) => saved.categories.contains(&id),
-                    // Looking for a title finds it wherever it is.
                     None => !wanted.is_empty() || !saved.categories.iter().any(|id| apart.contains(id)),
                 }
                 && (!on[0] || saved.left() > 0)
@@ -114,7 +109,6 @@ impl Library {
             "left" => shown.sort_by_key(|ix| Reverse(saved(ix).left())),
             "found" => shown.sort_by_key(|ix| Reverse(saved(ix).found)),
             "added" => {}
-            // Never opened: by when they were added, after the rest.
             _ => shown.sort_by_key(|ix| Reverse(saved(ix).opened)),
         }
         self.shown = shown;
@@ -167,13 +161,11 @@ impl Library {
         self.saved.iter().map(|saved| &saved.work).filter(|work| chosen.contains(&work.key)).cloned().collect()
     }
 
-    /// Whether something was being chosen until now.
     pub fn stop_choosing(&mut self, cx: &mut Context<Self>) -> bool {
         cx.notify();
         self.chosen.take().is_some()
     }
 
-    /// What can be done with those chosen.
     fn bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let count = self.chosen.as_ref()?.len();
         let text = if count == 0 { "Choose titles".to_owned() } else { format!("{count} chosen") };
@@ -445,7 +437,6 @@ fn some(count: usize) -> String {
     if count == 1 { "1 title".into() } else { format!("{count} titles") }
 }
 
-/// Lies over a card that is chosen.
 fn picked(width: Pixels, cx: &App) -> Div {
     let colors = palette(cx);
     let mark = div().absolute().right(px(8.)).top(px(8.)).size(px(34.)).flex().items_center().justify_center();
@@ -465,7 +456,6 @@ fn picked(width: Pixels, cx: &App) -> Div {
         )))
 }
 
-/// Every episode or chapter known of a title.
 fn mark_all(work: &Work, done: bool, cx: &mut App) {
     let core = Core::get(cx);
     let entries = core.store.entries(&work.key).unwrap_or_default();
@@ -499,7 +489,6 @@ fn lists_menu(works: Vec<Work>, at: Point<Pixels>, window: &Window, cx: &mut App
     });
 }
 
-/// Those not finished and not there, as many of each title as asked for.
 fn download_menu(works: Vec<Work>, at: Point<Pixels>, window: &Window, cx: &mut App) {
     menu(some(works.len()), at, window, cx, move |_| {
         [("The next of each", 1), ("The next 5 of each", 5), ("Everything not finished", usize::MAX)]
@@ -533,11 +522,9 @@ fn download_menu(works: Vec<Work>, at: Point<Pixels>, window: &Window, cx: &mut 
     });
 }
 
-/// What can be done with a title from its card.
 pub fn work_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
     menu(work.title.clone(), at, window, cx, move |cx| {
         let store = &Core::get(cx).store;
-        // The one already kept knows its source.
         let work = store.work(&work.key).ok().flatten().unwrap_or_else(|| work.clone());
         let saved = store.in_library(&work.key).unwrap_or_default();
         let entries = store.entries(&work.key).unwrap_or_default();
@@ -573,7 +560,6 @@ pub fn work_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
 impl Render for Library {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (count, ..) = columns(window, cx);
-        // The header, the rows, and the end.
         let rows = 2 + self.shown.len().div_ceil(count);
         if self.columns != count {
             self.columns = count;

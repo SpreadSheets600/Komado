@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
-# Opens every screen of the real app under a virtual display and saves what it looks like.
-#   tests/screenshots.sh <komado binary> <folder for the pictures>
 set -uo pipefail
 app=$1
 out=$2
 mkdir -p "$out"
 
-shoot() { # name size screen seconds [what the pointer does]
+shoot() {
     local name=$1 size=$2 screen=$3 wait=$4 pointer=${5:-}
     Xvfb :77 -screen 0 "${size}x24" -nolisten tcp >/dev/null 2>&1 &
     local display=$!
@@ -32,7 +30,7 @@ shoot() { # name size screen seconds [what the pointer does]
     wait "$display" 2>/dev/null
 }
 
-choose() { # setting [value], or none to forget it
+choose() {
     python3 - "$XDG_DATA_HOME/komado/komado.db" "$@" <<'PY'
 import sqlite3
 import sys
@@ -46,13 +44,10 @@ PY
 }
 
 failed=0
-# The pictures are of the test site, whatever others offer.
 choose own.removed 1
 manga=$(cat "$KOMADO_TEST_EXTENSIONS/Manga.key")
 novel=$(cat "$KOMADO_TEST_EXTENSIONS/Novels.key")
 anime=$(cat "$KOMADO_TEST_EXTENSIONS/Anime.key")
-# Where the first saved cover, the search field, the field for trying extensions, the button for choosing
-# several titles and the one for editing a title are.
 for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321" \
     "phone 390x844 80 340 200 119 200 505 302 73 242 585"; do
     read -r kind size card_x card_y field_x field_y test_x test_y many_x many_y edit_x edit_y <<<"$view"

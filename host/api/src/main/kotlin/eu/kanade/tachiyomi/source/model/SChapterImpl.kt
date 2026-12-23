@@ -7,14 +7,12 @@ import mihon.core.common.extensions.EMPTY
 import java.math.RoundingMode
 
 class SChapterImpl : SChapter {
-
     override lateinit var url: String
 
     override lateinit var name: String
 
     override var volume: String? = "nan"
 
-    // Backed by number, so an extension that edits only chapter_number on a chapter the app passed in still updates it.
     @Deprecated("Provide SChapter.number instead")
     override var chapter_number: Float
         get() {
@@ -35,7 +33,6 @@ class SChapterImpl : SChapter {
 
     override var number: String? = "nan"
 
-    // Backed by scanlators, so an extension that edits only scanlator on a chapter the app passed in still updates them
     @Deprecated("Provide SChapter.scanlators instead")
     override var scanlator: String?
         get() = scanlators.joinToString().ifEmpty { null }

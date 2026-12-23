@@ -15,10 +15,6 @@ import rx.Observable
 import tachiyomi.core.common.util.lang.awaitSingle
 
 interface AnimeCatalogueSource : AnimeSource {
-
-    /**
-     * An ISO 639-1 compliant language code (two letters in lower case).
-     */
     override val lang: String
 
     @Suppress("DEPRECATION")

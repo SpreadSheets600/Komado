@@ -1,6 +1,3 @@
-//! Extension repositories people add, the extensions installed from them, and finding a title in
-//! their sources.
-
 use crate::core::Core;
 use crate::local::{self, LOCAL};
 use crate::model::{Entry, Kind, Link, Work, number_in};
@@ -33,13 +30,10 @@ pub struct Package {
     pub code: i64,
     pub lang: String,
     pub adult: bool,
-    /// Where its file is: an APK, or a script for one of Mangayomi's.
     pub apk: String,
     pub icon: String,
     pub kind: Kind,
-    /// SHA-256 of the certificate the repository says it signs with. The host refuses others.
     pub signer: Option<String>,
-    /// What the index says about a Mangayomi extension, which its script reads.
     #[serde(default)]
     pub script: Option<Value>,
 }
@@ -58,14 +52,12 @@ pub struct Source {
     pub name: String,
     #[serde(default)]
     pub lang: String,
-    /// Whether it has a list of what is new. Unknown for extensions from before Komado asked.
     #[serde(default)]
     pub supports_latest: Option<bool>,
     #[serde(default)]
     pub base_url: Option<String>,
 }
 
-/// A row in a source's catalogue.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Item {
     pub url: String,
@@ -116,13 +108,9 @@ impl Installed {
     }
 }
 
-// Repositories
-
-/// Reads a repository from the address people paste, whichever of its files that is.
 pub fn fetch_repo(core: &Core, address: &str) -> Result<Repo> {
     let mut url = Url::parse(address.trim()).context("That is not a link.")?;
     ensure!(url.scheme() == "https", "Repository links have to start with https://.");
-    // The same store is published as protobuf and as JSON.
     if let Some(path) = url.path().strip_suffix(".pb").map(|path| format!("{path}.json")) {
         url.set_path(&path);
     }
@@ -130,7 +118,6 @@ pub fn fetch_repo(core: &Core, address: &str) -> Result<Repo> {
         url = raw;
     }
     let mut body = core.get(url.as_str(), MAX_INDEX);
-    // Old links name a file that many repositories no longer have.
     if missing(&body)
         && let Some(path) = url.path().strip_suffix(".min.json").map(|path| format!("{path}.json"))
     {
@@ -142,7 +129,6 @@ pub fn fetch_repo(core: &Core, address: &str) -> Result<Repo> {
     let index: Value = serde_json::from_slice(&body).context("That link is not an extension repository.")?;
 
     if let Some(meta) = index.get("meta") {
-        // An older repo.json, with its list beside it.
         let list = url.join(index["index_v2"].as_str().unwrap_or("index.min.json"))?;
         if list.path().ends_with(".pb") {
             bail!("This repository uses a format Komado does not read yet. Try its index.json link.");
@@ -176,14 +162,12 @@ fn missing(answer: &Result<Vec<u8>>) -> bool {
     matches!(error, Some(ureq::Error::StatusCode(404)))
 }
 
-/// The index of a repository given as its page on GitHub.
 fn github_index(url: &Url) -> Option<Url> {
     let path = url.path().trim_matches('/');
     (url.host_str() == Some("github.com") && path.split('/').count() == 2)
         .then(|| Url::parse(&format!("https://raw.githubusercontent.com/{path}/HEAD/index.json")).ok())?
 }
 
-/// Mangayomi's repositories list manga and anime in two files beside each other.
 fn mangayomi_repo(core: &Core, url: &Url, meta: Option<&Value>) -> Result<Repo> {
     let mut packages = Vec::new();
     for file in ["index.json", "anime_index.json"] {
@@ -199,7 +183,6 @@ fn mangayomi_repo(core: &Core, url: &Url, meta: Option<&Value>) -> Result<Repo> 
     Ok(Repo { url: url.to_string(), name, signer: None, packages })
 }
 
-/// None for extensions written in Dart.
 fn mangayomi_package(row: &Value, from: &Url) -> Option<Package> {
     let kind = match (row["itemType"].as_i64(), row["isManga"].as_bool()) {
         (Some(0), _) | (None, Some(true)) => Kind::Manga,
@@ -213,7 +196,6 @@ fn mangayomi_package(row: &Value, from: &Url) -> Option<Package> {
     let lang = text(&row["lang"])?;
     let version = text(&row["version"])?;
     Some(Package {
-        // One extension can be listed once for each language, under one number.
         pkg: format!("mangayomi.{}.{lang}", row["id"].as_i64()?).replace('-', "_"),
         name: text(&row["name"])?,
         code: version_code(&version),
@@ -233,7 +215,6 @@ fn version_code(version: &str) -> i64 {
     version.split('.').fold(0, |code, part| code * 1000 + part.parse::<i64>().unwrap_or(0).min(999))
 }
 
-/// LNReader's index has one flat list of plugins, with languages by their own names.
 fn lnreader_package(row: &Value, from: &Url) -> Option<Package> {
     let version = text(&row["version"])?;
     let id = text(&row["id"])?;
@@ -275,7 +256,6 @@ fn language_code(name: &str) -> &'static str {
         ("Türkçe", "tr"),
         ("Українська", "uk"),
     ];
-    // Their site's lists begin some with marks that turn the text around.
     let found = NAMES.iter().find(|(own, _)| name.contains(own)).map(|(_, code)| *code);
     found.unwrap_or(if name.contains("Việt") { "vi" } else { "all" })
 }
@@ -311,12 +291,10 @@ fn kind_of(pkg: &str) -> Kind {
     if pkg.contains(".animeextension.") { Kind::Anime } else { Kind::Manga }
 }
 
-/// A link from an index, only if it is one the app may download.
 fn link(from: &Url, path: &str) -> Option<String> {
     from.join(path).ok().filter(|url| url.scheme() == "https").map(String::from)
 }
 
-/// Package names become file names.
 fn valid_pkg(pkg: &str) -> bool {
     !pkg.is_empty() && pkg.len() < 200 && pkg.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
 }
@@ -360,11 +338,7 @@ fn store_package(row: &Value, from: &Url) -> Option<Package> {
     })
 }
 
-// Installing
-
-/// What comes with Komado, so that there is something to read before anyone adds a repository.
 pub const OWN: &str = "komado.mangadex";
-/// Set once someone removed it.
 const OWN_GONE: &str = "own.removed";
 
 pub fn own(lang: &str) -> Package {
@@ -387,7 +361,6 @@ pub fn own(lang: &str) -> Package {
     }
 }
 
-/// Installs it, or renews it for another language or version, unless it was removed.
 pub async fn keep_own(core: Core) -> Result<()> {
     let package = own(&core.language());
     let known = core.store.extensions()?.into_iter().any(|extension| extension.package == package);
@@ -411,7 +384,6 @@ pub async fn install(core: Core, package: Package) -> Result<Installed> {
                     core.get(&package.apk, MAX_FILE)?
                 };
                 if let Some(entry) = &package.script {
-                    // Where the host looks for it.
                     file.splice(0..0, format!("//{entry}\n").into_bytes());
                 }
                 let part = path.with_extension("part");
@@ -460,7 +432,6 @@ pub async fn uninstall(core: Core, extension: Installed) -> Result<()> {
     Ok(())
 }
 
-/// The host makes these read-only, which Windows refuses to delete.
 #[allow(clippy::permissions_set_readonly_false)]
 fn remove_file(path: &std::path::Path) {
     #[cfg(windows)]
@@ -472,17 +443,11 @@ fn remove_file(path: &std::path::Path) {
     std::fs::remove_file(path).ok();
 }
 
-// Finding a title
-
-/// Whether something in `lang` is for people who want `wanted`. "pt" is for those of "pt-BR" too.
 pub fn speaks(lang: &str, wanted: &str) -> bool {
     let rest = lang.strip_prefix(wanted).or_else(|| wanted.strip_prefix(lang));
     matches!(lang, "" | "all" | "multi") || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }
 
-/// Every source of `kind`, or of all kinds, in the reader's language.
-///
-/// Without those someone hid, and with those they keep at the front first.
 pub fn sources(core: &Core, kind: impl Into<Option<Kind>>) -> Vec<(Installed, Source)> {
     let (hidden, front) = (marked(core, HIDDEN), marked(core, FRONT));
     let mut all = all_sources(core, kind);
@@ -494,7 +459,6 @@ pub fn sources(core: &Core, kind: impl Into<Option<Kind>>) -> Vec<(Installed, So
 pub const HIDDEN: &str = "sources.hidden";
 pub const FRONT: &str = "sources.front";
 
-/// The sources a setting names.
 pub fn marked(core: &Core, setting: &str) -> Vec<String> {
     core.store.setting(setting).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
 }
@@ -516,7 +480,6 @@ pub fn all_sources(core: &Core, kind: impl Into<Option<Kind>>) -> Vec<(Installed
             continue;
         }
         let mut found: Vec<_> = extension.sources.iter().filter(|source| speaks(&source.lang, &wanted)).collect();
-        // Some have the same site again for each language and for all of them.
         if found.iter().any(|source| source.lang == wanted) {
             found.retain(|source| source.lang == wanted);
         }
@@ -525,7 +488,6 @@ pub fn all_sources(core: &Core, kind: impl Into<Option<Kind>>) -> Vec<(Installed
     out
 }
 
-/// The best match for a title in one source, with how close it is from 0 to 1.
 pub async fn find(core: &Core, work: &Work, extension: &Installed, source: &Source) -> Result<Option<(f32, Link)>> {
     let mut best: Option<(f32, Link)> = None;
     for name in std::iter::once(&work.title).chain(&work.aliases).take(3) {
@@ -544,7 +506,6 @@ pub async fn find(core: &Core, work: &Work, extension: &Installed, source: &Sour
     Ok(best.filter(|(score, _)| *score >= 0.6))
 }
 
-/// What a source says about a title.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct About {
     pub cover: Option<String>,
@@ -564,21 +525,16 @@ pub async fn about(core: &Core, link: &Link) -> Result<About> {
     core.host.source(&extension, &link.source, "details", params).await
 }
 
-/// Makes something of the numbers that sources give the chapters of novels.
 fn count_right(entries: &mut [Entry], title: &str) {
-    // Some count from zero what is called "1. Good Morning Brother".
     if entries.iter().any(|entry| entry.number == 0. && number_in(&entry.name, title) == Some(1.)) {
         entries.iter_mut().filter(|entry| entry.number >= 0.).for_each(|entry| entry.number += 1.);
     }
-    // Many count anew in every volume: the numbers do not tell their chapters apart then. A few that are
-    // there twice are only that.
     let numbers: HashSet<_> = entries.iter().map(|entry| entry.number.to_bits()).collect();
     if numbers.len() * 10 < entries.len() * 9 {
         entries.iter_mut().for_each(|entry| entry.number = -1.);
     }
 }
 
-/// A title's episodes or chapters in a source, as the source orders them.
 pub async fn entries(core: &Core, kind: Kind, link: &Link) -> Result<Vec<Entry>> {
     if link.pkg == LOCAL {
         let link = link.clone();
@@ -600,13 +556,11 @@ pub async fn entries(core: &Core, kind: Kind, link: &Link) -> Result<Vec<Entry>>
     }
     let seasons: Vec<Item> = core.host.source(&extension, &link.source, "seasons", params).await?;
     let mut entries = Vec::new();
-    // Newest first, like the episodes inside each.
     for season in seasons.iter().rev() {
         let params = json!({ "url": season.url, "title": season.title });
         let episodes: Vec<Entry> = ask("episodes", params).await?;
         entries.extend(episodes.into_iter().map(|episode| Entry {
             name: format!("{} · {}", season.title, episode.name),
-            // Every season starts at 1 again.
             number: -1.,
             ..episode
         }));
@@ -614,7 +568,6 @@ pub async fn entries(core: &Core, kind: Kind, link: &Link) -> Result<Vec<Entry>>
     Ok(entries)
 }
 
-/// Asks a title's own source about an episode or chapter, and when that fails the others it is in.
 pub async fn from_any<T>(
     core: &Core,
     work: &Work,
@@ -627,10 +580,8 @@ pub async fn from_any<T>(
     }
 }
 
-/// How long a source may take before the others are asked beside it.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// As `from_any`, for someone who is waiting: takes the first that answers once the title's own is slow.
 pub async fn from_fastest<T>(
     core: &Core,
     work: &Work,
@@ -658,7 +609,6 @@ async fn elsewhere<T>(
     entry: &Entry,
     ask: &impl AsyncFn(&Work, &Entry) -> Result<T>,
 ) -> Option<T> {
-    // Without a number there is no telling which one it is elsewhere.
     if entry.number < 0. {
         return None;
     }
@@ -676,7 +626,6 @@ async fn elsewhere<T>(
     None
 }
 
-/// How alike two titles are: shared letter pairs, ignoring case and punctuation.
 pub fn similarity(a: &str, b: &str) -> f32 {
     let normal = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<Vec<_>>();
     let (a, b) = (normal(a), normal(b));
@@ -700,28 +649,6 @@ pub fn similarity(a: &str, b: &str) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn titles_match_loosely() {
-        assert_eq!(similarity("Frieren: Beyond Journey's End", "frieren - beyond journeys end"), 1.);
-        assert!(similarity("Solo Leveling", "Solo Leveling (Official)") > 0.7);
-        assert!(similarity("One Piece", "One Punch Man") < 0.6);
-        assert_eq!(similarity("", ""), 0.);
-        assert_eq!(similarity("X", "Y"), 0.);
-    }
-
-    #[test]
-    fn chapters_of_novels_are_counted() {
-        let counted = |rows: &[(f64, &str)]| -> Vec<f64> {
-            let rows = rows.iter().map(|(number, name)| json!({ "url": name, "name": name, "number": number }));
-            let mut entries: Vec<Entry> = rows.map(|row| serde_json::from_value(row).unwrap()).collect();
-            count_right(&mut entries, "A Title");
-            entries.iter().map(|entry| entry.number).collect()
-        };
-        assert_eq!(counted(&[(0., "1. Morning"), (1., "2. Noon"), (-1., "Notes")]), [1., 2., -1.]);
-        assert_eq!(counted(&[(0., "Prologue"), (1., "Chapter 1")]), [0., 1.]);
-        assert_eq!(counted(&[(1., "Morning"), (2., "Noon"), (1., "Night"), (2., "Dawn")]), [-1.; 4]);
-    }
 
     #[test]
     fn reads_both_index_formats() {

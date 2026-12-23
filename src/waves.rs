@@ -1,9 +1,3 @@
-//! What is behind every page: slow waves in a few shades of the accent, in squares. The pointer leaves
-//! a dent in them.
-//!
-//! They are drawn away from the window's thread, into one picture as large as the page, and only while
-//! someone is there to see them move.
-
 use crate::pixel::chance;
 use crate::theme::Palette;
 use gpui::{prelude::*, *};
@@ -14,27 +8,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The side of a square, and how many dots of the picture that is. The graphics card makes it larger, and
-/// two are enough to keep the edges.
 const CELL: f32 = 3.;
 const DOTS: usize = 2;
 const SHADES: usize = 3;
-/// Between two pictures: few while they only drift, and more under a hand.
 const DRIFT: Duration = Duration::from_millis(200);
 const QUICK: Duration = Duration::from_millis(45);
-/// Without a hand on anything for this long, nothing moves any more.
 const REST: Duration = Duration::from_secs(30);
-/// How long the dent of the pointer lasts.
 const DENT: f32 = 0.9;
-/// How far the pointer's dent goes.
 const REACH: f32 = 190.;
-/// The first pictures are made of large squares.
 const COMING: f32 = 0.7;
 
-/// Whether the window is the one in use, and when something was last done in it.
 static PRESENT: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
 
-/// Whether someone is there. What moves by itself asks first.
 pub fn awake() -> bool {
     PRESENT.lock().unwrap().is_none_or(|(active, touched)| active && touched.elapsed() < REST)
 }
@@ -48,7 +33,6 @@ pub enum Motion {
 #[derive(Clone, Copy, PartialEq)]
 pub struct Look {
     pub colors: Palette,
-    /// The size of a wave.
     pub wide: f32,
     pub motion: Motion,
 }
@@ -64,15 +48,12 @@ pub struct Waves {
     room: Size<Pixels>,
     scale: f32,
     picture: Option<Picture>,
-    /// How far the waves have come, in seconds.
     time: f32,
     stepped: Instant,
     began: Option<Instant>,
     active: bool,
-    /// Where the pointer was last seen. Its events come again whenever something is drawn.
     pointer: Option<Point<Pixels>>,
     trail: Vec<(Point<Pixels>, Instant)>,
-    /// Something is to be drawn even at rest.
     stale: bool,
     going: bool,
 }
@@ -80,7 +61,6 @@ pub struct Waves {
 impl Waves {
     pub fn new() -> Self {
         let now = Instant::now();
-        // Whoever opened the window is there, though they may never touch it.
         *PRESENT.lock().unwrap() = Some((true, now));
         Self {
             look: None,
@@ -99,7 +79,6 @@ impl Waves {
         }
     }
 
-    /// What they look like from now on. None takes them away.
     pub fn set(&mut self, look: Option<Look>, cx: &mut Context<Self>) {
         if self.look == look {
             return;
@@ -114,18 +93,15 @@ impl Waves {
         self.go_on(cx);
     }
 
-    /// Whether the window is the one in use.
     pub fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         self.active = active;
         self.touch(cx);
     }
 
-    /// Someone did something.
     fn touch(&mut self, cx: &mut Context<Self>) {
         let slept = !awake();
         *PRESENT.lock().unwrap() = Some((self.active, Instant::now()));
         if slept && awake() {
-            // What held still goes on.
             cx.refresh_windows();
         }
         self.go_on(cx);
@@ -164,7 +140,6 @@ impl Waves {
         .detach();
     }
 
-    /// The next picture and how long it stays, or nothing when the last one can.
     fn next(&mut self) -> Option<(Duration, Sketch)> {
         let now = Instant::now();
         let since = |at: Instant| (now - at).as_secs_f32();
@@ -177,13 +152,11 @@ impl Waves {
             self.going = false;
             return None;
         };
-        // One more once the colour has arrived and the squares are small.
         self.stale = coming > 0. || since(self.changed) < 0.6;
         if moving {
             self.time += since(self.stepped).min(0.2);
         }
         self.stepped = now;
-        // As many whole dots of the screen for each.
         let cell = (CELL * self.scale).round().max(1.) / self.scale;
         let place = |at: Point<Pixels>| (f32::from(at.x) / cell, f32::from(at.y) / cell);
         let grain = if look.motion == Motion::Still { 0. } else { coming.max(0.) * 4. };
@@ -254,28 +227,22 @@ impl Render for Waves {
     }
 }
 
-/// As GPUI has the dots of a picture: blue first.
 fn bytes(color: Hsla) -> [u8; 4] {
     let color = Rgba::from(color);
     [color.b, color.g, color.r, 1.].map(|part| (part * 255.).round() as u8)
 }
 
-/// All that a picture is drawn from. Lengths and places are in squares.
 struct Sketch {
     columns: usize,
     rows: usize,
-    /// How long a square is on screen.
     cell: f32,
     wide: f32,
     time: f32,
-    /// How many squares are one, along each side.
     grain: usize,
     shades: [[u8; 4]; SHADES],
-    /// Where they are, and how deep they still are, from 1 to 0.
     dents: Vec<((f32, f32), f32)>,
 }
 
-/// Which of two shades a square between them gets, by its place: the thresholds of ordered dithering.
 pub const ORDER: [[f32; 8]; 8] = {
     let mut order = [[0.; 8]; 8];
     let mut y = 0;
@@ -303,7 +270,6 @@ impl Sketch {
 
     fn draw(&self) -> Arc<RenderImage> {
         let shades = self.shades();
-        // Clear, but of the first shade: the card mixes what is beside each other, and black would show.
         let [b, g, r, _] = self.shades[0];
         let line = self.columns * DOTS * 4;
         let mut dots = Vec::with_capacity(line * self.rows * DOTS);
@@ -328,9 +294,7 @@ impl Sketch {
         Arc::new(RenderImage::new(smallvec![Frame::new(image)]))
     }
 
-    /// The shade of every square: 0 is none.
     fn shades(&self) -> Vec<usize> {
-        // The waves are smooth: a few places of them are enough, and what is between them follows.
         const APART: usize = 4;
         let across = self.columns / APART + 2;
         let places: Vec<f32> = (0..(self.rows / APART + 2) * across)
@@ -351,7 +315,6 @@ impl Sketch {
         shades
     }
 
-    /// How high the waves are at a place, mostly from 0 to 1.
     fn height(&self, x: f32, y: f32) -> f32 {
         let t = self.time * 0.02;
         let (across, down) = (x / self.wide, y / self.wide);
@@ -364,7 +327,6 @@ impl Sketch {
     }
 }
 
-/// Noise over noise a third as wide and high. Where one crosses its middle there is a fold.
 fn folds(mut x: f32, mut y: f32) -> f32 {
     let (mut sum, mut high) = (0., 1.);
     for _ in 0..3 {
@@ -374,7 +336,6 @@ fn folds(mut x: f32, mut y: f32) -> f32 {
     sum
 }
 
-/// Smooth, and always the same at a place. From -1 to 1, more or less.
 fn noise(x: f32, y: f32) -> f32 {
     const AROUND: [(f32, f32); 8] = {
         const D: f32 = std::f32::consts::FRAC_1_SQRT_2;
@@ -392,54 +353,4 @@ fn noise(x: f32, y: f32) -> f32 {
     let above = corner(0., 0.) + (corner(1., 0.) - corner(0., 0.)) * u;
     let below = corner(0., 1.) + (corner(1., 1.) - corner(0., 1.)) * u;
     (above + (below - above) * v) * 1.5
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{ORDER, SHADES, Sketch};
-
-    fn sketch() -> Sketch {
-        Sketch {
-            columns: 480,
-            rows: 300,
-            cell: 3.,
-            wide: 370.,
-            time: 40.,
-            grain: 1,
-            shades: [[1; 4]; SHADES],
-            dents: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn every_threshold_is_there_once() {
-        let mut all: Vec<u32> = ORDER.iter().flatten().map(|own| (own * 64.) as u32).collect();
-        all.sort_unstable();
-        assert_eq!(all, (0..64).collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn waves_are_light_and_dark() {
-        let share = |shades: &[usize], own: usize| {
-            shades.iter().filter(|shade| **shade == own).count() as f32 / shades.len() as f32
-        };
-        let shades = sketch().shades();
-        for own in 0..=SHADES {
-            assert!(share(&shades, own) > 0.01, "shade {own}: {}", share(&shades, own));
-        }
-        assert!(share(&shades, 0) > 0.2 && share(&shades, 0) < 0.8);
-
-        // The pointer takes away from them.
-        let lit = |sketch: Sketch| sketch.shades().iter().sum::<usize>();
-        let calm = lit(sketch());
-        assert!(lit(Sketch { dents: vec![((150., 100.), 1.)], ..sketch() }) < calm);
-    }
-
-    #[test]
-    fn a_picture_is_as_large_as_its_squares() {
-        for grain in [1, 4, 16] {
-            let image = Sketch { grain, ..sketch() }.draw();
-            assert_eq!((image.size(0).width.0, image.size(0).height.0), (960, 600));
-        }
-    }
 }

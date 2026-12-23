@@ -17,13 +17,10 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 const CACHE: &str = "discover-4";
-/// How long each title stays at the top.
 const HERO_TIME: Duration = Duration::from_secs(9);
 
-/// Listings shown by their place in them.
 const TOP: [&str; 3] = ["anime", "manga", "novels"];
 
-/// The listings shown on Home, which has every kind.
 const MIXED: [&str; 7] = ["anime", "manga", "novels", "season", "manhwa", "best-anime", "best-manga"];
 
 #[derive(Clone, Copy)]
@@ -35,15 +32,11 @@ enum Section {
     End,
 }
 
-/// A page of shelves under one large title at a time: Home, Manga, Novels and Anime.
 pub struct Home {
-    /// The only kind shown, or all.
     kind: Option<Kind>,
     discover: Discover,
-    /// The titles the top of the page moves through, with their place among the trending.
     heroes: Vec<(usize, Work)>,
     hero: usize,
-    /// The hero being faded from.
     previous: usize,
     recent: Vec<(Work, Progress)>,
     error: Option<String>,
@@ -51,12 +44,10 @@ pub struct Home {
     sections: Vec<(Section, ScrollHandle)>,
     list: ListState,
     rotation: Task<()>,
-    /// How far the top was pushed sideways by the scrolling going on, and when last.
     push: (Pixels, Instant),
 }
 
 impl Home {
-    /// Empty until it is refreshed, which happens each time it comes on screen.
     pub fn new(kind: Option<Kind>) -> Self {
         let shown: Vec<_> = match kind {
             Some(kind) => listings(kind).collect(),
@@ -95,7 +86,6 @@ impl Home {
         if self.discover.is_fresh() {
             return;
         }
-        // Another of these screens may have asked since.
         if let Some((discover, _)) = core.store.cached::<Discover>(CACHE)
             && (self.heroes.is_empty() || discover.is_fresh())
         {
@@ -134,7 +124,6 @@ impl Home {
         .detach();
     }
 
-    /// Brings the covers further down before they are scrolled to.
     fn fetch_covers(&self, cx: &App) {
         let core = Core::get(cx);
         let shown = self.sections.iter().filter_map(|(section, _)| match section {
@@ -160,7 +149,6 @@ impl Home {
     fn show(&mut self, discover: Discover, cx: &mut Context<Self>) {
         let ranked = |kind: Kind, count: usize| {
             let trending = listings(kind).next().map_or(&[][..], |listing| discover.list(listing));
-            // Many novels have no other picture than their cover.
             let wide =
                 |(_, work): &(usize, Work)| work.cover.is_some() && (work.banner.is_some() || work.kind == Kind::Novel);
             (1..).zip(trending.iter().cloned()).filter(wide).take(count).collect::<Vec<_>>()
@@ -183,7 +171,6 @@ impl Home {
             loop {
                 cx.background_executor().timer(HERO_TIME).await;
                 let turned = this.update(cx, |home, cx| {
-                    // Only while someone sees it: the colour of the page follows it.
                     if home.list.logical_scroll_top().item_ix == 0 && waves::awake() {
                         home.turn((home.hero + 1) % home.heroes.len(), cx);
                     }
@@ -201,7 +188,6 @@ impl Home {
         cx.notify();
     }
 
-    /// Swiping sideways over the top moves through it, one title each time.
     fn pushed(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
         let by = event.delta.pixel_delta(px(24.));
         let count = self.heroes.len();
@@ -209,7 +195,6 @@ impl Home {
             return;
         }
         let (before, at) = self.push;
-        // What comes right after belongs to the same swipe, which may glide on for a while.
         let before = if at.elapsed() > Duration::from_millis(180) { px(0.) } else { before };
         let now = before + by.x;
         self.push = (now, Instant::now());
@@ -221,7 +206,6 @@ impl Home {
         }
     }
 
-    /// Covers for the first screen of someone new.
     pub fn covers(&self) -> Vec<Work> {
         let of = |ix: usize| LISTINGS.iter().filter_map(move |listing| self.discover.list(listing).get(ix));
         let mut seen = HashSet::new();
@@ -252,7 +236,6 @@ impl Home {
         }
     }
 
-    /// The name, and ways off the page that the bar of a phone has no room for.
     fn shortcuts(&self, window: &Window, cx: &App) -> Div {
         let colors = palette(cx);
         let (left, right) = gutters(window);
@@ -322,7 +305,6 @@ impl Home {
                 .into_any_element();
         };
 
-        // Ready before its turn, or the page goes dark while it loads.
         if let Some(next) = backdrop_key(&self.heroes[(self.hero + 1) % self.heroes.len()].1, window) {
             preload(&next, cx);
         }
@@ -331,7 +313,6 @@ impl Home {
             ("hero", self.hero),
             Animation::new(Duration::from_millis(900)).with_easing(ease_in_out),
             |el, t| {
-                // It comes a little closer as it appears.
                 let out = relative(-0.06 * (1. - t).powi(2));
                 el.opacity(t).left(out).right(out).top(out).bottom(out)
             },
@@ -351,7 +332,6 @@ impl Home {
             let work = work.clone();
             save_button(saved, cx).on_click(cx.listener(move |_, _, _, cx| {
                 let core = Core::get(cx);
-                // The one already kept knows its source.
                 let known = core.store.work(&work.key).ok().flatten();
                 if let Err(error) = core.store.set_in_library(known.as_ref().unwrap_or(&work), !saved) {
                     log::error!("saving {}: {error}", work.title);
@@ -384,7 +364,6 @@ impl Home {
         let genres = work.genres.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
         let facts: Vec<_> = work.facts.iter().cloned().chain((!genres.is_empty()).then_some(genres)).collect();
 
-        // Everything comes in anew with each title.
         let turn = self.hero;
         let rising = |ix: usize, el: AnyElement| rise(el, ElementId::from(("hero-line", turn * 8 + ix)), ix * 2);
         let about = div()
@@ -393,13 +372,11 @@ impl Home {
             .w_full()
             .max_w(px(820.))
             .gap(px(12.))
-            // A phone reads down its left side, a window from its middle.
             .when(!narrow, |el| el.items_center().text_center())
             .child(rising(0, label(format!("No. {rank} trending"), cx).into_any_element()))
             .child(rising(
                 1,
                 pressable(div().id("hero-open"), format!("Open {}", work.title), cx)
-                    // In line with the text around it, border and all.
                     .ml(px(-2.))
                     .rounded(RADIUS)
                     .child(series_title(&work.title, if narrow { [54., 42., 32.] } else { [84., 64., 48.] }, cx))
@@ -451,7 +428,6 @@ impl Home {
             .child(over)
             .child(scrim(0., colors.bg, 0.95).top(relative(if narrow { 0.3 } else { 0.2 })))
             .when(narrow, |el| el.child(scrim(180., colors.bg, 0.6).bottom(relative(0.75))))
-            // The picture ends in squares.
             .child(
                 div()
                     .absolute()
@@ -478,7 +454,6 @@ impl Home {
         div().relative().w_full().child(hero).child(settling(height, narrow, &colors)).into_any_element()
     }
 
-    /// The titles to come, side by side like the panels of a page. The one on screen stands out.
     fn panels(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         const HEIGHT: f32 = 124.;
         const WIDTH: f32 = 86.;
@@ -492,7 +467,6 @@ impl Home {
                 let time = on.then(|| {
                     div().h_full().bg(colors.accent).with_animation(
                         ("time", self.hero),
-                        // Square by square. Every step draws the page again.
                         Animation::new(HERO_TIME).with_steps(24),
                         |el, t| el.w(relative(t)),
                     )
@@ -543,7 +517,6 @@ impl Home {
             return div().into_any_element();
         }
         let recent = self.recent.clone();
-        // A few share the row, many go past its end.
         let (left, right) = gutters(window);
         let least = if compact(window) { px(248.) } else { px(300.) };
         let gaps = px(16.) * (recent.len() - 1) as f32;
@@ -580,7 +553,6 @@ impl Home {
     }
 }
 
-/// A shelf of titles that open their pages. Nothing when there are none.
 pub fn works(
     id: &'static str,
     title: &'static str,
@@ -598,7 +570,6 @@ pub fn works(
     shelf(id, title, more, handle, items, window, cx).into_any_element()
 }
 
-/// The first ten of a listing, each with its place behind it.
 fn top_ten(
     id: &'static str,
     title: &'static str,
@@ -637,7 +608,6 @@ fn top_ten(
     shelf(id, title, more, handle, items, window, cx).into_any_element()
 }
 
-/// Adds a title to the library, or takes it out.
 pub fn save_button(saved: bool, cx: &App) -> Stateful<Div> {
     let (label, name) = if saved { ("In library", "bookmark-check") } else { ("Add to library", "bookmark") };
     button("save", label, Some(name), Tone::Quiet, cx)
@@ -658,7 +628,6 @@ pub fn work_card(
         .into_any_element()
 }
 
-/// A wide panel for a title that was started, which picks up where it was left.
 fn resume_card(
     ix: usize,
     work: &Work,
@@ -683,7 +652,6 @@ fn resume_card(
         .h(width * 0.5625)
         .rounded(PANEL)
         .bg(own.surface)
-        // A border would show as a frame around the picture.
         .border_0()
         .focus_visible(move |s| s.shadow(vec![ring(own.accent)]))
         .active(|s| s.opacity(0.8))

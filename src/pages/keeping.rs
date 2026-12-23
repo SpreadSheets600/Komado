@@ -1,5 +1,3 @@
-//! Files, backups and the lock, as the settings show them.
-
 use crate::app::refresh;
 use crate::backup;
 use crate::core::Core;
@@ -15,7 +13,6 @@ use anyhow::Result;
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
 
-/// A few buttons beside each other.
 fn acts(all: Vec<Stateful<Div>>) -> Div {
     div().flex().flex_wrap().gap(px(10.)).children(all)
 }
@@ -38,7 +35,6 @@ pub fn backups(cx: &App) -> Row {
     .below(acts(all))
 }
 
-/// The app keeps a copy of the last days by itself.
 fn copies_menu(at: Point<Pixels>, window: &Window, cx: &mut App) {
     menu("The library as it was on", at, window, cx, |cx| {
         let copies = backup::copies(&Core::get(cx)).into_iter();
@@ -50,7 +46,6 @@ fn copies_menu(at: Point<Pixels>, window: &Window, cx: &mut App) {
     });
 }
 
-/// Series kept as files, which come into the library without any source.
 pub fn own_files(cx: &App) -> Row {
     let core = Core::get(cx);
     if cfg!(target_os = "android") {
@@ -140,7 +135,6 @@ fn add_files(window: &Window, cx: &mut App) {
     });
 }
 
-/// Takes away what was fetched to be shown again.
 pub fn pictures(cx: &App) -> Row {
     let remove = button("empty", "Remove them", Some("trash-2"), Tone::Quiet, cx).on_click(|_, _, cx| {
         let core = Core::get(cx);
@@ -153,7 +147,6 @@ pub fn pictures(cx: &App) -> Row {
     Row::new("Remove kept pictures", "They are fetched again as you come across them.").wide(remove)
 }
 
-/// Deletes what is in one of the app's own folders, and says how much that was.
 fn empty(folder: &std::path::Path) -> u64 {
     let mut freed = 0;
     for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -171,7 +164,6 @@ fn empty(folder: &std::path::Path) -> u64 {
     freed
 }
 
-/// Words that say which server and video to start with.
 pub fn words(cx: &App) -> Row {
     let store = &Core::get(cx).store;
     let words = [PREFER, AVOID].map(|name| store.setting(name).unwrap_or_default());
@@ -203,7 +195,6 @@ pub fn words(cx: &App) -> Row {
     Row::new("Which video to start with", text).control(change)
 }
 
-/// The number that keeps others out.
 pub fn locking(cx: &App) -> Row {
     let on = lock::is_set(&Core::get(cx).store);
     let set = button("set-pin", if on { "Change it" } else { "Set a PIN" }, Some("key"), Tone::Quiet, cx)

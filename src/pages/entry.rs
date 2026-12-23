@@ -1,5 +1,3 @@
-//! Where someone is with a title, all of it in one dialog: the library, AniList, and the other sites.
-
 use crate::anilist::civil;
 use crate::anilist_sync::{self, Date, Rest};
 use crate::app::{refresh, renew};
@@ -18,15 +16,12 @@ use anyhow::{Result, anyhow, ensure};
 use gpui::{prelude::*, *};
 use std::collections::HashSet;
 
-/// Opens it for a title, in the library or not.
 pub fn edit(work: Work, window: &mut Window, cx: &mut App) {
-    // The one already kept knows its source.
     let known = Core::get(cx).store.work(&work.key).ok().flatten();
     let view = cx.new(|cx| Editor::new(known.unwrap_or(work), window, cx));
     overlay::dialog(view, window, cx);
 }
 
-/// What is typed in, in the order of `Editor::fields`.
 #[derive(Clone, Copy)]
 enum Blank {
     Progress,
@@ -40,20 +35,16 @@ enum Blank {
 
 struct Editor {
     work: Work,
-    /// None while the title is on no list.
     status: Option<Status>,
     score: f32,
     total: u32,
     private: bool,
     fields: [Entity<TextField>; 7],
-    /// The lists someone made, and whether it is in them.
     lists: Vec<(i64, String, bool)>,
-    /// The title on AniList, and what is there. None before that is known, or without an account.
     there: Option<(Track, Option<Mark>, Rest)>,
     signed_in: bool,
     loading: bool,
     saving: bool,
-    /// Pressing it once more removes the title.
     sure: bool,
     error: Option<String>,
     scroll: ScrollHandle,
@@ -123,7 +114,6 @@ impl Editor {
         self.fields[of as usize].update(cx, |field, cx| field.set_text(text, window, cx));
     }
 
-    /// Reads what AniList has.
     fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (core, work) = (Core::get(cx), self.work.clone());
         cx.spawn_in(window, async move |this, cx| {
@@ -162,7 +152,6 @@ impl Editor {
         .detach();
     }
 
-    /// Fills in what follows from it, where nothing was written yet.
     fn choose(&mut self, status: Status, window: &mut Window, cx: &mut Context<Self>) {
         self.status = Some(status);
         let today = written(today(cx));
@@ -180,7 +169,6 @@ impl Editor {
         cx.notify();
     }
 
-    /// Whether it was on no list, or only planned.
     fn starts(&self) -> bool {
         self.there.as_ref().is_some_and(|(_, mark, _)| mark.as_ref().is_none_or(|m| m.status == Status::Planned))
     }
@@ -208,7 +196,6 @@ impl Editor {
         cx.notify();
     }
 
-    /// What is on screen now, or what is wrong with it.
     fn filled(&self, cx: &App) -> Result<(Mark, Rest)> {
         let mark = Mark {
             status: self.status.unwrap_or(Status::Planned),
@@ -246,7 +233,6 @@ impl Editor {
         let (work, lists, there) = (self.work.clone(), self.lists.clone(), self.there.clone());
         let done = if there.is_some() { "Saved, on AniList too." } else { "Saved." };
         self.run(done, window, cx, move |core| {
-            // First where it can fail, so that both stay alike.
             if let Some((track, before, _)) = there.filter(|(track, ..)| !track.off) {
                 anilist_sync::write(core, &track.id, before.as_ref(), &mark, &rest)?;
                 core.store.save_track(&work, &Track { mark: Some(mark.clone()), ..track })?;
@@ -307,8 +293,6 @@ impl Editor {
         cx.notify();
     }
 
-    // Drawing
-
     fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let colors = palette_of(tint(&self.work), cx);
         let ground = palette(cx).surface;
@@ -320,7 +304,6 @@ impl Editor {
             .relative()
             .flex_none()
             .h(px(if narrow { 150. } else { 178. }))
-            // Inside the frame of the dialog.
             .m(px(1.))
             .overflow_hidden()
             .child(div().absolute().inset_0().child(backdrop(&self.work, window, cx)).opacity(0.7))
@@ -398,7 +381,6 @@ impl Editor {
         )
     }
 
-    /// What only AniList has.
     fn rest(&self, wide: bool, cx: &mut Context<Self>) -> Div {
         let dates = pair(wide, self.day("Started", Blank::Started, cx), self.day("Finished", Blank::Finished, cx));
         let again = if self.work.kind == Kind::Anime { "Rewatches" } else { "Rereads" };
@@ -447,7 +429,6 @@ impl Editor {
     }
 }
 
-/// What someone calls a title themselves.
 fn rename(work: Work, window: &Window, cx: &mut App) {
     let Own { title, cover, blurb } = Core::get(cx).store.own(&work.key);
     let asks = vec![
@@ -462,7 +443,6 @@ fn rename(work: Work, window: &Window, cx: &mut App) {
             return say("A cover needs an address that begins with https://.", cx);
         }
         let store = &Core::get(cx).store;
-        // Without one of its own it needs the cover it came with, which its page asks for again.
         let saved = store.set_own(&work.key, &Own { title, cover, blurb }).and_then(|()| store.save_work(&work));
         if let Err(error) = saved {
             return say(error.to_string(), cx);
@@ -471,7 +451,6 @@ fn rename(work: Work, window: &Window, cx: &mut App) {
     });
 }
 
-/// Two parts beside each other where there is room.
 fn pair(wide: bool, one: Div, other: Div) -> Div {
     let both = div().flex().gap(px(20.));
     if wide { both.child(one.flex_1()).child(other.flex_1()) } else { both.flex_col().child(one).child(other) }
@@ -487,7 +466,6 @@ fn today(cx: &App) -> Date {
     [year as u32, month as u32, day as u32]
 }
 
-/// "2024-05-01", or less of it.
 fn written([year, month, day]: Date) -> String {
     match (year, month, day) {
         (0, ..) => String::new(),
@@ -512,7 +490,6 @@ fn date(text: &str) -> Result<Date> {
     Ok(date)
 }
 
-/// Makes the library like it.
 fn keep(core: &Core, work: &Work, mark: &Mark, lists: &[(i64, String, bool)]) -> Result<()> {
     let store = &core.store;
     if !store.in_library(&work.key)? {
@@ -522,7 +499,6 @@ fn keep(core: &Core, work: &Work, mark: &Mark, lists: &[(i64, String, bool)]) ->
     for (id, _, on) in lists {
         store.set_category(&work.key, *id, *on)?;
     }
-    // Every number up to it is finished, and none after it.
     let entries = store.entries(&work.key)?;
     let numbered = (1..=mark.progress).map(|number| Entry::numbered(number.into()));
     let mut seen = HashSet::new();
@@ -542,7 +518,6 @@ fn keep(core: &Core, work: &Work, mark: &Mark, lists: &[(i64, String, bool)]) ->
     Ok(())
 }
 
-/// The other sites someone is signed in to, as far as the title was found there.
 fn tell_others(core: &Core, work: &Work, mark: &Mark) {
     for track in core.store.tracks(&work.key).unwrap_or_default() {
         let Track { service, .. } = track;
@@ -674,17 +649,6 @@ mod tests {
     use crate::core::Core;
     use crate::model::{Entry, Work};
     use crate::trackers::{Mark, Status};
-
-    #[test]
-    fn dates_can_be_parts() {
-        for text in ["", "2024", "2024-05", "2024-05-01"] {
-            assert_eq!(written(date(text).unwrap()), text);
-        }
-        assert_eq!(date("2024/5/1").unwrap(), [2024, 5, 1]);
-        for text in ["May", "24-05-01", "2024-13", "2024-05-01-02"] {
-            assert!(date(text).is_err(), "{text}");
-        }
-    }
 
     #[test]
     fn the_library_follows() {

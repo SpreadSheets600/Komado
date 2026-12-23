@@ -21,21 +21,16 @@ pub struct Extensions {
     repos: Vec<Repo>,
     installed: Vec<Installed>,
     address: Entity<TextField>,
-    /// The link in the field was added, and can go.
     added: bool,
     filter: Entity<TextField>,
     kind: Kind,
-    /// Packages being installed or removed, and repositories being read.
     busy: HashSet<String>,
     error: Option<String>,
     list: ListState,
     rows: Vec<Row>,
-    /// The title to try extensions with, and the one picked at random if one was.
     wanted: Entity<TextField>,
     picked: Option<Work>,
-    /// The one picked still has to be written in the field.
     written: bool,
-    /// How the sources of each package did.
     trials: HashMap<String, Vec<Trial>>,
     trying: Task<()>,
     _typed: [Subscription; 3],
@@ -43,15 +38,12 @@ pub struct Extensions {
 
 #[derive(Clone)]
 struct Trial {
-    /// The source, and its name.
     source: String,
     name: String,
-    /// Those over. The one after them is going on while `ended` is not set.
     steps: Vec<Outcome>,
     ended: bool,
 }
 
-/// The page is one list: installed extensions first, then what the repositories offer.
 #[derive(Clone)]
 enum Row {
     Top,
@@ -106,7 +98,6 @@ impl Extensions {
         self.repos = store.repos().unwrap_or_default();
         let first = self.rows.is_empty();
         self.installed = store.extensions().unwrap_or_default();
-        // Opens on a kind there is something of.
         if first
             && self.repos.is_empty()
             && let Some(any) = self.installed.first()
@@ -182,7 +173,6 @@ impl Extensions {
             this.update(cx, |page, cx| {
                 page.busy.remove(&address);
                 match found {
-                    // Shows the kind it has, so adding a manga repository does not look like nothing happened.
                     Ok(repo) => {
                         page.added = page.address.read(cx).text().trim() == address;
                         if repo.packages.iter().all(|p| p.kind != page.kind)
@@ -236,7 +226,6 @@ impl Extensions {
         .detach();
     }
 
-    /// Looks a title up in the sources of one package, or of all, and goes on to its pages or video.
     fn test(&mut self, only: Option<String>, random: bool, cx: &mut Context<Self>) {
         let core = Core::get(cx);
         let kind = self.kind;
@@ -296,12 +285,9 @@ impl Extensions {
                     change(&mut |trial| trial.ended = true);
                 }
             });
-            // Each may wake an extension of its own.
             stream::iter(runs).buffer_unordered(4).collect::<Vec<_>>().await;
         });
     }
-
-    // Drawing
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (left, right) = column(window);
@@ -465,7 +451,6 @@ impl Extensions {
             )
     }
 
-    /// How each source of a package did, step by step.
     fn results(&self, package: &Package, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let trials = self.trials.get(&package.pkg)?;
         let colors = palette(cx);
@@ -620,7 +605,6 @@ impl Extensions {
     }
 }
 
-/// One of the titles many people follow now, which a source should have. Its other names help to find it.
 async fn pick(core: Core, kind: Kind) -> anyhow::Result<Work> {
     blocking::unblock(move || {
         let listing = listings(kind).next().expect("each kind has listings");

@@ -21,8 +21,6 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-// Settings screens with AndroidCompat's preference classes, which read and
-// write the source's SharedPreferences directly.
 class CompatSettings(
     private val context: Context,
 ) : SettingsBridge {
@@ -78,7 +76,6 @@ class CompatSettings(
             }
         }
 
-    // Saves a value and tells the source, as a settings screen would.
     fun setPreference(
         p: Preference,
         value: JsonElement,
@@ -86,7 +83,6 @@ class CompatSettings(
         val newValue: Any? =
             when (p) {
                 is TwoStatePreference -> value.jsonPrimitive.boolean
-                // Nothing chosen may come as null (#21).
                 is MultiSelectListPreference -> (value as? JsonArray).orEmpty().map { it.jsonPrimitive.content }.toSet()
                 else -> value.jsonPrimitive.contentOrNull
             }

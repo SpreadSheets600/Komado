@@ -10,12 +10,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
-// Extensions on lib 1.6 (Aniyomi: 17) keep notes on a manga or chapter
-// (anime or episode, "memo") that the app must hand back with it. SCANCORE
-// knows series and chapters by link, so the host keeps the notes, by source
-// and link, in one file it writes a moment after the last change. Most
-// extensions never set one. Anime notes share the maps under an "anime:"
-// prefix, as an anime and a manga source can have the same id.
 class MemoStore(
     private val file: File?,
 ) {

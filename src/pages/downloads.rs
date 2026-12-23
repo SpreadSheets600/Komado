@@ -10,7 +10,6 @@ use crate::ui::*;
 use anyhow::Result;
 use gpui::{prelude::*, *};
 
-/// What is on the device of one title.
 #[derive(Clone)]
 struct Kept {
     work: Work,
@@ -63,7 +62,6 @@ impl Downloads {
             rows.extend(kept.into_iter().map(|kept| Row::Kept(Box::new(kept))));
         }
         rows.push(Row::Bottom);
-        // The same rows with other numbers keep their place.
         if rows.len() != self.rows.len() {
             self.list.splice(0..self.list.item_count(), rows.len());
         }
@@ -140,7 +138,6 @@ impl Downloads {
     }
 }
 
-/// Says why something did not work, and draws the page again.
 fn settle(result: Result<()>, cx: &mut App) {
     if let Err(error) = result {
         say(error.to_string(), cx);

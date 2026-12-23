@@ -15,6 +15,9 @@ projects under their own licences, kept with their notices:
 | `cloudstream/library/`, `cloudstream/app/` | [CloudStream](https://github.com/recloudstream/cloudstream)'s library and the app classes its plugins call (commit a7ac454, 22 Oct 2026); see cloudstream/README.md | GNU General Public License 3.0 (cloudstream/library/LICENSE). The whole `cloudstream` module, and the CloudStream runtimes built from it, are distributed under the GPL-3.0; the rest of the host is not linked to it (it is loaded by name, in a class loader of its own) |
 | `echo/` (with `dev.brahmkshatriya.echo:common` 1.0.0 from Maven Central) | The adapter that runs [Echo](https://github.com/brahmkshatriya/echo)'s music extensions over Echo's extension library; see echo/README.md | Echo's library is under the Unabandon Public License (GPL-3.0 plus public source). The `echo` module and the Echo runtimes built from it are distributed under it, their source public in this repository; like CloudStream's, the rest of the host loads it by name in a class loader of its own |
 
+Komado took the comments out of `api`, `core`, `desktop`, `android` and `testext`, except for notices of
+copyright. `core/src/main/resources/novels/runtime.js` is SCANCORE's `resources/plugins/runtime.js`.
+
 SCANCORE's changes to those files are marked "SCANCORE" in comments:
 Koin and Typesafe Config replaced by plain singletons, the JCEF web view
 set up by the host (CefRuntime) with scripts registered before the page's

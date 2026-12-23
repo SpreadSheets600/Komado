@@ -26,7 +26,6 @@ open class Hoster(
         ERROR,
     }
 
-    // Ext lib 16 constructor
     constructor(
         hosterUrl: String = "",
         hosterName: String = "",

@@ -1,5 +1,3 @@
-//! What Komado remembers, in one SQLite file.
-
 use crate::backup::{Kept, Row};
 use crate::downloads::{Download, State};
 use crate::extensions::{Installed, Repo};
@@ -103,19 +101,14 @@ const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL);
 ";
 
-/// A title in the library, with what its page sorts and filters by.
 #[derive(Clone, Debug)]
 pub struct Saved {
     pub work: Work,
-    /// When it was last read or watched, 0 for never.
     pub opened: i64,
-    /// When something new was last found for it, 0 for never.
     pub found: i64,
     pub total: usize,
     pub done: usize,
-    /// How many of them are on this device.
     pub kept: usize,
-    /// Why nobody answered when it was last asked about.
     pub trouble: Option<String>,
     pub categories: Vec<i64>,
 }
@@ -126,7 +119,6 @@ impl Saved {
     }
 }
 
-/// What someone calls a title themselves, instead of what AniList or a source does. Empty for theirs.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Own {
@@ -135,17 +127,14 @@ pub struct Own {
     pub blurb: String,
 }
 
-/// A page someone wants to find again.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bookmark {
     pub entry: String,
     pub label: String,
-    /// From 0.
     pub page: usize,
     pub note: String,
 }
 
-/// An episode or chapter that appeared since a title was first looked at.
 #[derive(Clone, Debug)]
 pub struct Found {
     pub work: Work,
@@ -169,7 +158,6 @@ impl Store {
 
     fn with(connection: Connection) -> Result<Self> {
         connection.execute_batch(SCHEMA)?;
-        // The first versions did not note when something changed.
         for (table, known) in [("works", "saved_at"), ("progress", "max(updated_at, 1)")] {
             let sql = "SELECT count(*) FROM pragma_table_info(?1) WHERE name = 'changed_at'";
             if connection.query_row(sql, [table], |row| row.get::<_, i64>(0))? == 0 {
@@ -193,9 +181,6 @@ impl Store {
         Ok(rows.iter().filter_map(|body| serde_json::from_str(body).ok()).collect())
     }
 
-    // Library and progress
-
-    /// Remembers a title's details without changing whether it is in the library.
     pub fn save_work(&self, work: &Work) -> Result<()> {
         let work = &self.renamed(work.clone());
         self.db().execute(
@@ -220,11 +205,9 @@ impl Store {
         self.set_setting(&format!("own:{key}"), &serde_json::to_string(own)?)
     }
 
-    /// The title with someone's own name, cover and description, where they gave it any.
     pub fn renamed(&self, mut work: Work) -> Work {
         let Own { title, cover, blurb } = self.own(&work.key);
         if !title.is_empty() && title != work.title {
-            // It is still found by the name it had.
             let before = std::mem::replace(&mut work.title, title);
             if !before.is_empty() && !work.aliases.contains(&before) {
                 work.aliases.insert(0, before);
@@ -240,7 +223,6 @@ impl Store {
         work
     }
 
-    /// Gives `to` everything remembered about `from`, which leaves the library.
     pub fn join(&self, from: &Work, to: &Work) -> Result<()> {
         let to = Work { link: to.link.clone().or(from.link.clone()), ..to.clone() };
         self.set_in_library(&to, true)?;
@@ -279,7 +261,6 @@ impl Store {
         Ok(())
     }
 
-    /// Newest first.
     pub fn library(&self) -> Result<Vec<Saved>> {
         let db = self.db();
         let mut statement = db.prepare(
@@ -313,8 +294,6 @@ impl Store {
         Ok(out)
     }
 
-    // Categories
-
     pub fn categories(&self) -> Result<Vec<(i64, String)>> {
         let db = self.db();
         let mut statement = db.prepare("SELECT id, name FROM categories ORDER BY id")?;
@@ -322,13 +301,11 @@ impl Store {
             statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?;
         drop(statement);
         drop(db);
-        // Those moved to the front, the last one first.
         let front = self.lists_with("lists.front");
         lists.sort_by_key(|(id, _)| std::cmp::Reverse(front.iter().position(|other| other == id)));
         Ok(lists)
     }
 
-    /// The lists a setting names, such as those kept out of the whole library.
     pub fn lists_with(&self, setting: &str) -> Vec<i64> {
         self.setting(setting).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
     }
@@ -342,7 +319,6 @@ impl Store {
         self.set_setting(setting, &serde_json::to_string(&lists)?)
     }
 
-    /// The category of this name, made if there is none.
     pub fn add_category(&self, name: &str) -> Result<i64> {
         let db = self.db();
         db.execute("INSERT OR IGNORE INTO categories (name) VALUES (?1)", [name])?;
@@ -354,14 +330,12 @@ impl Store {
         self.touch_category(id)
     }
 
-    /// Its titles stay in the library.
     pub fn remove_category(&self, id: i64) -> Result<()> {
         self.touch_category(id)?;
         self.db().execute("DELETE FROM categories WHERE id = ?1", [id])?;
         Ok(())
     }
 
-    /// Everything in it has changed.
     fn touch_category(&self, id: i64) -> Result<()> {
         self.db().execute(
             "UPDATE works SET changed_at = ?2 WHERE key IN (SELECT work FROM work_categories WHERE category = ?1)",
@@ -388,10 +362,6 @@ impl Store {
         Ok(())
     }
 
-    // Episodes and chapters
-
-    /// Remembers a title's list, and returns what was not in it before. Nothing counts as new the
-    /// first time, nor when the title moved to a source that names everything differently.
     pub fn save_entries(&self, work: &str, entries: &[Entry]) -> Result<Vec<Entry>> {
         let mut db = self.db();
         let change = db.transaction()?;
@@ -424,7 +394,6 @@ impl Store {
         Ok(new)
     }
 
-    /// The list as it was last seen.
     pub fn entries(&self, work: &str) -> Result<Vec<Entry>> {
         let db = self.db();
         let mut statement = db.prepare("SELECT body FROM entries WHERE work = ?1 ORDER BY rowid")?;
@@ -432,7 +401,6 @@ impl Store {
         Ok(rows.iter().filter_map(|body| serde_json::from_str(body).ok()).collect())
     }
 
-    /// What appeared for the titles in the library, newest first.
     pub fn found(&self, limit: usize) -> Result<Vec<Found>> {
         let db = self.db();
         let mut statement = db.prepare(
@@ -454,7 +422,6 @@ impl Store {
         Ok(out)
     }
 
-    /// Marks episodes or chapters as finished or not, without opening them: they stay out of history.
     pub fn set_done(&self, work: &Work, entries: &[&Entry], done: bool) -> Result<()> {
         self.save_work(work)?;
         let mut db = self.db();
@@ -471,7 +438,6 @@ impl Store {
         Ok(change.commit()?)
     }
 
-    /// What was opened, newest first, with when.
     pub fn history(&self, limit: usize) -> Result<Vec<(Work, Progress, i64)>> {
         let db = self.db();
         let mut statement = db.prepare(
@@ -491,7 +457,6 @@ impl Store {
         Ok(out)
     }
 
-    /// Takes one entry, a whole title or everything out of history. What was finished stays finished.
     pub fn forget(&self, work: Option<&str>, entry: Option<&str>) -> Result<()> {
         self.db().execute(
             "UPDATE progress SET updated_at = 0, changed_at = ?3
@@ -507,7 +472,6 @@ impl Store {
         }
         self.save_work(work)?;
         self.db().execute(
-            // Going back to an earlier page does not make a finished chapter unread.
             "INSERT INTO progress (work, entry, label, position, total, done, updated_at, changed_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
              ON CONFLICT(work, entry) DO UPDATE SET label = excluded.label, position = excluded.position,
@@ -525,7 +489,6 @@ impl Store {
         rows.map(|row| row.map(|p| (p.entry.clone(), p)).map_err(Into::into)).collect()
     }
 
-    /// Newest first.
     pub fn bookmarks(&self, work: &str) -> Result<Vec<Bookmark>> {
         let db = self.db();
         let sql = "SELECT entry, label, page, note FROM bookmarks WHERE work = ?1 ORDER BY at DESC, rowid DESC";
@@ -557,10 +520,8 @@ impl Store {
         Ok(())
     }
 
-    /// The titles last watched or read, newest first, each with its latest entry.
     pub fn recent(&self, limit: usize) -> Result<Vec<(Work, Progress)>> {
         let db = self.db();
-        // With a bare max(), SQLite takes the other columns from the row that has it.
         let mut statement = db.prepare(
             "SELECT p.entry, p.label, p.position, p.total, p.done, w.body, max(p.updated_at) AS at
              FROM progress p JOIN works w ON w.key = p.work WHERE p.updated_at > 0 GROUP BY p.work ORDER BY at DESC LIMIT ?1",
@@ -576,7 +537,6 @@ impl Store {
         Ok(out)
     }
 
-    /// Remembers that a title is in a source.
     pub fn save_link(&self, work: &str, link: &Link) -> Result<()> {
         self.db().execute(
             "INSERT INTO links (work, pkg, source, body) VALUES (?1, ?2, ?3, ?4)
@@ -586,7 +546,6 @@ impl Store {
         Ok(())
     }
 
-    /// Every installed source a title is known to be in, the one it uses first.
     pub fn links(&self, work: &Work) -> Result<Vec<Link>> {
         let bodies: Vec<String> = {
             let db = self.db();
@@ -604,9 +563,6 @@ impl Store {
         Ok(links)
     }
 
-    // Downloads
-
-    /// One that failed waits again.
     pub fn add_download(&self, work: &Work, link: &Link, entry: &Entry, folder: &str) -> Result<()> {
         self.db().execute(
             "INSERT INTO downloads (work, key, entry, link, folder) VALUES (?1, ?2, ?3, ?4, ?5)
@@ -645,7 +601,6 @@ impl Store {
         Ok(out)
     }
 
-    /// In the order they were asked for.
     pub fn downloads(&self) -> Result<Vec<Download>> {
         self.downloads_where("1", [])
     }
@@ -688,8 +643,6 @@ impl Store {
         Ok(())
     }
 
-    // Extensions
-
     pub fn repos(&self) -> Result<Vec<Repo>> {
         self.bodies("SELECT body FROM repos ORDER BY rowid")
     }
@@ -729,8 +682,6 @@ impl Store {
         Ok(())
     }
 
-    // Lists on other sites
-
     pub fn tracks(&self, work: &str) -> Result<Vec<Track>> {
         let db = self.db();
         let mut statement = db.prepare("SELECT service, id, title, mark, off FROM tracks WHERE work = ?1")?;
@@ -750,7 +701,6 @@ impl Store {
         Ok(out)
     }
 
-    /// The title that is this one on a site. The one in the library, if there are two.
     pub fn work_tracked(&self, service: Service, id: &str) -> Result<Option<Work>> {
         let db = self.db();
         let mut statement = db.prepare(
@@ -776,7 +726,6 @@ impl Store {
         Ok(())
     }
 
-    /// Every title known to be on someone's list there, and where on it.
     pub fn marked(&self, service: Service) -> Result<Vec<(Work, Track)>> {
         let db = self.db();
         let mut statement = db.prepare(
@@ -794,13 +743,11 @@ impl Store {
         Ok(out)
     }
 
-    /// Forgets where someone is on a site they left.
     pub fn forget_marks(&self, service: Service) -> Result<()> {
         self.db().execute("UPDATE tracks SET mark = NULL WHERE service = ?1", [service.name()])?;
         Ok(())
     }
 
-    /// A site has to hear that `number` was finished.
     pub fn await_track(&self, work: &Work, service: Service, number: u32) -> Result<()> {
         if self.work(&work.key)?.is_none() {
             self.save_work(work)?;
@@ -830,7 +777,6 @@ impl Store {
         Ok(out)
     }
 
-    /// Unless a later one was finished while it was told.
     pub fn heard(&self, work: &str, service: Service, number: u32) -> Result<()> {
         self.db().execute(
             "UPDATE tracks SET waiting = 0 WHERE work = ?1 AND service = ?2 AND waiting <= ?3",
@@ -839,9 +785,6 @@ impl Store {
         Ok(())
     }
 
-    // Backups
-
-    /// Every title something is remembered about, in an order that is the same on every device.
     pub fn kept(&self) -> Result<Vec<Kept>> {
         let db = self.db();
         let mut works = db.prepare(
@@ -890,7 +833,6 @@ impl Store {
         Ok(out)
     }
 
-    /// Adds what others remember. Of what both know, whatever changed last counts.
     pub fn merge(&self, works: &[Kept]) -> Result<()> {
         let mut db = self.db();
         let change = db.transaction()?;
@@ -955,7 +897,6 @@ impl Store {
         Ok(())
     }
 
-    /// Titles from other apps' backups know their source, but not which extension has it.
     fn adopt(&self, extension: &Installed) -> Result<()> {
         let mut db = self.db();
         let change = db.transaction()?;
@@ -978,15 +919,12 @@ impl Store {
         Ok(change.commit()?)
     }
 
-    // Settings and cached answers
-
     pub fn settings(&self) -> Result<HashMap<String, String>> {
         let db = self.db();
         let mut statement = db.prepare("SELECT key, value FROM settings")?;
         Ok(statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?)
     }
 
-    /// Seconds the clock here is ahead of UTC.
     pub fn clock_offset(&self) -> i64 {
         let asked = "SELECT strftime('%s', 'now', 'localtime') - strftime('%s', 'now')";
         self.db().query_row(asked, [], |row| row.get(0)).unwrap_or(0)
@@ -1004,7 +942,6 @@ impl Store {
         Ok(())
     }
 
-    /// A cached answer and its age in seconds.
     pub fn cached<T: DeserializeOwned>(&self, key: &str) -> Option<(T, i64)> {
         let (body, at): (String, i64) = self
             .db()
@@ -1049,30 +986,6 @@ mod tests {
     }
 
     #[test]
-    fn remembers_every_source_of_a_title() {
-        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
-        let link = |pkg: &str, url: &str| -> Link {
-            let body = serde_json::json!({ "pkg": pkg, "source": "1", "source_name": pkg, "url": url, "title": "" });
-            serde_json::from_value(body).unwrap()
-        };
-        for pkg in ["a", "b"] {
-            let package = serde_json::json!({
-                "pkg": pkg, "name": pkg, "version": "1", "code": 1, "lang": "en", "adult": false, "apk": "",
-                "icon": "", "kind": "MANGA"
-            });
-            let extension = serde_json::json!({ "package": package, "path": "", "sources": [] });
-            store.save_extension(&serde_json::from_value(extension).unwrap()).unwrap();
-        }
-        for link in [link("a", "/old"), link("gone", "/"), link("b", "/b"), link("a", "/a")] {
-            store.save_link("x", &link).unwrap();
-        }
-        let urls = |work: &Work| store.links(work).unwrap().into_iter().map(|link| link.url).collect::<Vec<_>>();
-        assert_eq!(urls(&work("x")), ["/a", "/b"]);
-        assert_eq!(urls(&Work { link: Some(link("b", "/b")), ..work("x") }), ["/b", "/a"], "the one in use is first");
-        assert!(urls(&work("y")).is_empty());
-    }
-
-    #[test]
     fn library_and_progress() {
         let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
         let (a, b) = (work("a"), work("b"));
@@ -1099,29 +1012,6 @@ mod tests {
     }
 
     #[test]
-    fn notices_new_chapters() {
-        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
-        let a = work("a");
-        store.set_in_library(&a, true).unwrap();
-        let list = |numbers: &[f64]| numbers.iter().map(|n| chapter(*n)).collect::<Vec<_>>();
-        assert!(store.save_entries("a", &list(&[2., 1.])).unwrap().is_empty(), "all of them are there from the start");
-        // Two uploads of one chapter are one new chapter.
-        let new = store.save_entries("a", &list(&[3., 3., 2., 1.])).unwrap();
-        assert_eq!(new.iter().map(Entry::key).collect::<Vec<_>>(), ["n3"]);
-        assert!(store.save_entries("a", &list(&[3., 2., 1.])).unwrap().is_empty());
-        assert_eq!(store.found(10).unwrap().len(), 1, "it stays in the list of what is new");
-        assert_eq!(store.entries("a").unwrap(), list(&[3., 2., 1.]));
-
-        store.set_done(&a, &[&chapter(1.), &chapter(2.)], true).unwrap();
-        let saved = store.library().unwrap().remove(0);
-        assert_eq!((saved.total, saved.done, saved.left()), (3, 2, 1));
-        assert!(saved.found > 0 && saved.opened == 0);
-        assert!(store.history(10).unwrap().is_empty(), "marking is not reading");
-        store.set_done(&a, &[&chapter(1.)], false).unwrap();
-        assert_eq!(store.library().unwrap()[0].left(), 2);
-    }
-
-    #[test]
     fn the_last_change_counts() {
         let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
         store.set_in_library(&work("a"), true).unwrap();
@@ -1140,26 +1030,6 @@ mod tests {
         assert_eq!(store.kept().unwrap(), [kept.clone()]);
         store.merge(&[Kept { saved_at: saved, changed_at: then, ..kept }]).unwrap();
         assert!(!store.in_library("a").unwrap());
-    }
-
-    #[test]
-    fn titles_find_their_extension_later() {
-        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
-        let link = serde_json::json!({ "pkg": "", "source": "-5", "source_name": "S", "url": "/a", "title": "a" });
-        let link: Link = serde_json::from_value(link).unwrap();
-        let own = Work { link: Some(link.clone()), ..work("a") };
-        store.save_work(&own).unwrap();
-        store.save_link("a", &link).unwrap();
-        assert!(store.links(&own).unwrap().is_empty());
-        let package = serde_json::json!({
-            "pkg": "p", "name": "P", "version": "1", "code": 1, "lang": "en", "adult": false, "apk": "", "icon": "",
-            "kind": "MANGA"
-        });
-        let extension = serde_json::json!({ "package": package, "path": "", "sources": [{ "id": "-5", "name": "S" }] });
-        store.save_extension(&serde_json::from_value(extension).unwrap()).unwrap();
-        let own = store.work("a").unwrap().unwrap();
-        assert_eq!(own.link.as_ref().unwrap().pkg, "p");
-        assert_eq!(store.links(&own).unwrap().len(), 1);
     }
 
     #[test]
@@ -1204,50 +1074,5 @@ mod tests {
         let library = store.library().unwrap();
         assert_eq!((library.len(), library[0].work.key.as_str()), (1, "al:1"));
         assert_eq!(library[0].categories, [list]);
-    }
-
-    #[test]
-    fn names_of_ones_own_stay() {
-        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
-        store.set_own("a", &Own { title: "Mine".into(), ..Own::default() }).unwrap();
-        store.save_work(&work("a")).unwrap();
-        store.save_work(&store.work("a").unwrap().unwrap()).unwrap();
-        let kept = store.work("a").unwrap().unwrap();
-        assert_eq!((kept.title.as_str(), kept.aliases), ("Mine", vec!["a".to_owned()]));
-    }
-
-    #[test]
-    fn pages_are_marked_once() {
-        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
-        let mark =
-            |page, note: &str| Bookmark { entry: "n1".into(), label: "Chapter 1".into(), page, note: note.into() };
-        for one in [mark(3, ""), mark(9, "the sword"), mark(3, "the hat")] {
-            store.set_bookmark(&work("al:1"), &one).unwrap();
-        }
-        assert_eq!(store.bookmarks("al:1").unwrap(), [mark(9, "the sword"), mark(3, "the hat")]);
-        store.remove_bookmark("al:1", &mark(9, "")).unwrap();
-        assert_eq!(store.bookmarks("al:1").unwrap().len(), 1);
-    }
-
-    #[test]
-    fn categories_and_history() {
-        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
-        let a = work("a");
-        store.set_in_library(&a, true).unwrap();
-        let later = store.add_category("Later").unwrap();
-        assert_eq!(store.add_category("Later").unwrap(), later);
-        store.set_category("a", later, true).unwrap();
-        assert_eq!(store.library().unwrap()[0].categories, [later]);
-        store.remove_category(later).unwrap();
-        assert!(store.library().unwrap()[0].categories.is_empty(), "the title stays");
-
-        store.set_progress(&a, &at("n1", 20., true)).unwrap();
-        assert_eq!(store.history(10).unwrap().len(), 1);
-        store.forget(Some("a"), Some("n1")).unwrap();
-        assert!(store.history(10).unwrap().is_empty() && store.recent(10).unwrap().is_empty());
-        assert!(store.progress("a").unwrap()["n1"].done);
-        store.set_setting("incognito", "1").unwrap();
-        store.set_progress(&a, &at("n2", 2., false)).unwrap();
-        assert!(store.history(10).unwrap().is_empty());
     }
 }

@@ -1,6 +1,3 @@
-// SCANCORE: cookie jars for the host. The persistent one saves to a file so
-// a passed browser check survives restarts; SCANCORE adds cookies to it from
-// its own browser-check window.
 package eu.kanade.tachiyomi.network
 
 import kotlinx.serialization.Serializable

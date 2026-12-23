@@ -21,7 +21,6 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
-/** What src/android.rs asks of the system itself. */
 object Phone {
     private const val CHANNEL = "library"
 
@@ -52,7 +51,6 @@ object Phone {
         }
     }
 
-    /** Into a folder of Komado's in Pictures or Download, or the app's own before Android 10. */
     private fun save(context: Context, from: File, name: String, folder: String) {
         try {
             if (Build.VERSION.SDK_INT < 29) {
@@ -77,7 +75,6 @@ object Phone {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
-            // Not shown this time. The app says the same in its own window.
             (context as? Activity)?.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
             return
         }

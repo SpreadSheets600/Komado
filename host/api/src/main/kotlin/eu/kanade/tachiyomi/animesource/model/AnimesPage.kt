@@ -1,7 +1,6 @@
 package eu.kanade.tachiyomi.animesource.model
 
 class AnimesPage(val animes: List<SAnime>, val hasNextPage: Boolean) {
-
     @Deprecated("AnimesPage is now a regular class")
     operator fun component1(): List<SAnime> = animes
 

@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Runs the APK on the connected emulator against tests/site, and saves what it looks like.
-#   tests/android.sh <apk> <data folder the end-to-end test left> <folder for the pictures>
 set -euo pipefail
 apk=$1
 data=$2
@@ -13,12 +11,10 @@ adb root
 adb wait-for-device
 adb shell setenforce 0
 adb shell settings put secure immersive_mode_confirmations confirmed
-# The emulator's own launcher is slow enough to be reported.
 adb shell settings put global hide_error_dialogs 1
 echo "127.0.0.1 localhost fixture.test" >hosts
 adb push hosts /data/local/tmp/hosts
 adb shell mount -o bind /data/local/tmp/hosts /system/etc/hosts
-# The extensions ask for port 80 here, and saved covers for the desktop test's port.
 adb reverse tcp:80 tcp:8799
 adb reverse tcp:8799 tcp:8799
 
@@ -46,7 +42,7 @@ density=$(adb shell wm density | grep -oE '[0-9]+' | tail -1)
 px() { echo $(($1 * density / 160)); }
 tap() { adb shell input tap "$(px "$1")" "$(px "$2")"; }
 failed=0
-shoot() { # name seconds [activity]
+shoot() {
     sleep "$2"
     adb exec-out screencap -p >"$out/$1.png"
     if ! adb shell dumpsys activity activities | grep -E "[rR]esumedActivity" | grep -q "$app.*${3:-GpuiActivity}"; then
@@ -64,8 +60,6 @@ sleep 45
 adb logcat -c
 launch
 shoot home 5
-# The first two cards under "Continue" show above the bar. Scrolling to them first is no good: a fresh
-# system sets up its input devices again and again for a while, which cancels gestures.
 tap 100 775
 shoot player 20 PlayerActivity
 tap 450 200
@@ -80,11 +74,9 @@ tap 286 850
 shoot library 5
 tap 80 380
 shoot entries 8
-# Its second source, a Mangayomi script.
 tap 275 671
 shoot script 8
 
-# Left with Back and opened again, then a setting changes under it.
 launch
 adb shell input keyevent BACK
 sleep 5

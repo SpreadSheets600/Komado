@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The resting colours of src/theme.rs. -->
 <resources>
     <color name="background">#0E0A09</color>
     <color name="accent">#E8604A</color>

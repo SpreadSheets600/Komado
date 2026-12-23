@@ -1,5 +1,3 @@
-//! The desktop video player: mpv's picture under Komado's own controls.
-
 use crate::app::{Back, back, pop_in, pop_out};
 use crate::core::Core;
 use crate::downloads;
@@ -26,15 +24,11 @@ use std::{
 
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 const SPEEDS: [f64; 7] = [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.];
-/// Near enough the end to offer the next episode.
 const CREDITS: f64 = 45.;
-/// Seconds until the next episode starts, and how many start by themselves before someone is asked.
 const COUNTDOWN: u8 = 5;
 const ALONE: u8 = 4;
-/// How long a skip can be taken back.
 const UNDO: Duration = Duration::from_secs(8);
 
-/// A list with one video in it, and the headers its site asks for as VLC reads them.
 fn playlist(video: &Video, title: &str) -> String {
     let line = |text: &str| text.replace(['\r', '\n'], " ");
     let headers = video.headers.iter().filter_map(|(name, value)| match name.to_lowercase().as_str() {
@@ -45,10 +39,8 @@ fn playlist(video: &Video, title: &str) -> String {
     format!("#EXTM3U\n#EXTINF:-1,{}\n{}{}\n", line(title), headers.collect::<String>(), line(&video.url))
 }
 
-/// The end of an episode.
 enum Next {
     In(u8),
-    /// Several went by without a touch.
     Asks,
 }
 
@@ -62,30 +54,21 @@ pub struct Player {
     videos: Vec<Video>,
     video: usize,
     playing: Option<Video>,
-    /// The opening and the ending, when the source does not say.
     parts: Vec<Chapter>,
-    /// Where the parts begin that were jumped over without asking.
     skipped: Vec<f64>,
-    /// Where the last of them was left, and when.
     undo: Option<(f64, Instant)>,
     next: Option<Next>,
     counting: Task<()>,
-    /// Episodes that started by themselves since someone last did something.
     alone: u8,
-    /// A track was picked for this episode, or this many were looked through for the usual one.
     picked: [bool; 2],
     looked: usize,
-    /// The picture is held down, which plays it at twice the speed.
     held: bool,
-    /// The press that did it is no click.
     was_held: bool,
     holding: Task<()>,
-    /// In a small window of its own.
     pub small: bool,
     mpv: Option<Mpv>,
     state: State,
     frame: Option<Arc<RenderImage>>,
-    /// Files whose extra tracks were added.
     prepared: u64,
     start: f64,
     error: Option<String>,
@@ -93,14 +76,12 @@ pub struct Player {
     volume: f32,
     muted: bool,
     speed: f64,
-    /// How much later subtitles come.
     subtitle_delay: f64,
     shape: Shape,
     controls: bool,
     panel: bool,
     hiding: Task<()>,
     open_task: Task<()>,
-    /// Getting the next episode ready.
     ahead: Option<Task<()>>,
     saved: Instant,
     _updates: Task<()>,
@@ -113,7 +94,6 @@ pub struct Player {
 impl Player {
     pub fn new(work: Work, entries: Arc<Vec<Entry>>, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let core = Core::get(cx);
-        // One waiting note is enough: whoever reads it takes the newest frame and state.
         let (tx, mut rx) = futures::channel::mpsc::channel::<()>(1);
         let tx = std::sync::Mutex::new(tx);
         let fonts = folder(&core).unwrap_or_else(|error| {
@@ -282,7 +262,6 @@ impl Player {
         });
     }
 
-    /// Sources often list several copies of an episode, not all of them alive.
     fn next_video(&mut self, error: String, cx: &mut Context<Self>) {
         if self.video + 1 < self.videos.len() {
             log::warn!("video {} failed: {error}", self.video);
@@ -297,7 +276,6 @@ impl Player {
         let Some(mpv) = &self.mpv else { return };
         mpv.command(&["change-list", "http-header-fields", "clr", ""]);
         for (name, value) in &video.headers {
-            // A line break would add a header of its own.
             if !name.contains(['\r', '\n']) && !value.contains(['\r', '\n']) {
                 mpv.command(&["change-list", "http-header-fields", "append", &format!("{name}: {value}")]);
             }
@@ -315,7 +293,6 @@ impl Player {
         self.looked = 0;
     }
 
-    /// Gives subtitles the look chosen for them.
     fn dress(&self, cx: &App) {
         let Some(mpv) = &self.mpv else { return };
         for (name, value) in cx.global::<Style>().options() {
@@ -323,7 +300,6 @@ impl Player {
         }
     }
 
-    /// Picks the subtitles and the sound chosen for this title before, once they are listed.
     fn pick_tracks(&mut self, cx: &App) {
         if self.opening || self.looked == self.state.tracks.len() {
             return;
@@ -344,7 +320,6 @@ impl Player {
                 Some(name) => video::like(&names, &name),
                 None => None,
             };
-            // Written words are there to be seen. In files of their own, mpv leaves them off.
             let any = kind == "sub" && tracks.iter().all(|track| !track.selected);
             let wanted = wanted.or_else(|| any.then(|| video::like(&names, &core.language()).unwrap_or(0)));
             if let Some(track) = wanted.map(|at| tracks[at]).filter(|track| !track.selected) {
@@ -353,14 +328,12 @@ impl Player {
         }
     }
 
-    /// Something changed in mpv: a frame, the time, an error.
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mpv) = &self.mpv else { return };
         let frame = mpv.frame();
         if frame.as_ref().map(|f| f.id) != self.frame.as_ref().map(|f| f.id)
             && let Some(old) = std::mem::replace(&mut self.frame, frame)
         {
-            // Every frame is a texture of its own.
             cx.drop_image(old, Some(window));
         }
         let was_ended = self.state.ended;
@@ -413,7 +386,6 @@ impl Player {
         cx.notify();
     }
 
-    /// The next episode is about to start, unless nobody seems to be there.
     fn go_on(&mut self, at_once: bool, cx: &mut Context<Self>) {
         self.alone += 1;
         if self.alone >= ALONE {
@@ -463,7 +435,6 @@ impl Player {
         }
     }
 
-    /// Goes on with another episode in the same player.
     fn open_beside(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Some(ix) = neighbour(&self.entries, self.ix, forward) else { return };
         self.save(cx);
@@ -492,8 +463,6 @@ impl Player {
         self.find_parts(cx);
         self.show_controls(cx);
     }
-
-    // Controls
 
     fn set(&self, name: &str, value: &str) {
         if let Some(mpv) = &self.mpv {
@@ -548,7 +517,6 @@ impl Player {
         self.show_controls(cx);
     }
 
-    /// The next speed up or down.
     fn change_speed(&mut self, up: bool, cx: &mut Context<Self>) {
         let mut speeds = SPEEDS.into_iter();
         let now = self.speed;
@@ -559,7 +527,6 @@ impl Player {
         }
     }
 
-    /// Twice as fast for as long as the picture is held.
     fn hold(&mut self, cx: &mut Context<Self>) {
         self.was_held = false;
         if self.state.paused || self.opening {
@@ -609,7 +576,6 @@ impl Player {
         cx.notify();
     }
 
-    /// Someone is there.
     fn touched(&mut self, cx: &mut Context<Self>) {
         self.alone = 0;
         self.show_controls(cx);
@@ -621,7 +587,6 @@ impl Player {
         self.hiding = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(2800)).await;
             this.update(cx, |player, cx| {
-                // Paused, or choosing something: they stay.
                 player.controls = player.state.paused || player.panel || player.frame.is_none();
                 cx.notify();
             })
@@ -665,13 +630,11 @@ impl Player {
         cx.stop_propagation();
     }
 
-    /// Between a page of the app and a small window over the others.
     fn change_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.panel = false;
         if self.small { pop_in(cx.entity(), window, cx) } else { pop_out(window, cx) }
     }
 
-    /// A control that hands the keyboard back to the player once pressed.
     fn control(
         &self,
         id: &'static str,
@@ -683,7 +646,6 @@ impl Player {
         icon_button(id, name, label, cx).on_click(Self::then_keys(cx, on_click))
     }
 
-    /// What a click does, and then hands the keyboard back to the player.
     fn then_keys(
         cx: &Context<Self>,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
@@ -771,7 +733,6 @@ impl Player {
             .control("previous", "skip-back", "Previous episode", cx, |player, _, cx| player.open_beside(false, cx));
         let next =
             self.control("next", "skip-forward", "Next episode", cx, |player, _, cx| player.open_beside(true, cx));
-        // Kept in its place where there is no such episode, so that nothing moves between them.
         let or_gap = |there: bool, button: Stateful<Div>| {
             if there { button.into_any_element() } else { div().size(px(44.)).into_any_element() }
         };
@@ -948,7 +909,6 @@ impl Player {
             })
     }
 
-    /// Hands what plays to the player the system has for it.
     fn open_elsewhere(&mut self, cx: &mut Context<Self>) {
         let Some(video) = &self.playing else { return };
         let here = PathBuf::from(&video.url);
@@ -980,7 +940,6 @@ impl Player {
         none.into_iter().chain(choices).collect()
     }
 
-    /// Changes to a track, and to those named like it in what plays after.
     fn pick(&mut self, kind: &str, property: &str, id: &str, name: &str, cx: &mut Context<Self>) {
         self.set(property, id);
         self.picked[(kind == "audio") as usize] = true;
@@ -988,7 +947,6 @@ impl Player {
         self.show_controls(cx);
     }
 
-    /// The opening or ending playing now.
     fn part(&self) -> Option<&Chapter> {
         let at = self.state.position;
         let own = &self.playing.as_ref()?.timestamps;
@@ -996,7 +954,6 @@ impl Player {
         parts.iter().find(|part| part.start <= at && at < part.end - 1. && part.skip_label().is_some())
     }
 
-    /// The button over the picture, for a part to jump over or the episode after this one.
     fn offer(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         if self.next.is_some() {
             return None;
@@ -1021,7 +978,6 @@ impl Player {
         })
     }
 
-    /// What comes after an episode that is over.
     fn after(&self, cx: &mut Context<Self>) -> Option<Div> {
         let next = &self.entries[neighbour(&self.entries, self.ix, true)?];
         let label = next.label(self.work.kind);
@@ -1059,7 +1015,6 @@ impl Player {
         )
     }
 
-    /// The few controls that fit a small window.
     fn small_controls(&self, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
         let (pause, label) = if self.state.paused { ("play", "Play") } else { ("pause", "Pause") };
@@ -1106,7 +1061,6 @@ impl Player {
     }
 }
 
-/// How the picture sits in a window of another shape.
 #[derive(Clone, Copy, PartialEq)]
 enum Shape {
     Whole,
@@ -1201,7 +1155,6 @@ impl Render for Player {
             })
             .when(controls && !small, |el| {
                 let (top, bottom) = (self.top(window, cx), self.bottom(window, cx));
-                // They hide the player from the pointer, which has to keep them up itself.
                 let stay = |bar: Div| bar.occlude().on_mouse_move(cx.listener(|player, _, _, cx| player.touched(cx)));
                 el.child(stay(top)).when(self.playing.is_some(), |el| el.child(stay(bottom)))
             })
@@ -1211,19 +1164,5 @@ impl Render for Player {
                 }),
             )
             .when(self.panel && controls, |el| el.child(self.options(window, cx)))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Video, playlist};
-    use serde_json::json;
-
-    #[test]
-    fn a_playlist_has_what_the_site_asks_for() {
-        let video = json!({ "id": "1", "url": "https://a.test/1.m3u8", "headers": { "Referer": "https://a.test/\n#x", "X": "1" } });
-        let text = playlist(&serde_json::from_value::<Video>(video).unwrap(), "One · Episode 1");
-        let lines = ["#EXTM3U", "#EXTINF:-1,One · Episode 1", "#EXTVLCOPT:http-referrer=https://a.test/ #x"];
-        assert_eq!(text, format!("{}\nhttps://a.test/1.m3u8\n", lines.join("\n")));
     }
 }

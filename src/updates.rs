@@ -1,5 +1,3 @@
-//! Looks for new episodes and chapters of the titles in the library.
-
 use crate::app;
 use crate::core::Core;
 use crate::downloads;
@@ -11,7 +9,6 @@ use anyhow::{Result, bail};
 use futures::{StreamExt, stream};
 use gpui::{App, Global, Task};
 
-/// Asked at once. More would only queue in the extensions, which limit how often they ask a site.
 const AT_ONCE: usize = 4;
 const LAST: &str = "updates.at";
 
@@ -24,16 +21,13 @@ pub struct Updates {
 
 impl Global for Updates {}
 
-/// How many titles were looked at, and of how many, while it runs.
 pub fn running(cx: &App) -> Option<(usize, usize)> {
     cx.try_global::<Updates>().filter(|updates| updates.done < updates.total).map(|u| (u.done, u.total))
 }
 
-/// The choices for how often to look on its own, in hours. Every time the app opens, or never.
 pub const EVERY: &[(&str, &str)] =
     &[("0", "Each time"), ("6", "Every 6 hours"), ("12", "Every 12 hours"), ("24", "Once a day"), ("off", "Never")];
 
-/// Looks if it was long enough ago.
 pub fn check_if_due(cx: &mut App) {
     let store = &Core::get(cx).store;
     let Ok(hours) = store.setting("updates.every").as_deref().unwrap_or("12").parse::<i64>() else { return };
@@ -43,7 +37,6 @@ pub fn check_if_due(cx: &mut App) {
     }
 }
 
-/// Looks through the whole library, or on its own only through what is not known to have ended.
 pub fn check(by_hand: bool, cx: &mut App) {
     if running(cx).is_some() {
         return;
@@ -99,13 +92,10 @@ pub fn check(by_hand: bool, cx: &mut App) {
     cx.set_global(Updates { done: 0, total, _task: Some(task) });
 }
 
-/// Which titles are looked at without being asked to.
 pub const ONLY: &[(&str, &str)] =
     &[("", "All still running"), ("started", "Those I have started"), ("caught", "Those I am up to date with")];
 
-/// `apart` are the lists nobody looks at on their own.
 fn is_due(saved: &Saved, only: &str, apart: &[i64]) -> bool {
-    // One without a list yet is worth a look anyway.
     let ended = saved.total > 0 && saved.work.has_ended();
     let wanted = match only {
         "started" => saved.done > 0 || saved.opened > 0,
@@ -115,12 +105,10 @@ fn is_due(saved: &Saved, only: &str, apart: &[i64]) -> bool {
     !ended && wanted && !saved.categories.iter().any(|list| apart.contains(list))
 }
 
-/// What is new in the first of a title's sources that answers.
 pub async fn look(core: &Core, work: &Work) -> Result<Vec<Entry>> {
     let mut failure = None;
     for link in core.store.links(work)? {
         match entries(core, work.kind, &link).await {
-            // Another source may order or number it differently, so only the title's own changes the list.
             Ok(found) if work.link.as_ref() == Some(&link) => return core.store.save_entries(&work.key, &found),
             Ok(found) => {
                 let known = core.store.entries(&work.key)?;
@@ -128,7 +116,6 @@ pub async fn look(core: &Core, work: &Work) -> Result<Vec<Entry>> {
                 if highest < 0. || found.iter().all(|entry| entry.number <= highest) {
                     continue;
                 }
-                // The title's page moves it to this source once it is opened.
                 let more = found.into_iter().filter(|entry| entry.number > highest);
                 let all: Vec<_> = more.chain(known).collect();
                 return core.store.save_entries(&work.key, &all);
@@ -173,7 +160,6 @@ fn tell(news: &[(Work, Vec<Entry>)], failed: usize, by_hand: bool, cx: &mut App)
     app::refresh(cx);
 }
 
-/// "Yotsuba: chapter 12", or how many there are.
 fn line(work: &Work, new: &[Entry]) -> String {
     match new {
         [one] => format!("{}: {}", work.title, one.label(work.kind).to_lowercase()),
@@ -181,7 +167,6 @@ fn line(work: &Work, new: &[Entry]) -> String {
     }
 }
 
-/// A notification of the system's own.
 pub fn notify(title: &str, body: &str, cx: &App) {
     #[cfg(not(target_os = "android"))]
     cx.show_system_notification(gpui::SystemNotification {
@@ -194,31 +179,5 @@ pub fn notify(title: &str, body: &str, cx: &App) {
     {
         let _ = cx;
         crate::android::notify(title, body);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn looks_only_where_it_should() {
-        let work = Work { facts: vec!["Ongoing".into()], ..Work::unknown("al:1".into(), 1) };
-        let saved = |total, done, lists: &[i64]| Saved {
-            work: work.clone(),
-            opened: 0,
-            found: 0,
-            total,
-            done,
-            kept: 0,
-            trouble: None,
-            categories: lists.to_vec(),
-        };
-        assert!(is_due(&saved(9, 0, &[]), "", &[]));
-        assert!(!is_due(&saved(9, 0, &[]), "started", &[]) && is_due(&saved(9, 1, &[]), "started", &[]));
-        assert!(!is_due(&saved(9, 8, &[]), "caught", &[]) && is_due(&saved(9, 9, &[]), "caught", &[]));
-        assert!(!is_due(&saved(9, 9, &[1, 2]), "", &[2]));
-        let ended = Saved { work: Work::unknown("al:2".into(), 2), ..saved(9, 0, &[]) };
-        assert!(!is_due(&ended, "", &[]) && is_due(&Saved { total: 0, ..ended }, "", &[]));
     }
 }

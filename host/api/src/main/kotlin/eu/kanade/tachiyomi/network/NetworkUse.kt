@@ -1,9 +1,3 @@
-// SCANCORE: which sites each extension contacts, for Extensions →
-// Diagnostics ("what this extension contacts"). The host tags each call
-// with the extension's package (and does while it loads one); a client
-// asked for then is the extension's own copy of the default one, whose
-// network interceptor counts the hosts it reaches, redirects included.
-// Nothing is kept beyond host names, counts and when they were last seen.
 package eu.kanade.tachiyomi.network
 
 import kotlinx.coroutines.ThreadContextElement
@@ -16,7 +10,6 @@ import kotlin.coroutines.CoroutineContext
 object NetworkUse {
     internal val current = ThreadLocal<String?>()
 
-    // A coroutine running for an extension, on whatever thread it resumes.
     class For(
         val pkg: String,
     ) : AbstractCoroutineContextElement(Key),
@@ -31,7 +24,6 @@ object NetworkUse {
         ) = current.set(oldState)
     }
 
-    // Plain code for an extension (loading it), on this thread.
     fun <T> during(
         pkg: String,
         block: () -> T,
@@ -64,7 +56,6 @@ object NetworkUse {
         }
     }
 
-    // package → host → (requests, last time in ms).
     fun report(): Map<String, Map<String, Pair<Long, Long>>> = seen.mapValues { (_, hosts) -> hosts.mapValues { (_, s) -> s.count to s.last } }
 
     fun forget(pkg: String) {

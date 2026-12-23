@@ -6,7 +6,6 @@ import kotlinx.serialization.json.JsonObject
 import java.io.Serializable
 
 interface SEpisode : Serializable {
-
     var url: String
 
     var name: String
@@ -23,17 +22,6 @@ interface SEpisode : Serializable {
 
     var preview_url: String?
 
-    /**
-     * Extra metadata associated with the episode.
-     *
-     * The JSON object is not visible to users and intended for internal or source-specific
-     * purposes. Apps may define their own namespaced keys (e.g., `"aniyomi.*"`) for sources to populate.
-     *
-     * This allows apps to attach and ask for custom information without affecting the visible
-     * episode data.
-     *
-     * @since extensions-lib 17
-     */
     var memo: JsonObject
 
     fun copyFrom(other: SEpisode) {

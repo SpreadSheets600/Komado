@@ -23,9 +23,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-// Mihon's models as the JSON SCANCORE reads (see ExtensionSource.h).
 object Codec {
-    // Covers as full links: a few sources give them relative to the site.
     private fun cover(
         url: String?,
         base: String?,
@@ -94,7 +92,6 @@ object Codec {
             list.forEachIndexed { i, page ->
                 add(
                     buildJsonObject {
-                        // The order is what counts; extensions' own indexes can repeat.
                         put("index", i)
                         put("url", page.url)
                         put("imageUrl", page.imageUrl ?: "")
@@ -109,8 +106,6 @@ object Codec {
             json["url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             json["imageUrl"]?.jsonPrimitive?.contentOrNull?.ifEmpty { null },
         )
-
-    // ---------------------------------------------------------------- filters
 
     fun filters(list: FilterList): JsonArray = buildJsonArray { list.forEach { add(filter(it)) } }
 
@@ -165,8 +160,6 @@ object Codec {
             }
         }
 
-    // Applies states SCANCORE sends to a fresh list from the source, by
-    // position (the same list the user saw).
     fun applyFilters(
         list: FilterList,
         states: JsonArray,

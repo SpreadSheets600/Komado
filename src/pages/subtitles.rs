@@ -1,5 +1,3 @@
-//! How subtitles look: a few lines on a picture that is bright and dark, and all that can be changed.
-
 use crate::core::Core;
 use crate::overlay::{self, Ask, Item, dialog, form, menu, say};
 use crate::pixel::{LARGE, STEP, block, dawn, framed};
@@ -8,13 +6,11 @@ use crate::theme::{Palette, palette, parse_hex};
 use crate::ui::*;
 use gpui::{prelude::*, *};
 
-/// Opens them over the page.
 pub fn edit(window: &Window, cx: &mut App) {
     let view = cx.new(|cx| Look { added: subtitles::added(&Core::get(cx)), scroll: ScrollHandle::new() });
     dialog(view, window, cx);
 }
 
-/// From here on they look like this, in what plays now too.
 fn keep(style: Style, cx: &mut App) {
     if let Err(error) = style.keep(&Core::get(cx)) {
         say(error.to_string(), cx);
@@ -29,7 +25,6 @@ fn change(cx: &mut App, change: impl FnOnce(&mut Style)) {
     keep(style, cx);
 }
 
-/// Two lines as they would be over a video, which has light and dark in it.
 pub fn sample(high: Pixels, cx: &App) -> Div {
     subtitles::show(cx);
     let style = cx.global::<Style>();
@@ -50,7 +45,6 @@ pub fn sample(high: Pixels, cx: &App) -> Div {
     )
 }
 
-/// Letters with an edge: the same ones around them, in its colour.
 fn line(text: &'static str, style: &Style, size: f32) -> Div {
     let color = |hex: &str| parse_hex(hex).unwrap_or(white());
     let far = match style.edge {
@@ -83,12 +77,10 @@ fn line(text: &'static str, style: &Style, size: f32) -> Div {
 }
 
 struct Look {
-    /// The families someone brought.
     added: Vec<String>,
     scroll: ScrollHandle,
 }
 
-/// One of the things to change.
 fn part(title: &'static str, cx: &App) -> Div {
     let title = div().text_size(px(13.)).text_color(palette(cx).muted).child(title);
     div().flex().flex_col().gap(px(8.)).child(title)
@@ -127,7 +119,6 @@ fn swatches(
     )
 }
 
-/// A colour to pick, framed so that it shows on any ground.
 fn swatch(
     id: impl Into<ElementId>,
     name: &'static str,
@@ -171,7 +162,6 @@ impl Look {
         let chips: Vec<_> = chips.collect();
         let more = chip("more-fonts", "From this computer", false, cx).on_click(|event, window, cx| {
             let mut names = cx.text_system().all_font_names();
-            // Those of the system's own insides start with a dot, or lie on their side with an @.
             names.retain(|name| !name.starts_with(['.', '@']));
             names.sort_by_key(|name| name.to_lowercase());
             names.dedup();
@@ -192,12 +182,10 @@ impl Look {
             .flex_wrap()
             .gap(px(8.))
             .children(chips)
-            // Android tells apps of a handful, under other names than their own.
             .when(!cfg!(target_os = "android"), |el| el.child(more))
             .child(chip("font-file", "From a file", false, cx).on_click(cx.listener(|look, _, _, cx| look.bring(cx))))
     }
 
-    /// Takes in a font from a file.
     fn bring(&mut self, cx: &mut Context<Self>) {
         let options = PathPromptOptions {
             files: true,
@@ -257,7 +245,6 @@ impl Render for Look {
             (style.size - least) / (most - least),
             |style, at| {
                 let (least, most) = SIZES;
-                // In steps of five percent.
                 style.size = ((least + at * (most - least)) * 20.).round() / 20.;
             },
         );

@@ -1,9 +1,5 @@
 package com.mediumdev.scancore.host
 
-// What Mangayomi gives its extensions, as their guide describes it, on top of
-// Kotlin's __host (answers at once), __fetch and __wait. Everything goes
-// between them as JSON text. A script may replace any of it.
-// Not here: its web view and its ready-made video extractors.
 internal const val MANGAYOMI_RUNTIME = """
 (() => {
     const host = (...request) => JSON.parse(__host(JSON.stringify(request)));

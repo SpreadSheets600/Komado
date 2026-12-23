@@ -1,7 +1,5 @@
-// Between the host (Novels.kt), the runtime (runtime.js) and a plugin.
 globalThis.self = globalThis.window = globalThis;
 
-// The runtime's way to the host, on top of __host (answers at once), __fetch and __wait.
 globalThis.__native = (() => {
     const host = (...request) => JSON.parse(__host(JSON.stringify(request)));
     const bytes = (text) => Uint8Array.from(text, (c) => c.charCodeAt(0)).buffer;
@@ -42,7 +40,6 @@ globalThis.__native = (() => {
     };
 })();
 
-// What the host asks of a plugin (__plugin), with filters and settings as Mihon's extensions have them.
 globalThis.__novels = (() => {
     const labels = (filter) => filter.options.map((option) => option.label);
     const group = (type, stateOf) => (filter) => ({
@@ -51,7 +48,6 @@ globalThis.__novels = (() => {
     });
     const picked = (filter, sheet, state) =>
         filter.options.filter((_, at) => sheet.filters[at]?.state === state).map((option) => option.value);
-    // By LNReader's names for them: how each is shown, and what the plugin gets for what was chosen.
     const kinds = {
         Picker: [
             (filter) => ({
@@ -86,7 +82,6 @@ globalThis.__novels = (() => {
         }));
     const settings = { Switch: "switch", Select: "list", CheckboxGroup: "multiselect" };
     return {
-        // Plugins read their filters unchecked, so they always get all of them.
         list(page, latest, sheet) {
             const filters = { ...__plugin.filters };
             shown().forEach(([key, filter], at) => {
@@ -98,7 +93,6 @@ globalThis.__novels = (() => {
         async novel(path, wantsChapters) {
             const novel = await __plugin.parseNovel(path);
             const found = chapters(novel.chapters);
-            // Long ones list their chapters in pages.
             if (wantsChapters && novel.totalPages > 1 && __plugin.parsePage) {
                 for (let page = found.length ? 2 : 1; page <= Math.min(novel.totalPages, 300); page++) {
                     found.push(...chapters((await __plugin.parsePage(path, String(page))).chapters));
@@ -107,7 +101,6 @@ globalThis.__novels = (() => {
             return { ...novel, chapters: found };
         },
         chapter: (path) => __plugin.parseChapter(path),
-        // What the site wants with requests for pictures.
         images: () => __plugin.imageRequestInit?.headers ?? {},
         filters: () => shown().map(([key, filter]) => ({ name: filter.label ?? key, ...kinds[filter.type][0](filter) })),
         preferences: () =>

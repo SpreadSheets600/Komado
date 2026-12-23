@@ -8,9 +8,6 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
-// A converted jar's stack map frames worked out again, with the classes
-// they name loadable: the jar's own and those of `parent` (the runtime it
-// runs on).
 object Frames {
     fun recompute(
         from: File,

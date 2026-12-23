@@ -62,7 +62,6 @@ import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** Plays one episode at a time. src/android.rs decides which, and hears how far it got. */
 @OptIn(UnstableApi::class)
 class PlayerActivity : Activity() {
     private lateinit var player: ExoPlayer
@@ -90,16 +89,13 @@ class PlayerActivity : Activity() {
     private var style = JSONObject()
     private var step = 10
 
-    /** How much later subtitles come than the file says. The playing thread reads it. */
     @Volatile private var subtitleDelay = 0L
     private var goesOn = true
 
-    /** The next episode waits for a moment, and for someone who may have fallen asleep. */
     private var waits = true
     private var counting = 0
     private var alone = 0
 
-    /** The names of the tracks chosen before, "off", or nothing. */
     private var wanted = mutableMapOf<Int, String>()
     private var language = "en"
     private val looked = mutableSetOf<Int>()
@@ -217,7 +213,6 @@ class PlayerActivity : Activity() {
         show(true)
     }
 
-    /** Gives subtitles the look chosen for them, which the app describes. */
     private fun dress(told: JSONObject) {
         style = told
         val words = view.subtitleView ?: return
@@ -247,7 +242,6 @@ class PlayerActivity : Activity() {
         words.setApplyEmbeddedFontSizes(!told.optBoolean("all"))
     }
 
-    /** Media3's own, with subtitles that can come sooner or later. */
     private fun renderers() = object : DefaultRenderersFactory(this) {
         override fun buildTextRenderers(
             context: Context,
@@ -291,8 +285,6 @@ class PlayerActivity : Activity() {
         }
     }
 
-    // What src/android.rs says
-
     private fun receive(method: String, text: String) {
         when (method) {
             "style" -> {
@@ -326,7 +318,6 @@ class PlayerActivity : Activity() {
                 if (sheet.visibility == View.VISIBLE) fillSheet()
             }
             "parts" -> readParts(JSONObject(text))
-            // Another copy of the same episode is on its way.
             "wait" -> {
                 start = maxOf(start, player.currentPosition)
                 player.stop()
@@ -366,7 +357,6 @@ class PlayerActivity : Activity() {
                         .build()
                 },
             )
-        // The name is not always at the end of the address, where Media3 looks.
         if (url.contains("m3u8")) item.setMimeType(MimeTypes.APPLICATION_M3U8)
         val audio = video.list("audio") { sources.createMediaSource(MediaItem.fromUri(it.getString("url"))) }
         val main = sources.createMediaSource(item.build())
@@ -402,8 +392,6 @@ class PlayerActivity : Activity() {
         else -> ""
     }
 
-    // Controls
-
     private fun press(id: Int, act: () -> Unit) = findViewById<View>(id).setOnClickListener {
         act()
         hideSoon()
@@ -420,7 +408,6 @@ class PlayerActivity : Activity() {
         if (!on) hideSystemBars() else hideSoon()
     }
 
-    /** The cat, in the place of the buttons it would sit on. */
     private fun load(on: Boolean) {
         busy.visibility = if (on) View.VISIBLE else View.GONE
         findViewById<View>(R.id.middle).visibility = if (on) View.INVISIBLE else View.VISIBLE
@@ -495,7 +482,6 @@ class PlayerActivity : Activity() {
                 say(part.label.replace("Skip", "Skipped"), 0)
             }
             part != null && skips != "off" -> offer(part.label) { player.seekTo(part.end) }
-            // The last of the credits.
             hasNext && player.duration > 300_000 && left < 45_000 ->
                 offer(getString(R.string.next)) { event("next", "", 0.0, 0.0) }
             else -> skip.visibility = View.GONE
@@ -508,8 +494,6 @@ class PlayerActivity : Activity() {
         skip.setOnClickListener { act() }
         skip.visibility = View.VISIBLE
     }
-
-    // Touch
 
     private fun listenForTouches() {
         val touch = findViewById<View>(R.id.touch)
@@ -557,7 +541,6 @@ class PlayerActivity : Activity() {
 
                 override fun onScroll(down: MotionEvent?, now: MotionEvent, dx: Float, dy: Float): Boolean {
                     if (locked || down == null || now.pointerCount > 1 || kind == "fast") return true
-                    // The edges belong to the system's own gestures.
                     val edge = 32 * resources.displayMetrics.density
                     if (down.y < edge || down.y > touch.height - edge) return true
                     val (x, y) = now.x - down.x to down.y - now.y
@@ -568,7 +551,6 @@ class PlayerActivity : Activity() {
                     }
                     val moved = (level + y / touch.height * 1.3f).coerceIn(0f, 1f)
                     when (kind) {
-                        // The whole width is a minute and a half.
                         "seek" -> say(time(target(from, x / touch.width)), 0)
                         "light" -> {
                             window.attributes = window.attributes.apply { screenBrightness = moved.coerceAtLeast(0.01f) }
@@ -616,7 +598,6 @@ class PlayerActivity : Activity() {
         }
     }
 
-    /** Where a swipe that is going on would lead. */
     private var seekTo: Long? = null
 
     private fun target(from: Long, part: Float): Long {
@@ -630,7 +611,6 @@ class PlayerActivity : Activity() {
         return Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
     }
 
-    /** Remotes and keyboards. */
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
         when (code) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> togglePlaying()
@@ -661,8 +641,6 @@ class PlayerActivity : Activity() {
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
     }
-
-    // The sheet of choices
 
     private fun openSheet(open: Boolean) {
         if (open) {
@@ -705,7 +683,6 @@ class PlayerActivity : Activity() {
             event("choice", "speed=$speed", 0.0, 0.0)
             fillSheet()
         }
-        // Other apps cannot read files of Komado's own.
         playing?.takeIf { it.getString("url").startsWith("http") }?.let { video ->
             group("Another player", listOf("Open in…"), -1) { openElsewhere(video) }
         }
@@ -716,7 +693,6 @@ class PlayerActivity : Activity() {
         val open = Intent(Intent.ACTION_VIEW)
             .setDataAndType(Uri.parse(video.getString("url")), "video/*")
             .putExtra("title", episode.text.toString())
-            // As MX Player and mpv take them.
             .putExtra("position", player.currentPosition.toInt())
             .putExtra("headers", headers.keys().asSequence().flatMap { listOf(it, headers.getString(it)) }.toList().toTypedArray())
         player.pause()
@@ -731,7 +707,6 @@ class PlayerActivity : Activity() {
         return format.label ?: format.language?.let { java.util.Locale.forLanguageTag(it).displayLanguage } ?: or
     }
 
-    /** Subtitles and sound as they were chosen before, once for each episode. */
     private fun pickTracks(tracks: Tracks) {
         for (type in listOf(C.TRACK_TYPE_TEXT, C.TRACK_TYPE_AUDIO)) {
             val all = all(tracks, type)
@@ -819,11 +794,8 @@ class PlayerActivity : Activity() {
         scroller.post { chosen?.let { scroller.scrollTo((it.left - dp(40)).coerceAtLeast(0), 0) } }
     }
 
-    // The system
-
     private fun enterPictureInPicture() {
         val size = player.videoSize
-        // Android refuses shapes beyond these.
         val shape = if (size.height > 0) (size.width.toFloat() / size.height).coerceIn(0.42f, 2.38f) else 16f / 9
         val params = PictureInPictureParams.Builder().setAspectRatio(Rational((shape * 1000).toInt(), 1000)).build()
         runCatching { enterPictureInPictureMode(params) }
@@ -868,7 +840,6 @@ class PlayerActivity : Activity() {
 
     override fun onDestroy() {
         clock.removeCallbacksAndMessages(null)
-        // One that another took the place of has nobody listening.
         if (current === this) {
             current = null
             event("closed", "", 0.0, 0.0)
@@ -880,7 +851,6 @@ class PlayerActivity : Activity() {
     companion object {
         private var current: PlayerActivity? = null
 
-        /** Messages that came before the activity was there. Main thread only. */
         private val waiting = ArrayDeque<Pair<String, String>>()
 
         @JvmStatic
@@ -888,7 +858,6 @@ class PlayerActivity : Activity() {
             Handler(Looper.getMainLooper()).post {
                 if (method == "open") {
                     waiting.clear()
-                    // Still there as a small picture over the others.
                     current?.let {
                         current = null
                         it.finish()

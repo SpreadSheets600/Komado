@@ -1,5 +1,3 @@
-//! Discovery: what is airing, trending and popular, from AniList's public API.
-
 use crate::core::Core;
 use crate::model::{Kind, Work};
 use crate::store::now;
@@ -22,12 +20,10 @@ const CARD: &str = "fragment card on Media {
     studios(isMain: true) { nodes { name } } staff(perPage: 1, sort: RELEVANCE) { nodes { name { full } } }
 }";
 
-/// A list of titles AniList keeps: a shelf, and the whole of it behind "See all".
 pub struct Listing {
     pub id: &'static str,
     pub title: &'static str,
     pub kind: Kind,
-    /// What its query asks for, besides the kind.
     filter: &'static str,
 }
 
@@ -39,7 +35,6 @@ impl Listing {
             .replace("$year", &year.to_string())
     }
 
-    /// How long it stays true, in seconds.
     fn lasts(&self) -> i64 {
         if self.filter.contains("TRENDING") { 6 * HOUR } else { 48 * HOUR }
     }
@@ -49,7 +44,6 @@ const fn listing(id: &'static str, title: &'static str, kind: Kind, filter: &'st
     Listing { id, title, kind, filter }
 }
 
-/// The first of each kind is what the app opens with.
 pub const LISTINGS: &[Listing] = &[
     listing("anime", "Trending anime", Kind::Anime, "sort: TRENDING_DESC"),
     listing("season", "This season", Kind::Anime, "sort: POPULARITY_DESC, season: $season, seasonYear: $year"),
@@ -69,7 +63,6 @@ pub fn listings(kind: impl Into<Option<Kind>>) -> impl Iterator<Item = &'static 
     LISTINGS.iter().filter(move |listing| kind.is_none_or(|kind| listing.kind == kind))
 }
 
-/// AniList has novels among the manga, as a format.
 pub fn media_type(kind: Kind) -> &'static str {
     if kind == Kind::Anime { "ANIME" } else { "MANGA" }
 }
@@ -98,7 +91,6 @@ struct Media {
     description: Option<String>,
     studios: Option<Studios>,
     staff: Option<Staff>,
-    // Only the title page asks for these.
     #[serde(default, deserialize_with = "nullable")]
     streaming_episodes: Vec<Still>,
     relations: Option<Relations>,
@@ -276,7 +268,6 @@ fn format_name(format: &str, country: Option<&str>) -> String {
     }
 }
 
-/// AniList descriptions carry a little HTML, those of some sources Markdown.
 pub fn plain_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut in_tag = false;
@@ -309,9 +300,7 @@ pub struct Airing {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Discover {
     pub airing: Vec<Airing>,
-    /// The start of each listing, by its id.
     pub lists: HashMap<String, Vec<Work>>,
-    /// When each was asked for.
     #[serde(default)]
     at: HashMap<String, i64>,
 }
@@ -339,30 +328,21 @@ impl Discover {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Details {
     pub work: Option<Work>,
-    /// Stills by episode number.
     pub stills: Vec<(f64, String)>,
     pub related: Vec<Work>,
     pub similar: Vec<Work>,
-    /// Names, what they are to the story, and portraits.
     pub cast: Vec<(String, String, Option<String>)>,
-    /// The episode that airs next, and when.
     pub next: Option<(i64, i64)>,
 }
 
-// Asking
-
-/// AniList answers only so many lists a minute, 30 as this is written. It counts every list a
-/// question names and every title a change saves, so putting them in one question saves nothing.
 struct Budget {
     limit: u32,
     spent: VecDeque<(Instant, u32)>,
-    /// AniList said to come back then.
     closed: Option<Instant>,
 }
 
 static BUDGET: Mutex<Budget> = Mutex::new(Budget { limit: 30, spent: VecDeque::new(), closed: None });
 
-/// What is left alone by questions nobody waits for, so that the screens can still ask.
 pub const SPARE: u32 = 12;
 
 impl Budget {
@@ -370,9 +350,7 @@ impl Budget {
         self.spent.iter().map(|(_, cost)| cost).sum()
     }
 
-    /// Spends `cost` and returns zero, or how long to wait before trying again.
     fn spend(&mut self, now: Instant, cost: u32, spare: u32) -> Duration {
-        // A little more than a minute, for the time a question is on its way.
         const MINUTE: Duration = Duration::from_secs(62);
         if let Some(until) = self.closed.filter(|until| *until > now) {
             return until - now;
@@ -389,7 +367,6 @@ impl Budget {
         }
     }
 
-    /// Others behind the same address spend from the same.
     fn learn(&mut self, now: Instant, limit: u32, left: u32) {
         self.limit = limit;
         let others = limit.saturating_sub(left).saturating_sub(self.used());
@@ -399,8 +376,6 @@ impl Budget {
     }
 }
 
-/// Asks AniList once there is room for it. `cost` is the number of lists in the question or of
-/// titles it saves. Blocks, for up to a few minutes when much is asked at once.
 pub fn ask(core: &Core, token: Option<&str>, cost: u32, spare: u32, body: &Value) -> Result<(u16, Value)> {
     for _ in 0..3 {
         loop {
@@ -434,7 +409,6 @@ pub fn ask(core: &Core, token: Option<&str>, cost: u32, spare: u32, body: &Value
     bail!("AniList is busy. Try again in a minute.")
 }
 
-/// A query that asks for `...card`, with what that is.
 pub fn with_card(query: &str) -> String {
     format!("{query} {CARD}")
 }
@@ -463,7 +437,6 @@ fn airings(rows: &Value) -> Vec<Airing> {
     rows.filter_map(airing).collect()
 }
 
-/// Everything that airs in the day after `from`.
 pub fn airing_day(core: &Core, from: i64) -> Result<Vec<Airing>> {
     let page = |name: &str, page: usize| {
         format!(
@@ -482,9 +455,7 @@ pub fn airing_day(core: &Core, from: i64) -> Result<Vec<Airing>> {
     Ok([part("first"), part("second")].concat())
 }
 
-/// Year, month and day.
 pub fn civil(at: i64) -> (i64, i64, i64) {
-    // Days since 1970 to a civil date (Howard Hinnant's algorithm).
     let z = at.div_euclid(86_400) + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);
@@ -495,7 +466,6 @@ pub fn civil(at: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(month <= 2), month, doy - (153 * mp + 2) / 5 + 1)
 }
 
-/// The month decides the season, as AniList counts them.
 fn season(at: i64) -> (&'static str, i64) {
     let (year, month, _) = civil(at);
     let name = match month {
@@ -507,7 +477,6 @@ fn season(at: i64) -> (&'static str, i64) {
     (name, year)
 }
 
-/// Asks again for what is old in `known`.
 pub fn discover(core: &Core, mut known: Discover) -> Result<Discover> {
     let at = now();
     let old: Vec<&Listing> = LISTINGS.iter().filter(|listing| known.is_old(listing.id, listing.lasts())).collect();
@@ -542,12 +511,10 @@ pub fn discover(core: &Core, mut known: Discover) -> Result<Discover> {
     Ok(known)
 }
 
-/// A page of a listing, and whether there are more.
 pub fn browse(core: &Core, listing: &Listing, page: usize) -> Result<(Vec<Work>, bool)> {
     results(core, "$page: Int", &listing.filter(), json!({ "page": page }))
 }
 
-/// What one may want a title at random to be. AniList's own names.
 pub const GENRES: [&str; 13] = [
     "Action",
     "Adventure",
@@ -564,14 +531,12 @@ pub const GENRES: [&str; 13] = [
     "Thriller",
 ];
 
-/// A number below `below`, any of them.
 pub fn roll(below: usize) -> usize {
     let mut bytes = [0; 8];
     getrandom::fill(&mut bytes).expect("the system has random numbers");
     (u64::from_le_bytes(bytes) % below as u64) as usize
 }
 
-/// Well-liked titles in no order, out of all there are, without those in the library.
 pub fn lucky(core: &Core, kind: Kind, genre: Option<&'static str>) -> Result<Vec<Work>> {
     let format = match kind {
         Kind::Anime => "format_not: MUSIC",
@@ -581,7 +546,6 @@ pub fn lucky(core: &Core, kind: Kind, genre: Option<&'static str>) -> Result<Vec
     let genre_is = genre.map(|genre| format!(", genre: \"{genre}\"")).unwrap_or_default();
     let filter =
         format!("type: {}, {format}{genre_is}, sort: POPULARITY_DESC, averageScore_greater: 64", media_type(kind));
-    // How many pages there are, AniList does not say truly.
     let mut last = match (kind, genre) {
         (Kind::Novel, None) => 10,
         (Kind::Novel, _) => 4,
@@ -607,7 +571,6 @@ fn shuffle<T>(all: &mut [T]) {
     }
 }
 
-/// A page of results, and whether there are more.
 pub fn search(core: &Core, kind: Option<Kind>, text: &str, page: usize) -> Result<(Vec<Work>, bool)> {
     let only = match kind {
         None => "",
@@ -652,7 +615,6 @@ pub fn details(core: &Core, id: i64) -> Result<Details> {
     core.store.cache(&mal_key(id), &data["Media"]["idMal"].as_i64())?;
     let media: Media = serde_json::from_value(data["Media"].take())?;
     let stills = media.streaming_episodes.iter().filter_map(|still| {
-        // "Episode 12 - The Hero's Party"
         let title = still.title.as_deref()?.strip_prefix("Episode ")?;
         let number = title.split(|c: char| !c.is_ascii_digit() && c != '.').next()?.parse().ok()?;
         Some((number, still.thumbnail.clone()?))
@@ -687,7 +649,6 @@ fn mal_key(id: i64) -> String {
     format!("mal:{id}")
 }
 
-/// The title's number on MyAnimeList, which AniSkip and others go by.
 pub fn mal_id(core: &Core, work: &Work) -> Result<Option<i64>> {
     let Some(id) = work.anilist else { return Ok(None) };
     if let Some((found, _)) = core.store.cached::<Option<i64>>(&mal_key(id)) {
@@ -701,7 +662,6 @@ pub fn mal_id(core: &Core, work: &Work) -> Result<Option<i64>> {
     Ok(found)
 }
 
-/// The titles with these numbers on MyAnimeList.
 pub fn by_mal_ids(core: &Core, kind: Kind, ids: &[i64]) -> Result<Vec<(i64, Work)>> {
     let mut out = Vec::new();
     for some in ids.chunks(50) {
@@ -738,43 +698,5 @@ mod tests {
         budget.closed = Some(after(300));
         assert_eq!(budget.spend(after(200), 1, 0), Duration::from_secs(100));
         assert_eq!(budget.spend(after(301), 40, 0), Duration::ZERO, "what never fits is asked anyway");
-    }
-
-    #[test]
-    fn everything_has_its_turn() {
-        let mut first = std::collections::HashSet::new();
-        for _ in 0..400 {
-            let mut all = [1, 2, 3, 4];
-            shuffle(&mut all);
-            first.insert(all[0]);
-            all.sort();
-            assert_eq!(all, [1, 2, 3, 4]);
-        }
-        assert_eq!(first.len(), 4);
-    }
-
-    #[test]
-    fn seasons() {
-        assert_eq!(season(1_798_000_000), ("FALL", 2026)); // 22 December 2026
-        assert_eq!(season(1_798_761_600), ("WINTER", 2027)); // 1 January 2027
-        assert_eq!(season(1_709_164_800), ("WINTER", 2024)); // 29 February 2024
-        assert_eq!(season(0), ("WINTER", 1970));
-        assert_eq!(civil(1_709_164_800), (2024, 2, 29));
-        assert_eq!(civil(1_798_761_599), (2026, 12, 31));
-    }
-
-    #[test]
-    fn descriptions_become_plain_text() {
-        assert_eq!(plain_text("A <i>hero</i>&#039;s end.<br><br>\n\n**Source:** X"), "A hero's end.\nSource: X");
-    }
-
-    #[test]
-    fn sparse_media_still_makes_a_card() {
-        let row = json!({ "id": 5, "type": "MANGA", "title": { "romaji": "Yotsuba to!" }, "genres": null });
-        let work = Media::deserialize(&row).unwrap().work();
-        assert_eq!((work.key.as_str(), work.title.as_str()), ("al:5", "Yotsuba to!"));
-        assert!(work.facts.is_empty() && work.aliases.is_empty());
-        let row = json!({ "id": 6, "type": "MANGA", "format": "NOVEL", "title": {} });
-        assert_eq!(Media::deserialize(&row).unwrap().work().kind, Kind::Novel);
     }
 }

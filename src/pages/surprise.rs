@@ -1,5 +1,3 @@
-//! A title nobody asked for, for when none comes to mind.
-
 use crate::anilist::{self, GENRES, roll};
 use crate::anilist_sync;
 use crate::app::{Route, go, refresh};
@@ -36,13 +34,10 @@ pub fn open(window: &mut Window, cx: &mut App) {
 }
 
 struct Surprise {
-    /// None is any.
     kind: Option<Kind>,
     genre: Genre,
-    /// What AniList gave and has not been shown. One question is good for many titles.
     pools: HashMap<(Kind, Genre), Vec<Work>>,
     work: Option<Work>,
-    /// Counts the titles, so each one plays its entrance.
     rolls: usize,
     saved: bool,
     error: Option<String>,
@@ -54,7 +49,6 @@ impl Surprise {
         self.error = None;
         let kind = self.kind.unwrap_or_else(|| Kind::ALL[roll(Kind::ALL.len())]);
         let from = (kind, self.genre);
-        // One asked for before is not wanted any more.
         self.asking = Task::ready(());
         if self.show(from, window, cx) {
             return;
@@ -77,7 +71,6 @@ impl Surprise {
         cx.notify();
     }
 
-    /// Shows the next out of a pool. False when it is empty.
     fn show(&mut self, from: (Kind, Genre), window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(pool) = self.pools.get_mut(&from) else { return false };
         let Some(work) = pool.pop() else { return false };
@@ -145,7 +138,6 @@ impl Surprise {
             .relative()
             .flex_none()
             .h(px(if narrow { 220. } else { 290. }))
-            // Inside the frame of the dialog.
             .m(px(1.))
             .overflow_hidden()
             .child(div().absolute().inset_0().child(backdrop(work, window, cx)).opacity(0.75))
@@ -176,7 +168,6 @@ impl Surprise {
             ))
     }
 
-    /// Which kinds and genres it may be.
     fn wishes(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
         let kinds: Vec<_> =
             std::iter::once((None, "Any")).chain(Kind::ALL.map(|kind| (Some(kind), kind.shelf()))).collect();
@@ -199,14 +190,11 @@ impl Surprise {
             ))
         });
         let genres = div().id("genres").flex().gap(px(8.)).children(genres);
-        div()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(div().flex().child(kinds))
-            // Three rows of them would leave a phone no room for the title.
-            .child(if narrow { sideways(genres) } else { genres.flex_wrap() })
+        div().flex_none().flex().flex_col().gap(px(12.)).child(div().flex().child(kinds)).child(if narrow {
+            sideways(genres)
+        } else {
+            genres.flex_wrap()
+        })
     }
 }
 
@@ -218,7 +206,6 @@ impl Render for Surprise {
         let work = self.work.clone();
         let top = match (&work, &self.error) {
             (Some(work), _) => {
-                // As high for every title, or the buttons would move away from under the pointer.
                 let blurb = div()
                     .flex_none()
                     .h(px(110.))

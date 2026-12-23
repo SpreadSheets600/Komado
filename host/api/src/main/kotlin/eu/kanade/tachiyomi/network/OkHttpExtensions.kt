@@ -25,10 +25,8 @@ val jsonMime = "application/json; charset=utf-8".toMediaType()
 @Deprecated("Use suspend APIs instead")
 fun Call.asObservable(): Observable<Response> {
     return Observable.unsafeCreate { subscriber ->
-        // Since Call is a one-shot type, clone it for each new subscriber.
         val call = clone()
 
-        // Wrap the call in a helper which handles both unsubscription and backpressure.
         val requestArbiter = object : Producer, Subscription {
             val boolean = AtomicBoolean(false)
             override fun request(n: Long) {
@@ -72,15 +70,12 @@ fun Call.asObservableSuccess(): Observable<Response> {
     }
 }
 
-// Based on https://github.com/square/okhttp/blob/master/okhttp-coroutines/src/main/kotlin/okhttp3/coroutines/ExecuteAsync.kt
-// and https://github.com/gildor/kotlin-coroutines-okhttp
 private suspend fun Call.await(callStack: Array<StackTraceElement>): Response {
     return suspendCancellableCoroutine { continuation ->
         continuation.invokeOnCancellation {
             try {
                 this.cancel()
             } catch (_: Throwable) {
-                // ignore
             }
         }
 
@@ -105,9 +100,6 @@ suspend fun Call.await(): Response {
     return await(callStack)
 }
 
-/**
- * Similar to [await] but throws [HttpException] if [Response.isSuccessful] returns false
- */
 suspend fun Call.awaitSuccess(): Response {
     val callStack = Exception().stackTrace.run { copyOfRange(1, size) }
     val response = await(callStack)

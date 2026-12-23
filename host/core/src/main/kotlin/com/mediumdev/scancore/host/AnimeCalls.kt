@@ -27,10 +27,6 @@ import kotlinx.serialization.json.put
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
-// SCANCORE's calls for Aniyomi anime sources (src/extensions/AnimeSource.h
-// lists them). Videos are found as Aniyomi's player does: the episode's
-// hosters first, each hoster's videos when SCANCORE asks (lazy ones only
-// then), and a video's final address only for the one that plays.
 class AnimeCalls(
     private val memos: MemoStore,
     private val settings: SettingsBridge,
@@ -153,8 +149,6 @@ class AnimeCalls(
     private fun configurable(source: AnimeSource) =
         (source as? ConfigurableAnimeSource)?.let(Configurable::of) ?: throw HostError("${source.name} has no settings.", 501)
 
-    // Extensions read the title or name of what they are given now and
-    // then, so both are filled in when SCANCORE knows them.
     private fun anime(
         source: AnimeSource,
         params: JsonObject,
@@ -183,8 +177,6 @@ class AnimeCalls(
         for (a in animes) if (a.memo.isNotEmpty()) memos.putAnime(source.id, a.url, a.memo)
     }
 
-    // The episode's hosters, preferred first. Extensions from before
-    // hosters (lib 14) give videos straight away: one unnamed hoster then.
     private suspend fun hosters(
         source: AnimeSource,
         episode: SEpisode,
@@ -210,8 +202,6 @@ class AnimeCalls(
         }
     }
 
-    // As Aniyomi decides: the source (or a class between it and the API's)
-    // declares one of the hoster calls.
     private fun hasHosters(source: AnimeHttpSource): Boolean {
         var current: Class<*> = source.javaClass
         while (current != ParsedAnimeHttpSource::class.java && current != AnimeHttpSource::class.java && current != Any::class.java) {
@@ -228,7 +218,6 @@ class AnimeCalls(
         list: List<Video>,
     ): JsonArray {
         val http = source as? AnimeHttpSource
-        // Lib 14: a video without an address gets one from the source.
         val withUrls =
             list.map { video ->
                 if (video.videoUrl != "null" || http == null) video else video.copy(videoUrl = http.getVideoUrl(video))
@@ -242,7 +231,6 @@ class AnimeCalls(
         }
     }
 
-    // Covers through the source's own client and headers.
     private suspend fun fetchImage(
         source: AnimeSource,
         params: JsonObject,
@@ -250,7 +238,6 @@ class AnimeCalls(
         val url =
             params["page"]?.jsonObject?.get("imageUrl")?.jsonPrimitive?.content?.ifEmpty { null }
                 ?: throw HostError("The request has no image.", 400)
-        // CloudStream plugins: covers with the headers their results gave.
         if (source is PluginAnimeSource) {
             return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 source.fetchCover(url).use { writeImage(it, File(params.string("target"))) }
@@ -261,9 +248,6 @@ class AnimeCalls(
     }
 }
 
-// Hosters and videos SCANCORE was given, by id, so it can ask for a
-// hoster's videos or a video's final address later. The newest few hundred
-// are kept; an id names its source, so another source cannot use it.
 private class Handles {
     private val counter = AtomicLong()
     private val map =

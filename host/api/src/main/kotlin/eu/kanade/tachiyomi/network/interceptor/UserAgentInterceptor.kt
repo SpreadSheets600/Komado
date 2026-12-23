@@ -6,7 +6,6 @@ import okhttp3.Response
 class UserAgentInterceptor(
     private val defaultUserAgentProvider: () -> String,
 ) : Interceptor {
-
     override fun intercept(chain: Interceptor.Chain): Response {
         val originalRequest = chain.request()
 

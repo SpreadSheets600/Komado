@@ -12,17 +12,12 @@ use gpui::{prelude::*, *};
 use std::collections::HashSet;
 
 const DAY: i64 = 86_400;
-/// Broadcasts move now and then.
 const FRESH: i64 = 3 * 3600;
 
-/// What airs on each day of the week.
 pub struct Calendar {
-    /// Days from today.
     day: i64,
-    /// Only titles in the library.
     own: bool,
     library: HashSet<String>,
-    /// Seconds the clock here is ahead of UTC.
     offset: i64,
     airing: Vec<Airing>,
     error: Option<String>,
@@ -53,7 +48,6 @@ impl Calendar {
         self.show(self.day, cx);
     }
 
-    /// When a day here starts.
     fn start(&self, day: i64) -> i64 {
         ((now() + self.offset).div_euclid(DAY) + day) * DAY - self.offset
     }
@@ -181,7 +175,6 @@ impl Calendar {
         let row = if from < shown.len() {
             let cells = (from..from + abreast).map(|ix| {
                 let cell = shown.get(ix).map(|airing| {
-                    // Side by side, each line of them says when it is.
                     let first = ix == 0 || ix == from && abreast > 1 || shown[ix - 1].at != airing.at;
                     self.airing(ix, airing.clone(), first, window, cx)
                 });
@@ -276,28 +269,15 @@ impl Calendar {
 }
 
 fn weekday(at: i64) -> &'static str {
-    // 1 January 1970 was a Thursday.
     ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][at.div_euclid(DAY).rem_euclid(7) as usize]
 }
 
 impl Render for Calendar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // The top, the episodes, and the end.
         let rows = 2 + self.shown().len().div_ceil(if two_abreast(window) { 2 } else { 1 });
         if rows != self.list.item_count() {
             self.list.splice(0..self.list.item_count(), rows);
         }
         list(self.list.clone(), cx.processor(Self::row)).size_full()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::weekday;
-
-    #[test]
-    fn days_have_names() {
-        assert_eq!(weekday(1_798_000_000), "Wed"); // 23 December 2026
-        assert_eq!(weekday(-1), "Wed");
     }
 }

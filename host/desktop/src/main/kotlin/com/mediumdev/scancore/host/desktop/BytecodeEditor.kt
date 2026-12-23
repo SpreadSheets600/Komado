@@ -1,7 +1,3 @@
-// From Suwayomi-Server (MPL-2.0): points converted extensions at
-// AndroidCompat's Android-behaving SimpleDateFormat. Changed for SCANCORE:
-// package, logging, interface calls dex2jar writes as class calls, and the
-// class's name in stack map frames.
 package com.mediumdev.scancore.host.desktop
 
 /*
@@ -25,7 +21,6 @@ import java.nio.file.StandardOpenOption
 import kotlin.streams.asSequence
 
 object BytecodeEditor {
-    // SCANCORE: kotlin-logging's lambdas, quiet unless something fails.
     private val logger =
         object {
             fun trace(message: () -> Any?) = Unit
@@ -36,17 +31,10 @@ object BytecodeEditor {
             ) = System.err.println("${message()}: $e")
         }
 
-    /**
-     * Replace some java class references inside a jar with new ones that behave like Androids
-     *
-     * @param jarFile The JarFile to replace class references in
-     */
     fun fixAndroidClasses(
         jarFile: Path,
         runtime: ClassLoader? = null,
     ) {
-        // SCANCORE: a plugin runtime's interfaces (CloudStream's, Echo's)
-        // count too; the host's class loader does not see them.
         pluginClasses.set(runtime)
         try {
             fix(jarFile)
@@ -57,16 +45,6 @@ object BytecodeEditor {
 
     private fun fix(jarFile: Path) {
         FileSystems.newFileSystem(jarFile, null as ClassLoader?)?.use {
-            // SCANCORE: dex2jar writes calls to interface methods (a default
-            // method called through super, as getSourcePreferences() is) as
-            // plain method references, which the JVM refuses. The interfaces
-            // are the jar's own and the host's. Each jar has its own list:
-            // one shared by every conversion took another extension's when
-            // two converted at once, and Keiyoushi's minified extensions all
-            // name their classes eu/kanade/tachiyomi/a/a/a/b and so on, so
-            // calls to one's classes became interface calls ("Method 'void
-            // eu.kanade.tachiyomi.a.a.a.….<init>()' must be Methodref
-            // constant"), kept in the converted jar until the next update.
             val interfaces = HashSet<String>()
             Files
                 .walk(it.getPath("/"))
@@ -89,19 +67,11 @@ object BytecodeEditor {
         }
     }
 
-    /**
-     * Get class bytes from a [Path]
-     *
-     * @param path The path entry to get the class bytes from
-     *
-     * @return [Pair] of the [Path] plus the class [ByteArray], or null if it's not a valid class
-     */
     private fun getClassBytes(path: Path): Pair<Path, ByteArray>? {
         return try {
             if (path.toString().endsWith(".class")) {
                 val bytes = Files.readAllBytes(path)
                 if (bytes.size < 4) {
-                    // Invalid class size
                     return null
                 }
                 val cafebabe =
@@ -113,7 +83,6 @@ object BytecodeEditor {
                         bytes[3],
                     )
                 if (cafebabe.lowercase() != "cafebabe") {
-                    // Corrupted class
                     return null
                 }
 
@@ -127,9 +96,6 @@ object BytecodeEditor {
         }
     }
 
-    /**
-     * The path where replacement classes will reside
-     */
     private const val REPLACEMENT_PATH = "xyz/nulldev/androidcompat/replace"
 
     private val hostInterfaces = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
@@ -150,20 +116,11 @@ object BytecodeEditor {
         }
     }
 
-    /**
-     * List of classes that will be replaced
-     */
     private val classesToReplace =
         listOf(
             "java/text/SimpleDateFormat",
         )
 
-    /**
-     * Replace direct references to the class, used on places
-     * that don't have any other text then the class
-     *
-     * @return [String] of class or null if [String] was null
-     */
     private fun String?.replaceDirectly() =
         when (this) {
             null -> null
@@ -171,12 +128,6 @@ object BytecodeEditor {
             else -> this
         }
 
-    /**
-     * Replace references to the class, used in places that have
-     * other text around the class references
-     *
-     * @return [String] with class references replaced, or null if [String] was null
-     */
     private fun String?.replaceIndirectly(): String? {
         if (this == null) return null
         var classReference: String = this
@@ -186,28 +137,14 @@ object BytecodeEditor {
         return classReference
     }
 
-    /**
-     * Replace all references to certain classes inside the class file
-     * with ones that behave more like Androids
-     *
-     * @param pair Class bytecode to load into ASM for ease of modification
-     *
-     * @return [ByteArray] with modified bytecode
-     */
     private fun transform(
         pair: Pair<Path, ByteArray>,
         jarInterfaces: Set<String>,
     ): Pair<Path, ByteArray> {
-        // Read the class and prepare to modify it
         val cr = ClassReader(pair.second)
         val cw = ClassWriter(cr, 0)
-        // Modify the class
         cr.accept(
             object : ClassVisitor(Opcodes.ASM5, cw) {
-                // Modify field descriptor, for example
-                // class MangaYes {
-                //     val format = SimpleDateFormat("YYYY-MM-dd")
-                // }
                 override fun visitField(
                     access: Int,
                     name: String?,
@@ -231,12 +168,6 @@ object BytecodeEditor {
                     super.visit(version, access, name, signature, superName, interfaces)
                 }
 
-                // Modify method bytecode, for example
-                // class MangaYes {
-                //     fun fetchChapterList() {
-                //         SimpleDateFormat("YYYY-MM-dd")
-                //     }
-                // }
                 override fun visitMethod(
                     access: Int,
                     name: String,
@@ -259,11 +190,6 @@ object BytecodeEditor {
                             super.visitLdcInsn(cst)
                         }
 
-                        // Replace method type, for example
-                        // val format = DateFormat()
-                        // fun fetchChapterList() {
-                        //     if (format is SimpleDateFormat)
-                        // }
                         override fun visitTypeInsn(
                             opcode: Int,
                             type: String?,
@@ -277,10 +203,6 @@ object BytecodeEditor {
                             )
                         }
 
-                        // Replace method field, for example
-                        // fun fetchChapterList() {
-                        //     val format = SimpleDateFormat("YYYY-MM-dd")
-                        // }
                         override fun visitMethodInsn(
                             opcode: Int,
                             owner: String?,
@@ -301,11 +223,6 @@ object BytecodeEditor {
                             )
                         }
 
-                        // Replace class field call from method, for example
-                        // val format = SimpleDateFormat("YYYY-MM-dd")
-                        // fun fetchChapterList() {
-                        //     format.format(Date())
-                        // }
                         override fun visitFieldInsn(
                             opcode: Int,
                             owner: String?,
@@ -316,9 +233,6 @@ object BytecodeEditor {
                             super.visitFieldInsn(opcode, owner, name, desc.replaceIndirectly())
                         }
 
-                        // SCANCORE: the frames dex2jar computed name the class
-                        // as well; left alone, a SimpleDateFormat kept in a
-                        // local across a branch fails verification.
                         override fun visitFrame(
                             type: Int,
                             numLocal: Int,

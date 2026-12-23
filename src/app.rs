@@ -1,5 +1,3 @@
-//! The window: navigation, and the colour the page on screen gives everything.
-
 use crate::anilist::Listing;
 use crate::core::Core;
 use crate::input::command;
@@ -30,7 +28,6 @@ const CONTEXT: &str = "Komado";
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        // Android's back button arrives as escape.
         KeyBinding::new("escape", Back, Some(CONTEXT)),
         KeyBinding::new("tab", NextControl, Some(CONTEXT)),
         KeyBinding::new("shift-tab", PreviousControl, Some(CONTEXT)),
@@ -45,21 +42,9 @@ pub fn bind_keys(cx: &mut App) {
 #[derive(Clone)]
 pub enum Route {
     Tab(Tab),
-    /// A whole listing, from the start of it on a shelf.
     Listing(&'static Listing),
-    /// A title's page. `resume` opens the next episode or chapter as soon as it is known.
-    Title {
-        work: Work,
-        resume: bool,
-    },
-    /// An episode or a chapter, among the others of its title.
-    Entry {
-        work: Work,
-        entries: Arc<Vec<Entry>>,
-        ix: usize,
-        /// Instead of the one reached before.
-        page: Option<usize>,
-    },
+    Title { work: Work, resume: bool },
+    Entry { work: Work, entries: Arc<Vec<Entry>>, ix: usize, page: Option<usize> },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,12 +54,9 @@ pub enum Tab {
     Novels,
     Anime,
     Library,
-    /// When episodes air.
     Calendar,
-    /// New episodes and chapters, and what was opened when.
     Activity,
     Downloads,
-    /// Search, and everything a source or a listing has.
     Browse,
     Extensions,
     Settings,
@@ -82,7 +64,6 @@ pub enum Tab {
 
 type Place = (Tab, &'static str, &'static str);
 
-/// Where the bar on phones goes.
 const TABS: [Place; 5] = [
     (Tab::Home, "Home", "house"),
     (Tab::Manga, "Manga", "book-open"),
@@ -90,23 +71,19 @@ const TABS: [Place; 5] = [
     (Tab::Anime, "Anime", "tv"),
     (Tab::Library, "Library", "library"),
 ];
-/// Where the sidebar goes besides, in two groups.
 const KEEPING: [Place; 3] = [
     (Tab::Calendar, "Calendar", "calendar"),
     (Tab::Activity, "Activity", "history"),
     (Tab::Downloads, "Downloads", "download"),
 ];
 const RUNNING: [Place; 2] = [(Tab::Extensions, "Extensions", "puzzle"), (Tab::Settings, "Settings", "settings")];
-/// Between two places in the sidebar, and between its groups.
 const PLACE: f32 = 45.;
 const GROUP: f32 = 22.;
 
-/// The sidebar while it is hidden. The pointer brings it at the edge of the window.
 #[derive(Clone, Copy, PartialEq)]
 enum Peek {
     Away,
     Out,
-    /// On its way back.
     Leaving,
 }
 
@@ -120,7 +97,6 @@ struct Nav {
 impl Global for Nav {}
 
 fn with_root(window: &Window, cx: &mut App, f: impl FnOnce(&mut Root, &mut Window, &mut Context<Root>) + 'static) {
-    // Deferred: the page asking may be in the middle of its own update.
     window.defer(cx, move |window, cx| {
         if let Some(root) = cx.global::<Nav>().root.upgrade() {
             root.update(cx, |root, cx| f(root, window, cx));
@@ -139,7 +115,6 @@ pub fn with_overlay(
     });
 }
 
-/// For work in the background, which has no window at hand.
 pub fn with_overlay_later(cx: &mut App, f: impl FnOnce(&mut Overlay, &mut Context<Overlay>) + 'static) {
     cx.defer(move |cx| {
         let overlay = cx.global::<Nav>().overlay.clone();
@@ -147,12 +122,10 @@ pub fn with_overlay_later(cx: &mut App, f: impl FnOnce(&mut Overlay, &mut Contex
     });
 }
 
-/// Gives the keyboard back to the page, once nothing is over it.
 pub fn refocus(window: &Window, cx: &mut App) {
     with_root(window, cx, |root, window, cx| root.take_focus(window, cx));
 }
 
-/// Something stored has changed: the page on screen reads it again.
 pub fn refresh(cx: &mut App) {
     cx.defer(|cx| {
         if let Some(root) = cx.global::<Nav>().root.upgrade() {
@@ -161,7 +134,6 @@ pub fn refresh(cx: &mut App) {
     });
 }
 
-/// Nobody is there: memory is given back, unless a video goes on without them.
 pub fn rest(cx: &mut App) {
     #[cfg(not(target_os = "android"))]
     if let Some(root) = cx.global::<Nav>().root.upgrade() {
@@ -173,7 +145,6 @@ pub fn rest(cx: &mut App) {
     crate::art::rest(cx);
 }
 
-/// The right number was given.
 pub fn unlock(window: &Window, cx: &mut App) {
     with_root(window, cx, |root, window, cx| {
         root.lock = None;
@@ -181,7 +152,6 @@ pub fn unlock(window: &Window, cx: &mut App) {
     });
 }
 
-/// What a title is called has changed: its page asks for everything again.
 pub fn renew(cx: &mut App) {
     cx.defer(|cx| {
         let Some(root) = cx.global::<Nav>().root.upgrade() else { return };
@@ -202,7 +172,6 @@ pub fn back(window: &Window, cx: &mut App) {
     });
 }
 
-/// Replaces the entry on screen, for "next episode" and "next chapter".
 pub fn swap(route: Route, window: &Window, cx: &mut App) {
     with_root(window, cx, move |root, window, cx| {
         root.stack.pop();
@@ -210,7 +179,6 @@ pub fn swap(route: Route, window: &Window, cx: &mut App) {
     });
 }
 
-/// A video in a window of its own.
 #[cfg(not(target_os = "android"))]
 struct Small(Entity<Player>);
 
@@ -222,7 +190,6 @@ impl Render for Small {
     }
 }
 
-/// Moves the video on screen to a small window over all others, and the app back to the page before.
 #[cfg(not(target_os = "android"))]
 pub fn pop_out(window: &Window, cx: &mut App) {
     with_root(window, cx, |root, window, cx| {
@@ -236,7 +203,6 @@ pub fn pop_out(window: &Window, cx: &mut App) {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(corner, SIZE))),
             titlebar: None,
             kind: WindowKind::PopUp,
-            // Video goes on while another window has the keyboard.
             inactive_frame_interval: None,
             app_id: Some("komado".into()),
             ..Default::default()
@@ -258,7 +224,6 @@ pub fn pop_out(window: &Window, cx: &mut App) {
     });
 }
 
-/// Brings that video back. `small` is its window.
 #[cfg(not(target_os = "android"))]
 pub fn pop_in(player: Entity<Player>, small: &mut Window, cx: &mut App) {
     small.remove_window();
@@ -305,24 +270,16 @@ pub struct Root {
     settings: Entity<Settings>,
     overlay: Entity<Overlay>,
     waves: Entity<Waves>,
-    /// Takes the cat off again. None once it is gone.
     opening: Option<Task<()>>,
-    /// The colours the page was last drawn in.
     painted: Option<Palette>,
     stack: Vec<Page>,
-    /// Counts page changes, so each one plays its transition.
     visit: usize,
-    /// Which way the page on screen came in, in pixels.
     from: Point<Pixels>,
     folded: bool,
     peek: Peek,
-    /// Takes the sidebar off once it is out of sight.
     leaving: Task<()>,
-    /// Over everything until the right number is given.
     lock: Option<Entity<Lock>>,
-    /// When the window was left for another.
     left: Option<Instant>,
-    /// The small window a video was moved to.
     #[cfg(not(target_os = "android"))]
     small: Option<AnyWindowHandle>,
     seed: Hsla,
@@ -341,7 +298,6 @@ impl Root {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let focus_lost = cx.on_focus_lost(window, |root, window, cx| root.take_focus(window, cx));
-        // Coming back to the window: progress may have moved in Android's own player.
         let returned = cx.observe_window_activation(window, |root, window, cx| {
             root.waves.update(cx, |waves, cx| waves.set_active(window.is_window_active(), cx));
             if !window.is_window_active() {
@@ -422,7 +378,6 @@ impl Root {
         root
     }
 
-    /// `settings:watching`, or one of the dialogs.
     fn open_part(&mut self, screen: &str, window: &mut Window, cx: &mut Context<Self>) {
         if screen == "surprise" {
             return pages::surprise::open(window, cx);
@@ -435,14 +390,12 @@ impl Root {
         }
     }
 
-    /// The cat has been seen, or someone is in a hurry.
     fn opened(&mut self, cx: &mut Context<Self>) {
         if self.opening.take().is_some() {
             cx.notify();
         }
     }
 
-    /// The first screen of someone new, over Home.
     fn welcome(&mut self, cx: &mut Context<Self>) {
         let home = self.home.clone();
         self.stack.push(Page::Welcome(cx.new(|cx| Welcome::new(home, cx))));
@@ -471,7 +424,6 @@ impl Root {
                 Kind::Novel => self.stack.push(Page::Novel(cx.new(|cx| Novel::new(work, entries, ix, cx)))),
                 #[cfg(not(target_os = "android"))]
                 Kind::Anime => {
-                    // One video at a time.
                     if let Some(small) = self.small.take() {
                         small.update(cx, |_, window, _| window.remove_window()).ok();
                     }
@@ -485,7 +437,6 @@ impl Root {
         self.arrive(window, cx);
     }
 
-    /// Goes back one page, or to Home. False when already there.
     fn pop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.stack.pop().is_none() {
             if self.tab == Tab::Home {
@@ -565,7 +516,6 @@ impl Root {
         window.focus(&focus, cx);
     }
 
-    /// What is behind the page, unless that is something to read or watch.
     fn waves(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         if self.lock.is_none() && !matches!(self.stack.last(), None | Some(Page::Welcome(_) | Page::Title(_))) {
             self.waves.update(cx, |waves, cx| waves.set(None, cx));
@@ -581,7 +531,6 @@ impl Root {
         Some(div().absolute().inset_0().child(self.waves.clone()))
     }
 
-    /// The page of shelves for this tab.
     fn front(&self) -> Entity<Home> {
         match self.tab {
             Tab::Manga => self.manga.clone(),
@@ -591,7 +540,6 @@ impl Root {
         }
     }
 
-    /// The colour the page on screen wants, if it has one.
     fn page_seed(&self, cx: &App) -> Option<Hsla> {
         match self.stack.last() {
             Some(Page::Title(page)) => page.read(cx).seed(),
@@ -603,8 +551,6 @@ impl Root {
         }
     }
 
-    /// The page on screen, and whether it has the window for itself. One to `keep` is only drawn again
-    /// when it has changed itself, however much moves around it.
     fn page(&self, keep: bool) -> (AnyElement, bool) {
         fn shown<P: Render>(page: &Entity<P>, keep: bool) -> AnyElement {
             let page = page.clone();
@@ -641,7 +587,6 @@ impl Root {
         Self::row(label, name, self.tab == tab, cx).on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
     }
 
-    /// A line of the sidebar.
     fn row(label: &'static str, name: &'static str, on: bool, cx: &App) -> Stateful<Div> {
         let colors = palette(cx);
         let over = if on { transparent_black() } else { colors.text.opacity(0.06) };
@@ -692,7 +637,6 @@ impl Root {
             .size(px(38.))
             .flex_none()
             .on_click(cx.listener(|root, _, _, cx| root.fold(cx)));
-        // The mark behind the place one is on slides to the next.
         let groups: [&[Place]; 3] = [&TABS, &KEEPING, &RUNNING];
         let mut top = 0.;
         let mut at = None;
@@ -703,7 +647,6 @@ impl Root {
                 }
                 top += PLACE;
             }
-            // After the first comes a title at random.
             top += GROUP + if ix == 0 { PLACE } else { 0. };
         }
         let mark = at.map(|at| {
@@ -720,7 +663,6 @@ impl Root {
                     .flex()
                     .flex_col()
                     .gap(px(PLACE - 42.))
-                    // The space after the last place of a group is part of the group.
                     .pb(px(PLACE - 42.))
                     .children(group.iter().map(|place| self.place(*place, cx)))
                     .when(ix == 0, |el| {
@@ -744,17 +686,7 @@ impl Root {
                     .child("Komado"),
             );
         let name = if has_titlebar(window) { handle(name) } else { name };
-        // The button is beside what moves the window, not in it. Were it to block the pointer instead, the
-        // sidebar would think the pointer has left it, and go.
-        let name = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(px(62.))
-            // Over the icons of the places below.
-            .pl(px(5.))
-            .child(toggle)
-            .child(name);
+        let name = div().flex().flex_none().items_center().h(px(62.)).pl(px(5.)).child(toggle).child(name);
         div()
             .id("sidebar")
             .flex_none()
@@ -776,7 +708,6 @@ impl Root {
             .child(places)
     }
 
-    /// The edge of the window while the sidebar is hidden, which slides it over the page.
     fn edge(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = palette(cx);
         let out = self.peek == Peek::Out;
@@ -789,7 +720,6 @@ impl Root {
                 |el, t| el.left((SIDEBAR + px(40.)) * (t.min(1.) - 1.)),
             )
         });
-        // What says that something is there.
         let grip = div().absolute().left(px(3.)).top(relative(0.5)).mt(px(-13.)).flex().flex_col().gap(px(4.));
         let grip = grip.children((0..3).map(|_| div().size(px(4.)).bg(colors.text.opacity(0.3))));
         div()
@@ -800,15 +730,12 @@ impl Root {
             .h_full()
             .w(if out { SIDEBAR + px(28.) } else { px(20.) })
             .child(grip)
-            // Not the sidebar itself: the pointer would leave the edge for it.
             .occlude()
             .children(sidebar)
-            // A finger has no way to be over it.
             .when(self.peek == Peek::Away, |el| el.on_click(cx.listener(|root, _, _, cx| root.fold(cx))))
             .on_hover(cx.listener(|root, over, _, cx| root.peek(*over, cx)))
     }
 
-    /// The window's own buttons, and a strip to move it by.
     fn titlebar(&self, immersive: bool, narrow: bool, window: &Window, cx: &App) -> impl IntoElement {
         let colors = palette(cx);
         let beside = if immersive || narrow || self.folded { px(0.) } else { SIDEBAR };
@@ -827,7 +754,6 @@ impl Root {
                 .window_control_area(area)
                 .hover(move |s| s.bg(if closes { VERMILION } else { colors.text.opacity(0.12) }))
                 .child(icon(name, 24., colors.text))
-                // Windows presses its own.
                 .when(cfg!(not(target_os = "windows")), |el| el.on_click(move |_, window, _| act(window)))
         };
         let hides = immersive && !matches!(self.stack.last(), Some(Page::Welcome(_)));
@@ -840,7 +766,6 @@ impl Root {
             .right_0()
             .h(TITLEBAR)
             .flex()
-            // Over a page or a video they wait for the pointer.
             .when(hides, |el| el.opacity(0.).hover(|s| s.opacity(1.)))
             .child(scrim(180., colors.bg, 0.8))
             .child(handle(div().relative().flex_1().h_full()))
@@ -849,14 +774,12 @@ impl Root {
             .child(control("Close", "x", WindowControlArea::Close, |window| window.remove_window()))
     }
 
-    /// The floating bar of a phone. The tab one is on is wider, and says its name.
     fn bar(&self, window: &Window, cx: &App) -> impl IntoElement {
         const HEIGHT: Pixels = px(62.);
         const NAMED: Pixels = px(108.);
         const SEARCH: Tab = Tab::Browse;
         let colors = palette(cx);
         let safe = window.insets().safe_area;
-        // What is left of the narrowest phones for the other tabs, and no more than fingers need.
         let room = window.viewport_size().width - safe.left - safe.right - NAMED - HEIGHT - px(48.);
         let bare = (room / (TABS.len() - 1) as f32).clamp(px(35.), px(58.));
         let float = |el: Div| {
@@ -896,7 +819,6 @@ impl Root {
             .left_0()
             .right_0()
             .bottom_0()
-            // Pages scroll underneath, and a press here is not for them.
             .block_mouse_except_scroll()
             .pt(px(32.))
             .pb(safe.bottom.max(px(6.)) + px(8.))
@@ -907,7 +829,6 @@ impl Root {
                     .flex()
                     .justify_center()
                     .gap(px(8.))
-                    // What it stands on first: elements are drawn in this order.
                     .child(float(div().flex().p(px(4.))).children(tabs))
                     .child(
                         float(div().w(HEIGHT).p(px(4.))).child(
@@ -926,7 +847,6 @@ impl Root {
     }
 }
 
-/// Makes an element move the window.
 pub fn handle(el: Div) -> Div {
     let el = el.window_control_area(WindowControlArea::Drag);
     if cfg!(target_os = "windows") {
@@ -938,7 +858,6 @@ pub fn handle(el: Div) -> Div {
     })
 }
 
-/// Opens the search page, ready to type.
 fn search(window: &Window, cx: &mut App) {
     with_root(window, cx, |root, window, cx| {
         root.go(Route::Tab(Tab::Browse), window, cx);
@@ -960,7 +879,6 @@ fn first_screen(name: &str, cx: &App) -> Option<Route> {
         "extensions" => Tab::Extensions,
         screen if screen == "settings" || screen.starts_with("settings:") => Tab::Settings,
         _ => {
-            // A title with progress goes straight to where it was left.
             if let Some(key) = name.strip_prefix("resume:") {
                 return Some(Route::Title { work: Core::get(cx).store.work(key).ok()??, resume: true });
             }
@@ -979,7 +897,6 @@ impl Render for Root {
             self.seed = seed;
         }
         let still = cx.reduce_motion();
-        // The controls of a video are over its picture.
         #[cfg(not(target_os = "android"))]
         let dark = matches!(self.stack.last(), Some(Page::Player(_)));
         #[cfg(target_os = "android")]
@@ -1002,7 +919,6 @@ impl Render for Root {
         });
         if let Some(lock) = self.lock.clone() {
             let bar = has_titlebar(window).then(|| self.titlebar(false, true, window, cx));
-            // Without the app's keys: none of them may lead past it.
             return div()
                 .id("locked")
                 .size_full()
@@ -1019,7 +935,6 @@ impl Render for Root {
         self.painted = Some(colors);
         let narrow = compact(window);
         let from = self.from;
-        // A field being typed in is worth more than the bar.
         let typing = window.insets().ime.bottom > px(0.);
         div()
             .id("komado")
@@ -1045,7 +960,6 @@ impl Render for Root {
             .on_action(|_: &Search, window, cx| search(window, cx))
             .on_action(cx.listener(|root, _: &FoldSidebar, _, cx| root.fold(cx)))
             .on_action(cx.listener(|root, _: &Surprise, window, cx| {
-                // Not over something being read or watched.
                 if matches!(root.stack.last(), None | Some(Page::Title(_))) {
                     pages::surprise::open(window, cx);
                 }

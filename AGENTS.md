@@ -92,4 +92,20 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
   system would. CI uses all three for screenshots.
 - `tests/site/anilist.py <port>` stands in for AniList, and `KOMADO_ANILIST=http://127.0.0.1:<port>` makes Komado
   ask it. Two-way sync is tested against it, never against someone's account.
+- No comments and no docstrings, in any language: names and structure say what code does, and commits why. The
+  exceptions are notices of copyright, and `host/compat`, which stays as its authors left it.
+- Tests are for what loses data, lets someone in, or reads a format others wrote. Looks are for the screenshots.
 - GPL-3.0-or-later, because the host comes from SCANCORE.
+
+## Traps
+
+- `occlude()` inside something with `on_hover` tells it that the pointer has left. The hidden sidebar went away
+  under its own button.
+- A page that scrolls down needs `restrict_scroll_to_axis()`, or it takes sideways movement for its own. Rows
+  that move sideways are made with `ui::sideways`.
+- A page nobody touches is not drawn, so "not drawn for long" does not mean "not on screen". `art::let_go` draws
+  everything once before it drops pictures.
+- Clear squares of the waves keep the colour of the first shade: the graphics card mixes neighbours, and black
+  would show as an outline.
+- Android's Back arrives as Escape.
+- The app's version is in `Cargo.toml` and in `Cargo.lock`, and builds are `--locked`.

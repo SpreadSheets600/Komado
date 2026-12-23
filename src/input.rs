@@ -1,5 +1,3 @@
-//! A one-line text field, after GPUI's own `input` example (Apache-2.0).
-
 use crate::theme::palette;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity, EntityInputHandler,
@@ -15,7 +13,6 @@ actions!(
     [Backspace, Delete, Left, Right, SelectLeft, SelectRight, SelectAll, Home, End, Paste, Cut, Copy, Submit]
 );
 
-/// Cmd on a Mac, Ctrl elsewhere. `KeyBinding::new` panics on GPUI's own `secondary-`.
 macro_rules! command {
     ($key:literal) => {
         if cfg!(target_os = "macos") { concat!("cmd-", $key) } else { concat!("ctrl-", $key) }
@@ -57,7 +54,6 @@ pub struct TextField {
     line: Option<ShapedLine>,
     bounds: Option<Bounds<Pixels>>,
     selecting: bool,
-    /// Shown as stars.
     pub secret: bool,
 }
 
@@ -93,7 +89,6 @@ impl TextField {
         cx.notify();
     }
 
-    /// Everything in it selected, so typing replaces it.
     pub fn select_everything(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.move_to(0, window, cx);
         self.select_to(self.content.len(), window, cx);
@@ -251,7 +246,6 @@ impl TextField {
         self.offset_to_utf16(range.start)..self.offset_to_utf16(range.end)
     }
 
-    /// Puts `text` over the given range, else over the text being composed, else the selection.
     fn splice(&mut self, range: Option<Range<usize>>, text: &str) -> usize {
         let range = range
             .map(|range| self.range_from_utf16(&range))
@@ -424,7 +418,6 @@ impl Element for Line {
         let (text, color) = if field.content.is_empty() {
             (field.placeholder.clone(), colors.muted)
         } else if field.secret {
-            // As many bytes, so places in it stay places in the text.
             ("*".repeat(field.content.len()).into(), colors.text)
         } else {
             (field.content.clone(), colors.text)

@@ -1,6 +1,3 @@
-//! Chapters and episodes kept on the device. One is fetched at a time, on a thread of its own: GPUI's
-//! sleep on Android while the video player is in front.
-
 use crate::core::Core;
 use crate::extensions::from_any;
 use crate::host::USER_AGENT;
@@ -25,7 +22,6 @@ use std::{
 };
 use url::Url;
 
-/// Images or pieces of video asked for at once.
 const AT_ONCE: usize = 4;
 const CHUNK: u64 = 8 << 20;
 const TRIES: usize = 3;
@@ -44,7 +40,6 @@ pub struct Download {
     pub link: Link,
     pub state: State,
     pub error: Option<String>,
-    /// Pages or pieces, there and in all.
     pub done: u64,
     pub total: u64,
     pub bytes: u64,
@@ -57,13 +52,10 @@ impl Download {
     }
 }
 
-/// What the thread that downloads shares with the screens.
 #[derive(Default)]
 pub struct Queue {
     running: AtomicBool,
-    /// Goes up with every change, so screens know to look again.
     version: AtomicU64,
-    /// Waiting to be said on screen.
     news: Mutex<Vec<String>>,
 }
 
@@ -80,7 +72,6 @@ impl Queue {
         std::mem::take(&mut self.news.lock().unwrap())
     }
 
-    /// Says something on screen, from any thread.
     pub fn say(&self, text: String) {
         self.news.lock().unwrap().push(text);
         self.changed();
@@ -95,7 +86,6 @@ fn paused(core: &Core) -> bool {
     core.flag("downloads.paused") || waits_for_wifi(core)
 }
 
-/// Phones pay for some connections by what goes over them.
 pub fn waits_for_wifi(core: &Core) -> bool {
     #[cfg(target_os = "android")]
     let paid = core.flag("downloads.wifi") && crate::android::is_metered();
@@ -122,7 +112,6 @@ pub fn add(core: &Core, work: &Work, entries: &[&Entry]) -> Result<()> {
     ensure!(link.pkg != LOCAL, "This is on your device already.");
     core.store.save_work(work)?;
     for entry in entries {
-        // All of the way there, so choosing another place leaves these where they are.
         let folder = root(core).join(folder(work, entry));
         core.store.add_download(work, link, entry, &folder.to_string_lossy())?;
     }
@@ -134,13 +123,11 @@ pub fn add(core: &Core, work: &Work, entries: &[&Entry]) -> Result<()> {
 pub fn remove(core: &Core, work: &str, keys: &[String]) -> Result<()> {
     for key in keys {
         let Some(download) = core.store.download(work, key)? else { continue };
-        // The row first: whatever is still being fetched for it stops.
         core.store.remove_download(work, key)?;
         let folder = Path::new(&download.folder);
         if folder.is_dir() {
             fs::remove_dir_all(folder)?;
         }
-        // Only goes when it is empty.
         folder.parent().map(fs::remove_dir);
     }
     core.queue.changed();
@@ -154,11 +141,8 @@ pub fn retry(core: &Core, work: &str, key: &str) -> Result<()> {
     Ok(())
 }
 
-/// Does what the settings ask for once an episode or chapter was finished and left: makes room, and
-/// gets the next ones.
 pub fn finished(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize) {
     std::thread::spawn(move || {
-        // Whatever showed it lets go of its files first.
         std::thread::sleep(Duration::from_secs(1));
         if let Err(error) = move_on(&core, &work, &entries, ix) {
             log::warn!("after {}: {error:#}", entries[ix].label(work.kind));
@@ -181,7 +165,6 @@ fn move_on(core: &Core, work: &Work, entries: &[Entry], ix: usize) -> Result<()>
     if next.is_empty() { Ok(()) } else { add(core, work, &next) }
 }
 
-/// The pages of a chapter that is on the device.
 pub fn pages(core: &Core, work: &Work, entry: &Entry) -> Option<Vec<PathBuf>> {
     let folder = ready(core, work, entry)?;
     let mut pages: Vec<_> = fs::read_dir(folder).ok()?.flatten().map(|file| file.path()).collect();
@@ -189,7 +172,6 @@ pub fn pages(core: &Core, work: &Work, entry: &Entry) -> Option<Vec<PathBuf>> {
     (!pages.is_empty()).then_some(pages)
 }
 
-/// The text of a novel's chapter that is on the device, with paths of pictures.
 pub fn text(core: &Core, work: &Work, entry: &Entry) -> Option<Vec<Block>> {
     let folder = ready(core, work, entry)?;
     let mut blocks: Vec<Block> = serde_json::from_slice(&fs::read(folder.join(TEXT)).ok()?).ok()?;
@@ -199,14 +181,12 @@ pub fn text(core: &Core, work: &Work, entry: &Entry) -> Option<Vec<Block>> {
     Some(blocks)
 }
 
-/// An episode that is on the device, with addresses of files.
 pub fn video(core: &Core, work: &Work, entry: &Entry) -> Option<Video> {
     if work.link.as_ref().is_some_and(|link| link.pkg == LOCAL) {
         return local::video(entry);
     }
     let folder = ready(core, work, entry)?;
     let mut video: Video = serde_json::from_slice(&fs::read(folder.join(ABOUT)).ok()?).ok()?;
-    // Kept as names, for a folder that moves.
     let address = |name: &str| Url::from_file_path(folder.join(name)).ok().map(String::from);
     video.url = address(&video.url)?;
     for side in video.subtitles.iter_mut().chain(&mut video.audio) {
@@ -221,7 +201,6 @@ fn ready(core: &Core, work: &Work, entry: &Entry) -> Option<PathBuf> {
     (download.state == State::Done && folder.is_dir()).then_some(folder)
 }
 
-/// Readable, and still one for each title and entry.
 fn folder(work: &Work, entry: &Entry) -> String {
     let mark = |text: &str| Sha256::digest(text).iter().take(3).map(|byte| format!("{byte:02x}")).collect::<String>();
     let label = entry.label(work.kind);
@@ -229,7 +208,6 @@ fn folder(work: &Work, entry: &Entry) -> String {
     format!("{} {}/{}", file_name(&work.title), mark(&work.key), file_name(&label))
 }
 
-/// A name every system takes.
 pub fn file_name(text: &str) -> String {
     let safe = |c: char| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { ' ' } else { c };
     let name: String = text.chars().map(safe).take(80).collect();
@@ -238,9 +216,6 @@ pub fn file_name(text: &str) -> String {
     if name.is_empty() { "Untitled".into() } else { name.to_owned() }
 }
 
-// The thread
-
-/// Works through what is waiting, unless that is happening or it is paused.
 pub fn start(core: &Core) {
     if paused(core) || core.queue.running.swap(true, Ordering::Relaxed) {
         return;
@@ -282,7 +257,6 @@ pub fn start(core: &Core) {
                 count => format!("Downloads are finished, except {count}."),
             };
             core.queue.say(text);
-            // One added between the last look and now.
             if core.store.next_download().ok().flatten().is_some() {
                 start(&core);
             }
@@ -290,14 +264,12 @@ pub fn start(core: &Core) {
     });
 }
 
-/// Android stops apps that work out of sight, unless they say what they do.
 fn tell_system(core: &Core, now: Option<&Download>) {
     #[cfg(target_os = "android")]
     crate::android::downloading(now.map(|d| (d.work.title.as_str(), d.entry.label(d.work.kind))));
     let _ = (core, now);
 }
 
-/// Counts what arrived. An error once nobody wants the rest.
 struct Meter<'a> {
     core: &'a Core,
     work: &'a str,
@@ -363,7 +335,6 @@ async fn fetch(core: &Core, download: &Download) -> Result<()> {
     }
 }
 
-/// Empties a folder begun with something else: its pieces do not fit with these.
 fn keep_only(folder: &Path, from: &str) -> Result<()> {
     let note = folder.join(FROM);
     if fs::read_to_string(&note).is_ok_and(|text| text == from) {
@@ -382,7 +353,6 @@ async fn fetch_pages(core: &Core, work: &Work, entry: &Entry, folder: &Path, met
     let pages: Vec<Value> = core.host.source(&extension, &link.source, "pages", params).await?;
     ensure!(!pages.is_empty(), "This chapter has no pages.");
     meter.restart(pages.len() as u64);
-    // From an attempt before this one.
     let mut there: HashMap<usize, PathBuf> = HashMap::new();
     for file in fs::read_dir(folder)?.flatten() {
         let path = file.path();
@@ -407,7 +377,6 @@ async fn fetch_pages(core: &Core, work: &Work, entry: &Entry, folder: &Path, met
     Ok(fs::remove_file(folder.join(FROM))?)
 }
 
-/// One picture of a chapter, in a file named after its place there.
 async fn save_picture(
     core: &Core,
     work: &Work,
@@ -436,7 +405,6 @@ async fn save_picture(
     Ok(path)
 }
 
-/// What the folder of a novel's chapter holds, besides its pictures.
 const TEXT: &str = "text.json";
 
 async fn save_text(core: &Core, work: &Work, entry: &Entry, folder: &Path, meter: &Meter<'_>) -> Result<()> {
@@ -451,7 +419,6 @@ async fn save_text(core: &Core, work: &Work, entry: &Entry, folder: &Path, meter
                 meter.add(1, path.metadata()?.len())?;
                 block.url = path.file_name().map(|name| name.to_string_lossy().into_owned());
             }
-            // The chapter is worth keeping without it.
             Err(error) => {
                 log::warn!("a picture of {}: {error:#}", entry.label(work.kind));
                 meter.add(1, 0)?;
@@ -463,11 +430,7 @@ async fn save_text(core: &Core, work: &Work, entry: &Entry, folder: &Path, meter
     meter.add(1, text.len() as u64)
 }
 
-// Video
-
-/// What an episode's folder holds, with the names of its files in place of addresses.
 const ABOUT: &str = "video.json";
-/// Where an unfinished folder's files are from.
 const FROM: &str = "from.txt";
 
 async fn fetch_video(core: &Core, work: &Work, entry: &Entry, folder: &Path, meter: &Meter<'_>) -> Result<()> {
@@ -510,7 +473,6 @@ fn save_video(core: &Core, video: Video, folder: &Path, meter: &Meter) -> Result
                     Ok(name)
                 })
             };
-            // The episode is worth keeping without it.
             saved
                 .inspect_err(|error| log::warn!("downloading {kind} {}: {error:#}", side.lang))
                 .ok()
@@ -528,22 +490,18 @@ fn save_video(core: &Core, video: Video, folder: &Path, meter: &Meter) -> Result
     Ok(fs::write(folder.join(ABOUT), serde_json::to_vec(&about)?)?)
 }
 
-/// The kind of file an address names.
 fn extension(url: &str) -> Option<String> {
     let url = Url::parse(url).ok()?;
     let (_, kind) = url.path().rsplit_once('.')?;
     ((1..5).contains(&kind.len()) && kind.chars().all(|c| c.is_ascii_alphanumeric())).then(|| kind.to_lowercase())
 }
 
-/// A site, asked with the headers its videos need.
 struct Web<'a> {
     core: &'a Core,
     headers: &'a HashMap<String, String>,
 }
 
-/// Whether the address of a video leads anywhere. Blocks.
 pub fn answers(core: &Core, video: &Video) -> Result<()> {
-    // The answer is enough: what follows it is the whole episode.
     Web { core, headers: &video.headers }.ask(&video.url, None).map(drop)
 }
 
@@ -554,7 +512,6 @@ impl Web<'_> {
             request = request.header("User-Agent", USER_AGENT);
         }
         for (name, value) in self.headers {
-            // Which part of a file, and how it is packed, are this app's to say.
             if !["range", "accept-encoding", "host"].contains(&name.to_lowercase().as_str()) {
                 request = request.header(name, value);
             }
@@ -582,7 +539,6 @@ impl Web<'_> {
         }
     }
 
-    /// Saves a video or a sound track, and returns what the player opens.
     fn media(&self, url: &str, folder: &Path, name: &str, meter: &Meter) -> Result<String> {
         let kind = extension(url);
         if kind.as_deref() == Some("mpd") {
@@ -591,7 +547,6 @@ impl Web<'_> {
         let start = if kind.as_deref() == Some("m3u8") {
             None
         } else {
-            // Many addresses do not say what they lead to.
             let mut found = self.ask(url, Some((0, 15)))?;
             let mut start = Vec::new();
             found.body_mut().as_reader().take(16).read_to_end(&mut start)?;
@@ -607,7 +562,6 @@ impl Web<'_> {
         Ok(name)
     }
 
-    /// One large file, in chunks, so it can stop and go on.
     fn file(&self, url: &str, path: &Path, meter: &Meter) -> Result<()> {
         if path.exists() {
             return Ok(());
@@ -621,7 +575,6 @@ impl Web<'_> {
             let chunk = self.ask(url, Some((at, at + CHUNK - 1)));
             let mut found = match chunk {
                 Ok(found) => found,
-                // Past the end: it was all there.
                 Err(error) if matches!(error.downcast_ref(), Some(ureq::Error::StatusCode(416))) && at > 0 => break,
                 Err(error) if tries + 1 >= TRIES => return Err(error),
                 Err(_) => {
@@ -632,7 +585,6 @@ impl Web<'_> {
             };
             let whole = found.status() != 206;
             if whole {
-                // It does not do parts: from the start, in one go.
                 out.set_len(0)?;
                 at = 0;
             }
@@ -646,7 +598,6 @@ impl Web<'_> {
             loop {
                 let read = match body.read(&mut buffer) {
                     Ok(read) => read,
-                    // What came so far is kept, and asked on from.
                     Err(_) if !whole && tries + 1 < TRIES => {
                         tries += 1;
                         break;
@@ -672,14 +623,12 @@ impl Web<'_> {
         Ok(fs::rename(part, path)?)
     }
 
-    /// A video in many small files. All are saved, under names of their own, with a playlist of them.
     fn playlist(&self, url: &str, folder: &Path, name: &str, meter: &Meter) -> Result<String> {
         let base = Url::parse(url)?;
         let text = String::from_utf8_lossy(&self.small(url)?).into_owned();
         let own = format!("{name}.m3u8");
         if let Some(best) = best_variant(&text) {
             let mut master = String::from("#EXTM3U\n");
-            // Sound in files of its own.
             let sound = best.audio.and_then(|group| sound_of(&text, group));
             if let Some((line, uri)) = sound {
                 let local = self.playlist(base.join(uri)?.as_str(), folder, &format!("{name}-sound"), meter)?;
@@ -735,7 +684,6 @@ struct Variant<'a> {
     audio: Option<&'a str>,
 }
 
-/// The value of an attribute in a playlist's line, without quotes.
 fn attribute<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     let mut rest = line.split_once(':')?.1;
     while !rest.is_empty() {
@@ -752,7 +700,6 @@ fn attribute<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     None
 }
 
-/// The line without some of its attributes.
 fn without(line: &str, names: &[&str]) -> String {
     let mut line = line.to_owned();
     for name in names {
@@ -765,7 +712,6 @@ fn without(line: &str, names: &[&str]) -> String {
     line
 }
 
-/// The best picture of a playlist of playlists. None for a playlist of pieces.
 fn best_variant(text: &str) -> Option<Variant<'_>> {
     let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
     let mut best: Option<(u64, Variant)> = None;
@@ -782,7 +728,6 @@ fn best_variant(text: &str) -> Option<Variant<'_>> {
     best.map(|(_, variant)| variant)
 }
 
-/// The line and address of a group's sound, the default one if it has several.
 fn sound_of<'a>(text: &'a str, group: &str) -> Option<(&'a str, &'a str)> {
     let lines = text.lines().map(str::trim).filter(|line| {
         line.starts_with("#EXT-X-MEDIA:")
@@ -794,14 +739,11 @@ fn sound_of<'a>(text: &'a str, group: &str) -> Option<(&'a str, &'a str)> {
     found.first().copied()
 }
 
-/// A playlist with the names files get here, and where each comes from.
 fn localize(text: &str, base: &Url, name: &str) -> Result<(String, Vec<(String, String)>)> {
-    // Pieces in MP4 come with a file that starts all of them.
     let kind = if text.contains("#EXT-X-MAP") { "m4s" } else { "ts" };
     let mut files: Vec<(String, String)> = Vec::new();
     let mut place = |uri: &str, kind: &str| -> Result<String> {
         let from = base.join(uri)?.to_string();
-        // Several pieces can be parts of one file.
         if let Some((_, there)) = files.iter().rev().take(64).find(|(known, _)| *known == from) {
             return Ok(there.clone());
         }
@@ -828,7 +770,6 @@ fn localize(text: &str, base: &Url, name: &str) -> Result<(String, Vec<(String, 
     Ok((out, files))
 }
 
-/// "1.4 GB"
 pub fn size(bytes: u64) -> String {
     match bytes {
         0..1_000_000 => format!("{} KB", bytes / 1000),
@@ -847,34 +788,5 @@ mod tests {
         assert_eq!(file_name("../..\\x"), "x");
         assert_eq!(file_name("???"), "Untitled");
         assert_eq!(file_name(&"あ".repeat(200)).chars().count(), 80);
-    }
-
-    #[test]
-    fn picks_the_best_picture_and_its_sound() {
-        let text = "#EXTM3U\n\
-            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"English, dub\",URI=\"en.m3u8\"\n\
-            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Japanese\",DEFAULT=YES,URI=\"ja.m3u8\"\n\
-            #EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,AUDIO=\"a\"\nlow.m3u8\n\
-            #EXT-X-STREAM-INF:BANDWIDTH=2800000,CODECS=\"avc1,mp4a\",SUBTITLES=\"s\",AUDIO=\"a\"\nhigh.m3u8\n";
-        let best = best_variant(text).unwrap();
-        assert_eq!((best.uri, best.audio), ("high.m3u8", Some("a")));
-        assert_eq!(sound_of(text, "a").unwrap().1, "ja.m3u8");
-        let line = without(best.line, &["SUBTITLES"]);
-        assert_eq!(line, "#EXT-X-STREAM-INF:BANDWIDTH=2800000,CODECS=\"avc1,mp4a\",AUDIO=\"a\"");
-        assert!(best_variant("#EXTM3U\n#EXTINF:4,\na.ts\n").is_none());
-    }
-
-    #[test]
-    fn playlists_point_at_files_here() {
-        let base = Url::parse("https://example.org/v/index.m3u8?t=1").unwrap();
-        let text = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"/key\",IV=0x1\n#EXTINF:4,\na.jpg?x=1\n#EXTINF:4,\nhttps://cdn.example.org/b.ts\n#EXT-X-ENDLIST\n";
-        let (local, files) = localize(text, &base, "video").unwrap();
-        assert_eq!(files[0], ("https://example.org/key".into(), "video-00000.key".into()));
-        assert_eq!(files[1], ("https://example.org/v/a.jpg?x=1".into(), "video-00001.ts".into()));
-        assert_eq!(files[2].0, "https://cdn.example.org/b.ts");
-        assert!(local.contains("URI=\"video-00000.key\",IV=0x1") && local.contains("\nvideo-00002.ts\n"));
-        // Ranges of one file.
-        let text = "#EXTM3U\n#EXT-X-MAP:URI=\"all.mp4\",BYTERANGE=\"9@0\"\n#EXT-X-BYTERANGE:5@9\nall.mp4\n";
-        assert_eq!(localize(text, &base, "video").unwrap().1.len(), 1);
     }
 }

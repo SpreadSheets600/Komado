@@ -6,7 +6,6 @@ import kotlinx.serialization.json.JsonObject
 import mihon.core.common.extensions.EMPTY
 
 class SEpisodeImpl : SEpisode {
-
     override lateinit var url: String
 
     override lateinit var name: String

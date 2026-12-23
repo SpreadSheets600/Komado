@@ -9,10 +9,8 @@ import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
 
-/** The cat of src/mascot.rs, playing while a video loads. */
 class CatView(context: Context, attributes: AttributeSet) : View(context, attributes) {
     private val strip = context.assets.open("play.png").use(BitmapFactory::decodeStream)
-    // Its squares stay sharp.
     private val paint = Paint().apply { isFilterBitmap = false }
     private val from = Rect(0, 0, strip.height, strip.height)
     private val to = Rect()

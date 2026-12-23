@@ -6,7 +6,6 @@ import kotlinx.serialization.json.JsonObject
 import mihon.core.common.extensions.EMPTY
 
 class SAnimeImpl : SAnime {
-
     override lateinit var url: String
 
     override lateinit var title: String

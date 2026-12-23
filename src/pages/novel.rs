@@ -1,5 +1,3 @@
-//! Reading a novel's chapter: text on a page of paper, scrolled.
-
 use crate::app::{Route, back, swap};
 use crate::art::{self, ArtKey, Fit, Origin};
 use crate::assets;
@@ -22,22 +20,16 @@ use std::{
     time::Duration,
 };
 
-/// How text looks. Kept for every novel.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Look {
     sans: bool,
-    /// Of the letters, in pixels.
     size: u8,
-    /// Between lines, in percent of the letters.
     leading: u8,
-    /// Of the text, in pixels.
     width: u16,
     paper: Paper,
-    /// Percent taken off the brightness.
     dim: u8,
     warm: u8,
-    /// 0 to 3.
     pace: u8,
 }
 
@@ -55,21 +47,16 @@ pub struct Novel {
     blocks: Vec<Block>,
     loading: bool,
     error: Option<String>,
-    /// The first block on screen.
     at: usize,
     look: Look,
     controls: bool,
     settings: bool,
-    /// Moves on by itself.
     auto: Option<Task<()>>,
     hiding: Task<()>,
     list: ListState,
-    /// How far past the end the gesture going on has gone, and whether it has opened the next chapter.
     pulled: Pixels,
     spent: bool,
-    /// The end was reached.
     done: bool,
-    /// Getting the next chapter ready.
     ahead: Option<Task<()>>,
     _closed: Subscription,
     _awake: Task<()>,
@@ -89,7 +76,6 @@ impl Novel {
             let novel = cx.weak_entity();
             move |event, _, cx| {
                 let (range, scrolled) = (event.visible_range.clone(), event.is_scrolled);
-                // Deferred: jumping to a place scrolls the list from inside an update.
                 let novel = novel.clone();
                 cx.defer(move |cx| {
                     novel.update(cx, |novel, cx| novel.scrolled(range, scrolled, cx)).ok();
@@ -159,19 +145,15 @@ impl Novel {
     fn show(&mut self, blocks: Vec<Block>, cx: &mut Context<Self>) {
         let progress = Core::get(cx).store.progress(&self.work.key).unwrap_or_default();
         let left = progress.get(&self.entry().key()).filter(|p| !p.done);
-        // Another source may cut the same chapter up differently.
         let left = left.map_or(0, |p| (p.fraction() * blocks.len() as f32).round() as usize);
         self.blocks = blocks;
-        // The chapter's name, its text, and its end.
         self.list.reset(self.blocks.len() + 2);
         self.go_to(left.saturating_sub(1), cx);
         self.hide_soon(cx);
     }
 
-    /// Puts a block at the top of the window.
     fn go_to(&mut self, block: usize, cx: &mut Context<Self>) {
         let block = block.min(self.blocks.len().saturating_sub(1));
-        // The first comes with the chapter's name above it.
         let item_ix = if block == 0 { 0 } else { block + 1 };
         self.list.scroll_to(ListOffset { item_ix, offset_in_item: px(0.) });
         self.reached(block, false, cx);
@@ -206,7 +188,6 @@ impl Novel {
         cx.notify();
     }
 
-    /// The text of the next chapter, for it to open at once.
     fn prepare_next(&self, cx: &mut Context<Self>) -> Option<Task<()>> {
         let (core, work) = (Core::get(cx), self.work.clone());
         let entry = self.entries[neighbour(&self.entries, self.ix, true)?].clone();
@@ -239,7 +220,6 @@ impl Novel {
     }
 
     fn open_beside(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        // A chapter shorter than the window is never scrolled to its end.
         if forward && self.list.is_scrolled_to_end() == Some(true) {
             self.reached(self.at, true, cx);
         }
@@ -256,7 +236,6 @@ impl Novel {
         }
     }
 
-    /// The list scrolls by itself. Pulling on past the end opens the next chapter.
     fn pulled(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.touch_phase == TouchPhase::Started {
             self.pulled = px(0.);
@@ -331,7 +310,6 @@ impl Novel {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // A focused control keeps its own keys.
         if !self.focus.is_focused(window) || event.keystroke.modifiers.modified() || self.blocks.is_empty() {
             return;
         }
@@ -356,8 +334,6 @@ impl Novel {
         }
         cx.stop_propagation();
     }
-
-    // Drawing
 
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (_, ink) = self.look.paper.colors(&palette(cx));
@@ -389,7 +365,6 @@ impl Novel {
             .into_any_element()
     }
 
-    /// The top of the chapter.
     fn name(&self, column: Div, cx: &App) -> Div {
         let (_, ink) = self.look.paper.colors(&palette(cx));
         let entry = self.entry();
@@ -603,7 +578,6 @@ impl Novel {
     }
 }
 
-/// A block's words, with those in bold and italics.
 fn styled(block: &Block) -> StyledText {
     let mut text = String::new();
     let mut marks = Vec::new();
@@ -645,7 +619,6 @@ impl Render for Novel {
         } else {
             list(self.list.clone(), cx.processor(Self::row)).size_full().into_any_element()
         };
-        // Always there when there is nothing to read, so there is a way out.
         let controls = self.controls || self.blocks.is_empty();
         let bars = controls.then(|| self.controls(window, cx));
         let settings = (controls && self.settings).then(|| self.settings(window, cx));
