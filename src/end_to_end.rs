@@ -113,6 +113,7 @@ fn extensions_give_pages_and_video() {
         assert_eq!((cover.width, cover.height), (300, 430));
         let link = work.link.unwrap();
         let first = link.clone();
+        let saved = work.key;
         let extension = core.store.extension(&link.pkg).unwrap();
         let params = json!({ "url": chapter.url, "name": chapter.name });
         let pages: Vec<Value> = core.host.source(&extension, &link.source, "pages", params).await.unwrap();
@@ -144,7 +145,8 @@ fn extensions_give_pages_and_video() {
         };
         let found = from_any(&core, &elsewhere, &gone, ask).await.unwrap();
         assert_eq!(found, (extension.package.pkg.clone(), 8));
-        let source = work.link.unwrap().source;
+        let link = work.link.unwrap();
+        let source = link.source.clone();
         let params = json!({ "url": chapter.url, "name": chapter.name });
         let pages: Vec<Value> = core.host.source(&extension, &source, "pages", params).await.unwrap();
         assert_eq!(pages.len(), 8);
@@ -156,7 +158,8 @@ fn extensions_give_pages_and_video() {
         };
         let page = load(core.clone(), ArtKey { origin, fit: Fit::Page }).await.unwrap();
         assert_eq!((page.width, page.height), (600, 980));
-        uninstall(core.clone(), extension).await.unwrap();
+        // For the pictures: a title with two sources.
+        core.store.save_link(&saved, &link).unwrap();
 
         let (extension, work, episode) = through_script(&core, Kind::Anime, "Fixture Anime").await;
         let stream = Stream::open(core.clone(), &work, &episode).await.unwrap();
