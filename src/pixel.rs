@@ -148,7 +148,7 @@ fn dots(falls: bool, rows: usize) -> String {
         let on = |column: usize| {
             let across = column as f32 / ACROSS as f32 * TAU;
             let waves = (across + down * 5.).sin() * 0.5 + (across * 2. - down * 7.).sin() * 0.5;
-            down.powf(1.3) + waves * down * (1. - down) * 0.7 > ORDER[row % 8][column % 8]
+            (down + waves * (0.14 + down * 0.4) * (1. - down)).max(0.).powf(1.5) > ORDER[row % 8][column % 8]
         };
         for column in (0..ACROSS).filter(|column| on(*column)) {
             path += &format!("M{column} {row}h1v1h-1z");
