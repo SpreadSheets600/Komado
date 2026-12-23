@@ -49,6 +49,8 @@ pub enum Origin {
         page: serde_json::Value,
         cover: bool,
     },
+    /// A downloaded page.
+    File(Arc<Path>),
 }
 
 #[derive(Clone)]
@@ -83,6 +85,7 @@ impl ArtKey {
         match &self.origin {
             Origin::Url(url) => url.to_string(),
             Origin::Source { source, page, .. } => format!("{source}|{page}"),
+            Origin::File(path) => path.display().to_string(),
         }
     }
 }
@@ -123,6 +126,9 @@ impl Asset for Loader {
 }
 
 pub async fn load(core: Core, key: ArtKey) -> Result<Art> {
+    if let Origin::File(path) = key.origin {
+        return blocking::unblock(move || decode(&path, key.fit)).await;
+    }
     let name: String = Sha256::digest(key.id()).iter().take(16).map(|byte| format!("{byte:02x}")).collect();
     let path = core.art.join(name);
     if !path.exists() {
@@ -146,6 +152,7 @@ pub async fn load(core: Core, key: ArtKey) -> Result<Art> {
                 core.host.source::<serde_json::Value>(&extension, source, "fetchImage", params).await?;
                 std::fs::rename(part, &path)?;
             }
+            Origin::File(_) => {}
         }
     }
     let fit = key.fit;

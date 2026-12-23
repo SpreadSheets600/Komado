@@ -23,6 +23,7 @@ object Phone {
         Handler(Looper.getMainLooper()).post {
             when (method) {
                 "notify" -> JSONObject(message).let { notify(context, it.getString("title"), it.getString("body")) }
+                "downloading" -> DownloadService.tell(context, message)
             }
         }
     }

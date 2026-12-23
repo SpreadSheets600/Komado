@@ -1,6 +1,7 @@
 use crate::app::{Route, back, swap};
 use crate::art::{self, Art, ArtKey, Fit, Origin};
 use crate::core::Core;
+use crate::downloads;
 use crate::extensions::from_any;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::theme::palette;
@@ -31,6 +32,9 @@ pub struct Reader {
     controls: bool,
     hiding: Task<()>,
     list: ListState,
+    /// The end was reached.
+    done: bool,
+    _closed: Subscription,
 }
 
 impl Reader {
@@ -65,6 +69,12 @@ impl Reader {
             controls: true,
             hiding: Task::ready(()),
             list,
+            done: false,
+            _closed: cx.on_release(|reader, cx| {
+                if reader.done {
+                    downloads::finished(Core::get(cx), reader.work.clone(), reader.entries.clone(), reader.ix);
+                }
+            }),
         };
         reader.load(cx);
         reader
@@ -80,6 +90,11 @@ impl Reader {
         cx.notify();
         let core = Core::get(cx);
         let (work, entry) = (self.work.clone(), self.entry().clone());
+        if let Some(pages) = downloads::pages(&core, &work, &entry) {
+            self.loading = false;
+            let page = |path: std::path::PathBuf| ArtKey { origin: Origin::File(path.into()), fit: Fit::Page };
+            return self.show(pages.into_iter().map(page).collect(), cx);
+        }
         cx.spawn(async move |this, cx| {
             let ask = async |work: &Work, entry: &Entry| fetch_pages(&core, work, entry).await;
             let found = from_any(&core, &work, &entry, ask).await;
@@ -126,6 +141,7 @@ impl Reader {
 
     fn reached(&mut self, page: usize, end: bool, cx: &mut Context<Self>) {
         self.at = page;
+        self.done |= end;
         for key in self.pages.iter().skip(page).take(AHEAD) {
             art::preload(key, cx);
         }

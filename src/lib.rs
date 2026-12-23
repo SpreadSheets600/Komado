@@ -5,6 +5,7 @@ mod app;
 mod art;
 mod assets;
 mod core;
+mod downloads;
 #[cfg(all(test, not(target_os = "android")))]
 mod end_to_end;
 mod extensions;
@@ -49,6 +50,31 @@ fn start(core: Core, cx: &mut App) {
     cx.open_window(options, |window, cx| cx.new(|cx| app::Root::new(window, cx))).detach_and_log_err(cx);
     cx.activate(true);
     updates::check_if_due(cx);
+    follow_downloads(cx);
+}
+
+/// Goes on with what was left, and draws the screens again as things arrive.
+fn follow_downloads(cx: &mut App) {
+    let core = Core::get(cx);
+    downloads::start(&core);
+    cx.spawn(async move |cx| {
+        let mut seen = 0;
+        loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
+            let version = core.queue.version();
+            if version != seen {
+                seen = version;
+                let news = core.queue.take_news();
+                cx.update(|cx| {
+                    app::refresh(cx);
+                    for text in news {
+                        overlay::say(text, cx);
+                    }
+                });
+            }
+        }
+    })
+    .detach();
 }
 
 /// `KOMADO_SIZE=390x844`, or a size that shows a whole hero and a shelf.

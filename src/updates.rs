@@ -2,6 +2,7 @@
 
 use crate::app;
 use crate::core::Core;
+use crate::downloads;
 use crate::extensions::entries;
 use crate::model::{Entry, Work};
 use crate::overlay::say;
@@ -132,6 +133,13 @@ fn tell(news: &[(Work, Vec<Entry>)], failed: usize, by_hand: bool, cx: &mut App)
     if !news.is_empty() && core.store.setting("updates.notify").as_deref() != Some("0") {
         let body: Vec<_> = news.iter().take(6).map(|(work, new)| line(work, new)).collect();
         notify("New in your library", &body.join("\n"), cx);
+    }
+    if core.flag("downloads.new") {
+        for (work, new) in news {
+            if let Err(error) = downloads::add(&core, work, &new.iter().collect::<Vec<_>>()) {
+                log::warn!("downloading what is new of {}: {error}", work.title);
+            }
+        }
     }
     let count: usize = news.iter().map(|(_, new)| new.len()).sum();
     let failures = match failed {

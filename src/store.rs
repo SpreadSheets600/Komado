@@ -1,5 +1,6 @@
 //! What Komado remembers, in one SQLite file.
 
+use crate::downloads::{Download, State};
 use crate::extensions::{Installed, Repo};
 use crate::model::{Entry, Kind, Link, Progress, Work};
 use anyhow::{Context as _, Result};
@@ -59,6 +60,19 @@ const SCHEMA: &str = "
         work TEXT NOT NULL REFERENCES works(key) ON DELETE CASCADE,
         category INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
         PRIMARY KEY (work, category)
+    );
+    CREATE TABLE IF NOT EXISTS downloads (
+        work TEXT NOT NULL REFERENCES works(key) ON DELETE CASCADE,
+        key TEXT NOT NULL,
+        entry TEXT NOT NULL,
+        link TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'waiting',
+        error TEXT,
+        done INTEGER NOT NULL DEFAULT 0,
+        total INTEGER NOT NULL DEFAULT 0,
+        bytes INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (work, key)
     );
     CREATE TABLE IF NOT EXISTS repos (url TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS extensions (pkg TEXT PRIMARY KEY, body TEXT NOT NULL);
@@ -403,6 +417,90 @@ impl Store {
         let installed = self.extensions()?;
         links.retain(|link| installed.iter().any(|extension| extension.package.pkg == link.pkg));
         Ok(links)
+    }
+
+    // Downloads
+
+    /// One that failed waits again.
+    pub fn add_download(&self, work: &Work, link: &Link, entry: &Entry, folder: &str) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO downloads (work, key, entry, link, folder) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(work, key) DO UPDATE SET state = 'waiting', error = NULL WHERE state = 'failed'",
+            params![work.key, entry.key(), serde_json::to_string(entry)?, serde_json::to_string(link)?, folder],
+        )?;
+        Ok(())
+    }
+
+    fn downloads_where(&self, filter: &str, values: impl rusqlite::Params) -> Result<Vec<Download>> {
+        let db = self.db();
+        let mut statement = db.prepare(&format!(
+            "SELECT w.body, d.entry, d.link, d.folder, d.state, d.error, d.done, d.total, d.bytes
+             FROM downloads d JOIN works w ON w.key = d.work WHERE {filter} ORDER BY d.rowid"
+        ))?;
+        let mut rows = statement.query(values)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let text = |ix| row.get::<_, String>(ix);
+            out.push(Download {
+                work: serde_json::from_str(&text(0)?)?,
+                entry: serde_json::from_str(&text(1)?)?,
+                link: serde_json::from_str(&text(2)?)?,
+                folder: text(3)?,
+                state: match text(4)?.as_str() {
+                    "done" => State::Done,
+                    "failed" => State::Failed,
+                    _ => State::Waiting,
+                },
+                error: row.get(5)?,
+                done: row.get::<_, i64>(6)? as u64,
+                total: row.get::<_, i64>(7)? as u64,
+                bytes: row.get::<_, i64>(8)? as u64,
+            });
+        }
+        Ok(out)
+    }
+
+    /// In the order they were asked for.
+    pub fn downloads(&self) -> Result<Vec<Download>> {
+        self.downloads_where("1", [])
+    }
+
+    pub fn downloads_of(&self, work: &str) -> Result<Vec<Download>> {
+        self.downloads_where("d.work = ?1", [work])
+    }
+
+    pub fn download(&self, work: &str, key: &str) -> Result<Option<Download>> {
+        Ok(self.downloads_where("d.work = ?1 AND d.key = ?2", [work, key])?.pop())
+    }
+
+    pub fn next_download(&self) -> Result<Option<Download>> {
+        Ok(self.downloads_where("d.state = 'waiting'", [])?.into_iter().next())
+    }
+
+    pub fn set_download(&self, work: &str, key: &str, state: State, error: Option<&str>) -> Result<()> {
+        let state = match state {
+            State::Waiting => "waiting",
+            State::Done => "done",
+            State::Failed => "failed",
+        };
+        self.db().execute(
+            "UPDATE downloads SET state = ?3, error = ?4 WHERE work = ?1 AND key = ?2",
+            params![work, key, state, error],
+        )?;
+        Ok(())
+    }
+
+    pub fn count_download(&self, work: &str, key: &str, done: u64, total: u64, bytes: u64) -> Result<()> {
+        self.db().execute(
+            "UPDATE downloads SET done = ?3, total = ?4, bytes = ?5 WHERE work = ?1 AND key = ?2",
+            params![work, key, done as i64, total as i64, bytes as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_download(&self, work: &str, key: &str) -> Result<()> {
+        self.db().execute("DELETE FROM downloads WHERE work = ?1 AND key = ?2", [work, key])?;
+        Ok(())
     }
 
     // Extensions

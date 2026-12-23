@@ -1,6 +1,6 @@
 //! What every screen shares: storage, network, the extension host.
 
-use crate::{host::Host, store::Store};
+use crate::{downloads::Queue, host::Host, store::Store};
 use anyhow::Result;
 use gpui::{App, Global};
 use std::{ops::Deref, path::PathBuf, sync::Arc, time::Duration};
@@ -12,6 +12,7 @@ pub struct Inner {
     pub store: Store,
     pub host: Host,
     pub http: ureq::Agent,
+    pub queue: Queue,
     pub data: PathBuf,
     pub art: PathBuf,
 }
@@ -41,6 +42,7 @@ impl Core {
             store: Store::open(&data.join("komado.db"))?,
             host: Host::new(data.join("host")),
             http,
+            queue: Queue::default(),
             data,
             art,
         })))

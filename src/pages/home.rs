@@ -183,7 +183,11 @@ impl Home {
         let (left, right) = gutters(window);
         let listing = self.kind.and_then(|kind| listings(kind).next());
         let browse = listing.map_or(Route::Tab(Tab::Browse), Route::Listing);
-        let mut places = vec![("Browse", "compass", browse), ("Extensions", "puzzle", Route::Tab(Tab::Extensions))];
+        let mut places = vec![
+            ("Browse", "compass", browse),
+            ("Downloads", "download", Route::Tab(Tab::Downloads)),
+            ("Extensions", "puzzle", Route::Tab(Tab::Extensions)),
+        ];
         if self.kind.is_none() {
             places.push(("Settings", "settings", Route::Tab(Tab::Settings)));
         }

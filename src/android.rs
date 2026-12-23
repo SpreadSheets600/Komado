@@ -1,6 +1,7 @@
 //! What only Android needs: the way in, and its own video player (Media3, in `android/`).
 
 use crate::core::Core;
+use crate::downloads;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::video::{Stream, Video, is_finished, preferred};
 use anyhow::{Result, anyhow};
@@ -88,9 +89,14 @@ async fn follow(
         tell(PLAYER, "prepare", &about.to_string()).ok();
 
         let mut stream: Option<(Stream, Vec<Video>, usize)> = None;
-        let mut opening = Some(Box::pin(open(core.clone(), work.clone(), entry.clone())));
+        let kept = downloads::video(&core, &work, entry);
+        if let Some(video) = &kept {
+            tell(PLAYER, "play", &json!(video).to_string()).ok();
+        }
+        let mut opening = kept.is_none().then(|| Box::pin(open(core.clone(), work.clone(), entry.clone())));
+        let mut done = false;
         // Until another episode is asked for.
-        loop {
+        let other = loop {
             let event = match opening.take() {
                 Some(task) => match futures::future::select(task, events.next()).await {
                     Either::Left((Ok((found, videos, at, video)), _)) => {
@@ -118,6 +124,7 @@ async fn follow(
                         total: duration,
                         done: is_finished(position, duration),
                     };
+                    done = progress.done;
                     if let Err(error) = core.store.set_progress(&work, &progress) {
                         log::error!("saving progress: {error}");
                     }
@@ -138,13 +145,17 @@ async fn follow(
                 },
                 Some(direction @ (Event::Next | Event::Previous)) => {
                     if let Some(other) = neighbour(&entries, ix, matches!(direction, Event::Next)) {
-                        ix = other;
-                        break;
+                        break Some(other);
                     }
                 }
-                Some(Event::Closed) | None => return,
+                Some(Event::Closed) | None => break None,
             }
+        };
+        if done {
+            downloads::finished(core.clone(), work.clone(), entries.clone(), ix);
         }
+        let Some(other) = other else { return };
+        ix = other;
     }
 }
 
@@ -160,6 +171,14 @@ async fn open(core: Core, work: Work, entry: Entry) -> Result<(Stream, Vec<Video
 pub fn notify(title: &str, body: &str) {
     if let Err(error) = tell(PHONE, "notify", &json!({ "title": title, "body": body }).to_string()) {
         log::warn!("a notification was not shown: {error}");
+    }
+}
+
+/// Keeps the app awake for a download, with a notification of what it is. None once all are done.
+pub fn downloading(now: Option<(&str, String)>) {
+    let text = now.map(|(title, label)| json!({ "title": title, "body": label }).to_string());
+    if let Err(error) = tell(PHONE, "downloading", &text.unwrap_or_default()) {
+        log::warn!("the system was not told of a download: {error}");
     }
 }
 

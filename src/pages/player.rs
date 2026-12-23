@@ -2,6 +2,7 @@
 
 use crate::app::{Back, Route, back, swap};
 use crate::core::Core;
+use crate::downloads;
 use crate::extensions::from_any;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::mpv::{Mpv, State, Track};
@@ -78,7 +79,12 @@ impl Player {
                 Err(error) => log::warn!("the screen may turn off: {error}"),
             }
         });
-        let closed = cx.on_release(|player, cx| player.save(cx));
+        let closed = cx.on_release(|player, cx| {
+            player.save(cx);
+            if is_finished(player.state.position, player.state.duration) {
+                downloads::finished(Core::get(cx), player.work.clone(), player.entries.clone(), player.ix);
+            }
+        });
         let key = entries[ix].key();
         let progress = core.store.progress(&work.key).unwrap_or_default();
         let mut player = Self {
@@ -123,6 +129,11 @@ impl Player {
 
     fn open(&mut self, cx: &mut Context<Self>) {
         let (core, work, entry) = (Core::get(cx), self.work.clone(), self.entry().clone());
+        if let Some(video) = downloads::video(&core, &work, &entry) {
+            self.opening = true;
+            self.error = None;
+            return self.load(video);
+        }
         self.fetch(cx, async move {
             let ask = async |work: &Work, entry: &Entry| {
                 let stream = Stream::open(core.clone(), work, entry).await?;

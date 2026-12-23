@@ -8,8 +8,8 @@ use crate::overlay::Overlay;
 #[cfg(not(target_os = "android"))]
 use crate::pages::player::Player;
 use crate::pages::{
-    activity::Activity, browse::Browse, extensions::Extensions, home::Home, library::Library, reader::Reader,
-    settings::Settings, title::TitlePage,
+    activity::Activity, browse::Browse, downloads::Downloads, extensions::Extensions, home::Home, library::Library,
+    reader::Reader, settings::Settings, title::TitlePage,
 };
 use crate::theme::{DISPLAY, SANS, Theme, VERMILION, palette};
 use crate::ui::{SIDEBAR, compact, icon, pressable, scrim};
@@ -57,6 +57,7 @@ pub enum Tab {
     Library,
     /// New episodes and chapters, and what was opened when.
     Activity,
+    Downloads,
     /// Search, and everything a source or a listing has.
     Browse,
     Extensions,
@@ -73,6 +74,7 @@ const TABS: [Place; 4] = [
     (Tab::Library, "Library", "library"),
 ];
 const ACTIVITY: Place = (Tab::Activity, "Activity", "history");
+const DOWNLOADS: Place = (Tab::Downloads, "Downloads", "download");
 const EXTENSIONS: Place = (Tab::Extensions, "Extensions", "puzzle");
 const SETTINGS: Place = (Tab::Settings, "Settings", "settings");
 
@@ -159,6 +161,7 @@ pub struct Root {
     browse: Entity<Browse>,
     library: Entity<Library>,
     activity: Entity<Activity>,
+    downloads: Entity<Downloads>,
     extensions: Entity<Extensions>,
     settings: Entity<Settings>,
     overlay: Entity<Overlay>,
@@ -191,6 +194,7 @@ impl Root {
             browse: cx.new(|cx| Browse::new(window, cx)),
             library: cx.new(Library::new),
             activity: cx.new(|_| Activity::new()),
+            downloads: cx.new(|_| Downloads::new()),
             extensions: cx.new(|cx| Extensions::new(window, cx)),
             settings: cx.new(Settings::new),
             overlay,
@@ -265,6 +269,7 @@ impl Root {
                 Tab::Browse => self.browse.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Library => self.library.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Activity => self.activity.update(cx, |page, cx| page.refresh(cx)),
+                Tab::Downloads => self.downloads.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Extensions => self.extensions.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Settings => {}
             },
@@ -312,6 +317,7 @@ impl Root {
                     Tab::Browse => self.browse.clone().into_any_element(),
                     Tab::Library => self.library.clone().into_any_element(),
                     Tab::Activity => self.activity.clone().into_any_element(),
+                    Tab::Downloads => self.downloads.clone().into_any_element(),
                     Tab::Extensions => self.extensions.clone().into_any_element(),
                     Tab::Settings => self.settings.clone().into_any_element(),
                 };
@@ -409,6 +415,7 @@ impl Root {
             .child(search)
             .children(TABS.map(|place| self.place(place, cx)))
             .child(self.place(ACTIVITY, cx))
+            .child(self.place(DOWNLOADS, cx))
             .child(div().h(px(1.)).mx(px(8.)).my(px(12.)).bg(colors.line))
             .child(self.place(EXTENSIONS, cx))
             .child(div().flex_1())
@@ -514,6 +521,7 @@ fn first_screen(name: &str, cx: &App) -> Option<Route> {
         "browse" => Tab::Browse,
         "library" => Tab::Library,
         "activity" => Tab::Activity,
+        "downloads" => Tab::Downloads,
         "extensions" => Tab::Extensions,
         "settings" => Tab::Settings,
         _ => {

@@ -1,4 +1,6 @@
 use crate::core::Core;
+use crate::downloads;
+use crate::overlay::say;
 use crate::theme::palette;
 use crate::ui::*;
 use crate::updates::EVERY;
@@ -61,6 +63,57 @@ fn setting(
         )))
 }
 
+/// Where downloads go.
+fn folder(cx: &mut Context<Settings>) -> Div {
+    let colors = palette(cx);
+    let now = downloads::root(&Core::get(cx)).display().to_string();
+    let choose = cx.listener(|_, _, _, cx| {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Download here".into()),
+        });
+        cx.spawn(async move |page, cx| {
+            let saved = match chosen.await {
+                Ok(Ok(Some(paths))) => {
+                    let Some(path) = paths.first() else { return };
+                    let core = cx.update(|cx| Core::get(cx));
+                    core.store.set_setting("downloads.folder", &path.to_string_lossy())
+                }
+                Ok(Err(error)) => Err(error),
+                _ => return,
+            };
+            page.update(cx, |_, cx| {
+                if let Err(error) = saved {
+                    say(format!("The folder was not changed. {error}"), cx);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    });
+    panel(cx)
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(4.))
+        .child(heading("Downloads folder", cx).text_size(px(17.)))
+        .child(
+            div()
+                .text_size(px(14.))
+                .line_height(px(21.))
+                .text_color(colors.muted)
+                .child(format!("{now}. What is downloaded already stays where it is.")),
+        )
+        .child(
+            div()
+                .pt(px(12.))
+                .child(button("folder", "Choose a folder", Some("folder-open"), Tone::Quiet, cx).on_click(choose)),
+        )
+}
+
 impl Render for Settings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = palette(cx);
@@ -119,6 +172,31 @@ impl Render for Settings {
                         "1",
                         cx,
                     ))
+                    .child(setting(
+                        "downloads.new",
+                        "Download what is new",
+                        "New episodes and chapters of the titles in your library, as they are found.",
+                        &[("0", "Off"), ("1", "On")],
+                        "0",
+                        cx,
+                    ))
+                    .child(setting(
+                        "downloads.ahead",
+                        "Download ahead",
+                        "Once you finish one, the next ones are downloaded.",
+                        &[("0", "Off"), ("1", "Next one"), ("2", "Next 2"), ("3", "Next 3"), ("5", "Next 5")],
+                        "0",
+                        cx,
+                    ))
+                    .child(setting(
+                        "downloads.clear",
+                        "Remove downloads you finished",
+                        "Makes room as soon as you leave a finished episode or chapter.",
+                        &[("0", "Off"), ("1", "On")],
+                        "0",
+                        cx,
+                    ))
+                    .when(cfg!(not(target_os = "android")), |el| el.child(folder(cx)))
                     .child(setting(
                         "incognito",
                         "Incognito",
