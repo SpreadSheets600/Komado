@@ -13,7 +13,9 @@ its own colour.
 - Reads manga page by page or as one long strip, and remembers where you were.
 - Plays anime with mpv on computers and Media3 on Android: servers, qualities, subtitles, speed,
   skipping openings where the source marks them.
-- Uses the extensions people already have: Mihon's for manga and Aniyomi's for anime.
+- Uses the extensions people already have: Mihon's for manga, Aniyomi's for anime and Mangayomi's
+  JavaScript ones for both. Not those written in Dart, nor scripts that need Mangayomi's own web view
+  or video extractors.
 - Works with a keyboard, a mouse or a thumb, from 360 pixels wide.
 
 **Komado comes without sources and names none.** Open *Extensions*, paste the link of a repository

@@ -7,5 +7,6 @@ plugins {
 
 dependencies {
     api(project(":api"))
+    implementation(libs.quickjs.jvm)
     testImplementation(libs.junit)
 }

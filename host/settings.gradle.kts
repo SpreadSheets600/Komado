@@ -23,12 +23,6 @@ dependencyResolutionManagement {
     repositories {
         mavenCentral()
         google()
-        // Only for QuickJS on Android (the fork Mihon uses).
-        maven("https://jitpack.io") {
-            content {
-                includeGroup("com.github.zhanghai.quickjs-java")
-            }
-        }
         // JetBrains' JCEF (the web view extensions open on computers, as in
         // Suwayomi); its native part comes with JetBrains Runtime, downloaded
         // on first use.

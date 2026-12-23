@@ -44,7 +44,7 @@ import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.withContext
 
 // What one extension holds: Mihon sources (comics), Aniyomi sources
-// (anime, CloudStream's too) or music sources (Echo).
+// (anime, CloudStream's too), either from a Mangayomi script, or music sources (Echo).
 class LoadedExtension(
     val sources: List<Source> = emptyList(),
     val anime: List<AnimeSource> = emptyList(),
@@ -140,7 +140,10 @@ class ExtensionHost(
         val lock = locks.getOrPut(pkg) { Mutex() }
         return lock.withLock {
             loaded[pkg] ?: eu.kanade.tachiyomi.network.NetworkUse
-                .during(pkg) { loader.load(pkg, params.string("apk"), params.optString("signer")) }
+                .during(pkg) {
+                    val path = params.string("apk")
+                    if (path.endsWith(".js")) Mangayomi.load(File(path)) else loader.load(pkg, path, params.optString("signer"))
+                }
                 .let { it.sources.associateBy { s -> s.id } + it.anime.associateBy { s -> s.id } + it.music.associateBy { s -> s.id } }
                 .also {
                     loaded[pkg] = it

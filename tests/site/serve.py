@@ -41,7 +41,21 @@ def numbered(kind: str, name: str) -> list[dict]:
     ]
 
 
+def web_page(path: str):
+    """The site as people see it, for host scripts that read HTML (tests/site/mangayomi.js)."""
+    kind, _, rest = path.removeprefix("/web/").partition("/")
+    item, entries = (ANIME, "Episode") if kind == "anime" else (SERIES, "Chapter")
+    if rest == "search":
+        return f"""<ul class="found"><li><a href="{item["url"]}"><img data-src="{item["cover"]}" src="/blank.png">
+            <b>{item["title"]}</b></a></li></ul>"""
+    return f"<h1>{item['title']}</h1><p class=about>{item['description']}</p><ol>" + "".join(
+        f'<li><a href="{row["url"]}">{row["name"]}</a></li>' for row in numbered(entries.lower(), entries)
+    )
+
+
 def answer(path: str):
+    if path.startswith("/web/"):
+        return web_page(path)
     if path in ("/popular", "/search"):
         return {"items": [SERIES], "next": "false"}
     if path in ("/anime/popular", "/anime/search"):
@@ -110,7 +124,13 @@ class Site(BaseHTTPRequestHandler):
         if path.startswith("/img/"):
             return self.reply(picture(Path(path).name), "image/png")
         found = answer(path)
+        if isinstance(found, str):
+            return self.reply(found.encode(), "text/html; charset=utf-8")
         return self.reply(json.dumps(found).encode(), "application/json") if found else self.send_error(404)
+
+    def do_POST(self):
+        form = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        return self.do_GET() if form == "q=Fixture%20%26%20co" else self.send_error(400)
 
     def reply(self, body: bytes, kind: str):
         self.send_response(200)

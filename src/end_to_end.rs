@@ -6,7 +6,7 @@
 
 use crate::art::{ArtKey, Fit, Origin, load};
 use crate::core::Core;
-use crate::extensions::{Item, Items, Package, find, install, sources};
+use crate::extensions::{Installed, Item, Items, Package, entries, find, install, sources, uninstall};
 use crate::model::{Entry, Kind, Progress, Work};
 use crate::video::Stream;
 use futures::executor::block_on;
@@ -30,7 +30,45 @@ fn package(root: &Path, folder: &str, apk: &str, pkg: &str, kind: Kind, core: &C
         icon: String::new(),
         kind,
         signer: Some(std::fs::read_to_string(folder.join("signer.txt")).unwrap()),
+        script: None,
     }
+}
+
+/// tests/site/mangayomi.js, saved as a download would have been.
+fn script(kind: Kind, core: &Core) -> Package {
+    let entry = json!({
+        "name": "Script", "id": 7, "lang": "en", "baseUrl": "http://fixture.test:8799",
+        "isManga": kind == Kind::Manga, "itemType": if kind == Kind::Manga { 0 } else { 1 },
+    });
+    let pkg = format!("mangayomi.{}", kind.unit());
+    let code = include_str!("../tests/site/mangayomi.js");
+    std::fs::write(core.data.join(format!("extensions/{pkg}-1.js")), format!("//{entry}\n{code}")).unwrap();
+    Package {
+        pkg,
+        name: "Script".into(),
+        version: "1.0".into(),
+        code: 1,
+        lang: "en".into(),
+        adult: false,
+        apk: String::new(),
+        icon: String::new(),
+        kind,
+        signer: None,
+        script: Some(entry),
+    }
+}
+
+/// A title found through a Mangayomi script, with its third chapter or episode.
+async fn through_script(core: &Core, kind: Kind, title: &str) -> (Installed, Work, Entry) {
+    let extension = install(core.clone(), script(kind, core)).await.unwrap();
+    let source = extension.sources[0].clone();
+    let wanted = Work { title: title.into(), kind, ..Work::unknown("al:2".into(), 2) };
+    let (score, link) = find(core, &wanted, &extension, &source).await.unwrap().expect("the title is found");
+    assert!(score > 0.95);
+    let found = entries(core, kind, &link).await.unwrap();
+    assert_eq!((found.len(), found[0].number), (12, 12.), "the number comes from the name");
+    let entry = found.into_iter().find(|entry| entry.number == 3.).unwrap();
+    (extension, Work { link: Some(link), ..wanted }, entry)
 }
 
 /// Searches for a title as its page does, and saves it half finished.
@@ -90,5 +128,28 @@ fn extensions_give_pages_and_video() {
         let video = stream.resolve(videos.iter().find(|v| v.title == "Alpha 720p").unwrap()).await.unwrap();
         assert!(video.url.ends_with("/video/index.m3u8"), "{}", video.url);
         assert!(video.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("referer")), "{:?}", video.headers);
+
+        let (extension, work, chapter) = through_script(&core, Kind::Manga, "Fixture One").await;
+        let source = work.link.unwrap().source;
+        let params = json!({ "url": chapter.url, "name": chapter.name });
+        let pages: Vec<Value> = core.host.source(&extension, &source, "pages", params).await.unwrap();
+        assert_eq!(pages.len(), 8);
+        let origin = Origin::Source {
+            pkg: extension.package.pkg.clone().into(),
+            source: source.into(),
+            page: pages[1].clone(),
+            cover: false,
+        };
+        let page = load(core.clone(), ArtKey { origin, fit: Fit::Page }).await.unwrap();
+        assert_eq!((page.width, page.height), (600, 980));
+        uninstall(core.clone(), extension).await.unwrap();
+
+        let (extension, work, episode) = through_script(&core, Kind::Anime, "Fixture Anime").await;
+        let stream = Stream::open(core.clone(), &work, &episode).await.unwrap();
+        let (_, videos) = stream.first().await.unwrap();
+        assert_eq!(videos[0].title, "720p", "a setting's own default is used");
+        let video = stream.resolve(&videos[0]).await.unwrap();
+        assert!(video.url.ends_with("/video/index.m3u8"), "{}", video.url);
+        uninstall(core.clone(), extension).await.unwrap();
     });
 }

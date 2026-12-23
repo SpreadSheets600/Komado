@@ -44,5 +44,5 @@ release, GPLv2 with the Classpath Exception) is downloaded from JetBrains
 the first time a source needs it, not shipped. On
 Android, inside the APK: Kotlin, kotlinx.coroutines, kotlinx.serialization,
 OkHttp, Okio, Brotli, Jsoup, RxJava, Injekt, NanoHTTPD (BSD-3-Clause), AndroidX Preference and
-QuickJS (zhanghai's quickjs-java). Their licences are listed in the app's
+quickjs-kt (Apache-2.0, with QuickJS, MIT). Their licences are listed in the app's
 licences screen.

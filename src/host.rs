@@ -1,4 +1,4 @@
-//! Talks to the extension host (`host/`), which runs Mihon and Aniyomi extensions.
+//! Talks to the extension host (`host/`), which runs the extensions.
 //!
 //! One JSON object per line, answered in any order. On desktop the host is a child process with
 //! its own Java runtime; on Android it lives in this process and is called over JNI.
