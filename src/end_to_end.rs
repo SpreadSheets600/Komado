@@ -229,6 +229,16 @@ fn extensions_give_pages_and_video() {
         };
         let page = load(core.clone(), ArtKey { origin, fit: Fit::Page }).await.unwrap();
         assert_eq!((page.width, page.height), (600, 980));
+        // The host going down is not noticed, neither between questions nor during one.
+        core.host.crash();
+        let again = entries(&core, Kind::Manga, &link).await.unwrap();
+        assert_eq!(again.len(), 12);
+        let (during, ()) = futures::join!(entries(&core, Kind::Manga, &link), async { core.host.crash() });
+        assert_eq!(during.unwrap().len(), 12);
+        // Nor does a question stay behind once nobody asks it.
+        drop(futures::poll!(Box::pin(entries(&core, Kind::Manga, &link))));
+        assert_eq!(core.host.waiting(), 0);
+
         // For the pictures: a title with two sources.
         core.store.save_link(&saved, &link).unwrap();
 

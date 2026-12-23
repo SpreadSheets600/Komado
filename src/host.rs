@@ -59,18 +59,25 @@ impl Host {
     }
 
     pub async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
+        let answer = match self.ask(method, &params).await? {
+            Some(answer) => answer,
+            // It stopped, and a new one is started. Twice for the same question is no accident.
+            None => self.ask(method, &params).await?.context("The extension host stopped.")?,
+        };
+        serde_json::from_value(answer?).context("The extension host sent an answer Komado could not read.")
+    }
+
+    /// None if the host stopped before it answered.
+    async fn ask(&self, method: &str, params: &Value) -> Result<Option<Result<Value>>> {
         let id = self.0.next.fetch_add(1, Ordering::Relaxed);
+        // Dropped after the channel, for `send` to see that nobody listens.
+        let _call = Call { inner: self.0.clone(), id };
         let (tx, rx) = oneshot::channel();
-        self.0.waiting.lock().unwrap().insert(id, tx);
         let line = json!({ "id": id, "method": method, "params": params }).to_string();
         let inner = self.0.clone();
         // Starting the host and writing to its pipe both block.
-        if let Err(error) = blocking::unblock(move || inner.send(&line)).await {
-            self.0.waiting.lock().unwrap().remove(&id);
-            return Err(error);
-        }
-        let result = rx.await.context("The extension host stopped.")??;
-        serde_json::from_value(result).context("The extension host sent an answer Komado could not read.")
+        blocking::unblock(move || inner.send(id, tx, &line)).await?;
+        Ok(rx.await.ok())
     }
 
     /// The check an error is about, if it is about one.
@@ -94,18 +101,52 @@ impl Host {
     }
 }
 
+/// A question on its way. When nobody waits for the answer any more, the host need not find it.
+struct Call {
+    inner: Arc<Inner>,
+    id: u64,
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        if self.inner.waiting.lock().unwrap().remove(&self.id).is_none() {
+            return;
+        }
+        let (inner, id) = (self.inner.clone(), self.id);
+        let cancel = move || {
+            let line = json!({ "id": 0, "method": "cancel", "params": { "id": id } }).to_string();
+            if let Some(link) = inner.link.lock().unwrap().as_mut() {
+                link.write(&line).ok();
+            }
+        };
+        blocking::unblock(cancel).detach();
+    }
+}
+
 impl Inner {
-    fn send(self: &Arc<Self>, line: &str) -> Result<()> {
+    fn send(self: &Arc<Self>, id: u64, answer: oneshot::Sender<Result<Value>>, line: &str) -> Result<()> {
         let mut link = self.link.lock().unwrap();
-        if link.is_none() {
-            *link = Some(Link::start(self)?);
+        let running = match link.as_mut() {
+            Some(running) => running,
+            None => link.insert(Link::start(self)?),
+        };
+        {
+            let mut waiting = self.waiting.lock().unwrap();
+            if answer.is_canceled() {
+                return Ok(());
+            }
+            waiting.insert(id, answer);
         }
-        let sent = link.as_mut().unwrap().write(line);
-        if sent.is_err() {
-            // The next call starts a new one.
-            *link = None;
+        if running.write(line).is_err() {
+            self.stopped(&mut link);
         }
-        sent
+        Ok(())
+    }
+
+    /// Wakes everyone who waits for it. The next question starts a new one.
+    fn stopped(&self, link: &mut Option<Link>) {
+        *link = None;
+        self.waiting.lock().unwrap().clear();
     }
 
     /// One line from the host: an answer, or a question of its own.
@@ -138,11 +179,6 @@ impl Inner {
         };
         waiting.send(result).ok();
         None
-    }
-
-    fn fail_all(&self) {
-        // Dropping the senders wakes every caller with an error.
-        self.waiting.lock().unwrap().clear();
     }
 }
 
@@ -193,7 +229,7 @@ impl Link {
                 log::debug!(target: "host", "{line}");
             }
         });
-        let weak = Arc::downgrade(inner);
+        let (weak, process) = (Arc::downgrade(inner), child.id());
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 let Some(inner) = weak.upgrade() else { return };
@@ -203,8 +239,12 @@ impl Link {
                     link.write(&answer).ok();
                 }
             }
-            if let Some(inner) = weak.upgrade() {
-                inner.fail_all();
+            let Some(inner) = weak.upgrade() else { return };
+            let mut link = inner.link.lock().unwrap();
+            // Another may be running by now.
+            if link.as_ref().is_some_and(|link| link.child.id() == process) {
+                log::warn!("the extension host stopped");
+                inner.stopped(&mut link);
             }
         });
         Ok(Self { child, stdin })
@@ -321,6 +361,18 @@ pub extern "system" fn Java_com_mediumdev_scancore_host_android_Bridge_reply<'a>
             link.write(&answer).ok();
         }
     });
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+impl Host {
+    /// As when the system runs out of memory.
+    pub fn crash(&self) {
+        self.0.link.lock().unwrap().as_mut().expect("it runs").child.kill().unwrap();
+    }
+
+    pub fn waiting(&self) -> usize {
+        self.0.waiting.lock().unwrap().len()
+    }
 }
 
 #[cfg(test)]
