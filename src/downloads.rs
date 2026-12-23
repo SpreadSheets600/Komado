@@ -417,7 +417,7 @@ async fn fetch_video(core: &Core, work: &Work, entry: &Entry, folder: &Path, met
 fn save_video(core: &Core, video: Video, folder: &Path, meter: &Meter) -> Result<()> {
     let web = Web { core, headers: &video.headers };
     let name = web.media(&video.url, folder, "video", meter)?;
-    let mut sides = |sides: &[Side], kind: &str| -> Vec<Side> {
+    let sides = |sides: &[Side], kind: &str| -> Vec<Side> {
         let save = |(ix, side): (usize, &Side)| {
             let name = format!("{kind}{ix}");
             let saved = if kind == "audio" {

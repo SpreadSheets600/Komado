@@ -178,29 +178,36 @@ impl Home {
         }
     }
 
-    /// Ways off the page that the bar of a phone has no room for.
+    /// The name, and ways off the page that the bar of a phone has no room for.
     fn shortcuts(&self, window: &Window, cx: &App) -> Div {
+        let colors = palette(cx);
         let (left, right) = gutters(window);
         let listing = self.kind.and_then(|kind| listings(kind).next());
         let browse = listing.map_or(Route::Tab(Tab::Browse), Route::Listing);
-        let mut places = vec![
+        let places = [
             ("Browse", "compass", browse),
+            ("Activity", "history", Route::Tab(Tab::Activity)),
             ("Downloads", "download", Route::Tab(Tab::Downloads)),
             ("Extensions", "puzzle", Route::Tab(Tab::Extensions)),
+            ("Settings", "settings", Route::Tab(Tab::Settings)),
         ];
-        if self.kind.is_none() {
-            places.push(("Settings", "settings", Route::Tab(Tab::Settings)));
-        }
-        let colors = palette(cx);
-        div().absolute().top(safe_top(window) + px(12.)).left(left).right(right).flex().gap(px(8.)).children(
-            places.into_iter().map(|(label, name, route)| {
-                chip(label, label, false, cx)
-                    .bg(colors.bg.opacity(0.8))
-                    .flex_row_reverse()
-                    .child(icon(name, 16., colors.text))
-                    .on_click(move |_, window, cx| go(route.clone(), window, cx))
-            }),
-        )
+        let name = self.kind.map_or("Komado", |kind| kind.shelf());
+        div()
+            .absolute()
+            .top(safe_top(window) + px(10.))
+            .left(left)
+            .right(right)
+            .flex()
+            .items_center()
+            .child(div().font_family(DISPLAY).font_weight(FontWeight::BOLD).text_size(px(21.)).child(name))
+            .child(div().flex_1())
+            .child(div().flex().mr(px(-8.)).rounded_full().bg(colors.bg.opacity(0.55)).children(
+                places.into_iter().map(|(label, name, route)| {
+                    icon_button(label, name, label, cx)
+                        .w(px(42.))
+                        .on_click(move |_, window, cx| go(route.clone(), window, cx))
+                }),
+            ))
     }
 
     fn hero(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

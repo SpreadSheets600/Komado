@@ -22,7 +22,7 @@ enum Row {
     Top,
     Heading(&'static str),
     Coming(Box<Download>),
-    Kept(Kept),
+    Kept(Box<Kept>),
     Bottom,
 }
 
@@ -59,7 +59,7 @@ impl Downloads {
         }
         if !kept.is_empty() {
             rows.push(Row::Heading("On this device"));
-            rows.extend(kept.into_iter().map(Row::Kept));
+            rows.extend(kept.into_iter().map(|kept| Row::Kept(Box::new(kept))));
         }
         rows.push(Row::Bottom);
         // The same rows with other numbers keep their place.
@@ -76,7 +76,7 @@ impl Downloads {
             Row::Top => self.top(window, cx),
             Row::Heading(name) => heading(name, cx).pt(px(24.)).pb(px(8.)),
             Row::Coming(download) => coming(ix, *download, window, cx),
-            Row::Kept(kept) => on_device(ix, kept, window, cx),
+            Row::Kept(kept) => on_device(ix, *kept, window, cx),
             Row::Bottom => {
                 let empty = self.rows.len() == 2;
                 let text = "Use the arrow beside a chapter or an episode, and it can be read or watched without a \
