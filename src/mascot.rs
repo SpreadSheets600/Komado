@@ -1,6 +1,7 @@
 //! The cat at the keyboard: it plays while something loads, sleeps where there is nothing, and
 //! looks up when something went wrong. `assets/mascot/draw.py` draws it, in squares.
 
+use crate::waves;
 use gpui::{prelude::*, *};
 use image::{Frame, ImageFormat, RgbaImage, imageops::crop_imm};
 use smallvec::smallvec;
