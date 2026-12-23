@@ -17,6 +17,7 @@ use url::Url;
 pub const USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36";
 
+const ISSUERS: &str = "http://ye.i.lencr.org/ http://yr.i.lencr.org/";
 const UNUSED: Duration = Duration::from_secs(90);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -210,6 +211,8 @@ impl Link {
             .args(["-XX:+UnlockDiagnosticVMOptions", "-XX:-BytecodeVerificationRemote"])
             .args(["-Xms16m", "-Xmx512m", "-XX:MinHeapFreeRatio=10", "-XX:MaxHeapFreeRatio=25"])
             .args(["-Xss2m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Dfile.encoding=UTF-8"])
+            .arg("-Dcom.sun.security.enableAIAcaIssuers=true")
+            .arg(format!("-Dcom.sun.security.allowedAIALocations={ISSUERS}"))
             .args(std::env::var("KOMADO_JAVA_OPTS").iter().flat_map(|opts| opts.split_whitespace()))
             .arg("-cp")
             .arg(runtime.join("lib").join("host").join("*"))
