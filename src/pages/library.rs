@@ -5,7 +5,7 @@ use crate::input::{FieldEvent, TextField};
 use crate::mascot::Pose;
 use crate::model::{Entry, Kind, Work};
 use crate::overlay::{Ask, Item, form, menu, say};
-use crate::pages::{browse::field, home::work_card};
+use crate::pages::{browse::field, entry::edit, home::work_card};
 use crate::store::Saved;
 use crate::theme::palette;
 use crate::trackers;
@@ -302,34 +302,6 @@ fn new_category(work: Option<Work>, window: &Window, cx: &mut App) {
     });
 }
 
-/// Which lists a title is in.
-pub fn lists_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
-    menu("In these lists", at, window, cx, move |cx| {
-        let store = &Core::get(cx).store;
-        let own = store.categories_of(&work.key).unwrap_or_default();
-        let mut items: Vec<_> = store
-            .categories()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(id, name)| {
-                let (on, work) = (own.contains(&id), work.clone());
-                Item::toggle(name, on, move |_, cx| {
-                    let store = &Core::get(cx).store;
-                    // A list is part of the library.
-                    if !on && !store.in_library(&work.key).unwrap_or_default() {
-                        store.set_in_library(&work, true).ok();
-                    }
-                    store.set_category(&work.key, id, !on).ok();
-                    refresh(cx);
-                })
-            })
-            .collect();
-        let work = work.clone();
-        items.push(Item::new("New list", "plus", move |window, cx| new_category(Some(work.clone()), window, cx)));
-        items
-    });
-}
-
 /// What can be done with a title from its card.
 pub fn work_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
     menu(work.title.clone(), at, window, cx, move |cx| {
@@ -347,11 +319,11 @@ pub fn work_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
         let own = work.clone();
         items.push(Item::new(label, name, move |_, cx| {
             Core::get(cx).store.set_in_library(&own, !saved).ok();
-            anilist_sync::soon();
+            anilist_sync::shortly();
             refresh(cx);
         }));
         let own = work.clone();
-        items.push(Item::new("Lists", "tag", move |window, cx| lists_menu(own.clone(), at, window, cx)));
+        items.push(Item::new("Edit", "pencil", move |window, cx| edit(own.clone(), window, cx)));
         if !entries.is_empty() {
             for (label, name, done) in
                 [("Mark all as finished", "check-check", true), ("Mark all as not finished", "rotate-ccw", false)]

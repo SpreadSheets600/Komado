@@ -2,6 +2,7 @@ pub mod activity;
 pub mod browse;
 pub mod calendar;
 pub mod downloads;
+pub mod entry;
 pub mod extensions;
 pub mod home;
 pub mod keeping;

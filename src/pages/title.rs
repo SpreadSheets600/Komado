@@ -11,10 +11,9 @@ use crate::model::{Entry, Kind, Link, Progress, Work, resume_index, story_order}
 use crate::overlay::{Item as MenuItem, menu, say};
 use crate::pages::{
     browse::field,
+    entry::edit,
     home::{save_button, works},
-    library::lists_menu,
     source::check_button,
-    tracking::tracking_menu,
 };
 use crate::pixel::{self, stepped};
 use crate::store::now;
@@ -490,7 +489,7 @@ impl TitlePage {
             Ok(()) => self.saved = !self.saved,
             Err(error) => log::error!("saving {}: {error}", self.work.title),
         }
-        anilist_sync::soon();
+        anilist_sync::shortly();
         cx.notify();
     }
 
@@ -906,16 +905,9 @@ impl TitlePage {
             save_button(self.saved, cx)
         };
         let save = save.on_click(cx.listener(|page, _, _, cx| page.toggle_saved(cx)));
-        let lists = filled_icon_button("lists", "tag", "Lists it is in", colors.raised, cx).on_click(cx.listener(
-            |page, event: &ClickEvent, window, cx| lists_menu(page.work.clone(), event.position(), window, cx),
-        ));
-        let tracking = (!trackers::connected(&Core::get(cx), self.work.kind).is_empty()).then(|| {
-            filled_icon_button("tracking", "flag", "Where it is on other sites", colors.raised, cx).on_click(
-                cx.listener(|page, event: &ClickEvent, window, cx| {
-                    tracking_menu(page.work.clone(), event.position(), window, cx)
-                }),
-            )
-        });
+        let edit = button("edit", "Edit", Some("pencil"), Tone::Quiet, cx)
+            .aria_label("Edit where you are with it")
+            .on_click(cx.listener(|page, _, window, cx| edit(page.work.clone(), window, cx)));
         let whole = self.whole_blurb;
         let blurb = self.work.blurb.clone().filter(|blurb| !blurb.is_empty()).map(|blurb| {
             pressable(div().id("blurb"), if whole { "Show less" } else { "Show all of it" }, cx)
@@ -961,17 +953,7 @@ impl TitlePage {
             .children(
                 self.work.credit.clone().map(|name| div().text_size(px(14.)).text_color(colors.muted).child(name)),
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(12.))
-                    .py(px(4.))
-                    .children(start)
-                    .child(save)
-                    .child(lists)
-                    .children(tracking),
-            )
+            .child(div().flex().flex_wrap().gap(px(12.)).py(px(4.)).children(start).child(save).child(edit))
             .children(blurb)
             .when(!self.work.genres.is_empty(), |el| {
                 el.child(

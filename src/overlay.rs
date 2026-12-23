@@ -61,6 +61,8 @@ struct Form {
 enum Layer {
     Menu(Menu),
     Form(Form),
+    /// A view of its own, in the middle of a window and along the bottom of a phone.
+    Dialog(AnyView),
 }
 
 pub struct Overlay {
@@ -83,6 +85,18 @@ pub fn menu(
 ) {
     let layer = Layer::Menu(Menu { title: title.into(), at, items: Rc::new(items) });
     app::with_overlay(window, cx, move |overlay, window, cx| overlay.open(layer, window, cx));
+}
+
+/// Opens a view over the page.
+pub fn dialog(view: impl Into<AnyView>, window: &Window, cx: &mut App) {
+    let layer = Layer::Dialog(view.into());
+    app::with_overlay(window, cx, move |overlay, window, cx| overlay.open(layer, window, cx));
+}
+
+pub fn close(window: &Window, cx: &mut App) {
+    app::with_overlay(window, cx, |overlay, window, cx| {
+        overlay.close(window, cx);
+    });
 }
 
 /// A box to type into: its placeholder, what it starts with, and whether to hide it.
@@ -285,6 +299,7 @@ impl Render for Overlay {
             let (body, sheet) = match layer {
                 Layer::Menu(menu) => (self.menu(menu, narrow, cx), narrow),
                 Layer::Form(form) => (self.form(form, cx), false),
+                Layer::Dialog(view) => (div().flex().flex_col().min_h_0().child(view.clone()), narrow),
             };
             let room = window.viewport_size().height;
             let shade = div()
@@ -292,7 +307,7 @@ impl Render for Overlay {
                 .absolute()
                 .inset_0()
                 .occlude()
-                .when(sheet || matches!(layer, Layer::Form(_)), |el| el.bg(black().opacity(0.55)))
+                .when(sheet || !matches!(layer, Layer::Menu(_)), |el| el.bg(black().opacity(0.55)))
                 .on_click(cx.listener(|overlay, _, window, cx| {
                     overlay.close(window, cx);
                 }))
@@ -305,6 +320,18 @@ impl Render for Overlay {
                 })
             };
             let placed = match layer {
+                Layer::Dialog(_) => div()
+                    .absolute()
+                    .inset_0()
+                    .pt(insets.top)
+                    .flex()
+                    .justify_center()
+                    .map(|el| if sheet { el.items_end() } else { el.items_center().p(px(24.)) })
+                    .child(moved(
+                        surface(body).w_full().max_w(px(760.)).max_h(room * 0.92),
+                        if sheet { 40. } else { -10. },
+                    ))
+                    .into_any_element(),
                 Layer::Menu(_) if sheet => div()
                     .absolute()
                     .left_0()

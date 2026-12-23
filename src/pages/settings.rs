@@ -100,7 +100,7 @@ fn about(title: &'static str, text: &'static str, cx: &App) -> Div {
         .flex()
         .flex_col()
         .gap(px(4.))
-        .child(heading(title, cx).text_size(px(17.)))
+        .child(heading(title, cx).text_size(px(25.)))
         .child(div().text_size(px(14.)).line_height(px(21.)).text_color(palette(cx).muted).child(text))
 }
 
@@ -330,7 +330,7 @@ fn folder(cx: &mut Context<Settings>) -> Div {
         .flex_col()
         .items_start()
         .gap(px(4.))
-        .child(heading("Downloads folder", cx).text_size(px(17.)))
+        .child(heading("Downloads folder", cx).text_size(px(25.)))
         .child(
             div()
                 .text_size(px(14.))

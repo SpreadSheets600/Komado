@@ -96,10 +96,10 @@ pub fn accounts(cx: &mut Context<Settings>) -> Div {
         .flex()
         .flex_col()
         .gap(px(4.))
-        .child(heading("Accounts", cx).text_size(px(17.)))
+        .child(heading("Accounts", cx))
         .child(
             div().pb(px(8.)).text_size(px(14.)).line_height(px(21.)).text_color(colors.muted).child(
-                "What you finish in Komado is marked on these sites too. Each title has its own page for them, behind the flag beside its lists.",
+                "What you finish in Komado is marked on these sites too. Edit on a title's page changes all of them at once.",
             ),
         )
         .children(rows)
@@ -146,7 +146,7 @@ fn manage(service: Service, at: Point<Pixels>, window: &Window, cx: &mut App) {
 fn welcome(service: Service) -> impl FnOnce(Account, &mut App) {
     move |account, cx| {
         if service == Service::AniList {
-            anilist_sync::soon();
+            anilist_sync::shortly();
         }
         say(format!("Connected to {} as {}.", service.name(), account.name), cx)
     }
@@ -323,54 +323,7 @@ fn service_menu(work: Work, service: Service, at: Point<Pixels>, window: &Window
                 look(work.clone(), service, cx);
             })];
         }
-        let mark = track.mark.clone();
-        let mut items = Vec::new();
-        for status in Status::ALL {
-            let own = mark.as_ref().is_some_and(|mark| mark.status == status);
-            let (work, track, now) = (work.clone(), track.clone(), mark.clone().unwrap_or_default());
-            items.push(Item::toggle(status.name(work.kind), own, move |_, cx| {
-                // What is completed is seen to the end.
-                let progress = if status == Status::Completed { now.total.max(now.progress) } else { now.progress };
-                put(work.clone(), track.clone(), Mark { status, progress, ..now.clone() }, cx);
-            }));
-        }
-        let now = mark.clone().unwrap_or_default();
-        items.push({
-            let (work, track, now) = (work.clone(), track.clone(), now.clone());
-            let label = format!("{}s finished: {}", work.kind.unit(), now.progress);
-            Item::new(label, "hash", move |window, cx| {
-                let (work, track, now) = (work.clone(), track.clone(), now.clone());
-                let ask = Ask { text: now.progress.to_string(), ..Ask::new("A number") };
-                let title = format!("{}s finished", work.kind.unit());
-                form(title, "", vec![ask], "Save", window, cx, move |texts, _, cx| match texts[0].parse() {
-                    Ok(progress) => put(work.clone(), track.clone(), Mark { progress, ..now.clone() }, cx),
-                    Err(_) => say("That is not a number.", cx),
-                });
-            })
-        });
-        items.push({
-            let (work, track, now) = (work.clone(), track.clone(), now.clone());
-            let label = if now.score > 0. { format!("Your score: {}", now.score) } else { "Give it a score".into() };
-            Item::new(label, "star", move |window, cx| scores(work.clone(), track.clone(), now.clone(), at, window, cx))
-        });
-        let store = &core.store;
-        let here = store.progress(&work.key).unwrap_or_default();
-        let missing: Vec<Entry> = (1..=now.progress)
-            .map(|number| Entry::numbered(number as f64))
-            .filter(|entry| !here.get(&entry.key()).is_some_and(|progress| progress.done))
-            .collect();
-        if !missing.is_empty() {
-            let work = work.clone();
-            let label = format!("Mark up to {} as finished here", now.progress);
-            items.push(Item::new(label, "check-check", move |_, cx| {
-                let entries: Vec<&Entry> = missing.iter().collect();
-                if let Err(error) = Core::get(cx).store.set_done(&work, &entries, true) {
-                    say(error.to_string(), cx);
-                }
-                refresh(cx);
-            }));
-        }
-        items.push(find);
+        let mut items = vec![find];
         let page = service.page(work.kind, &track.id);
         items.push(Item::new(format!("Open on {}", service.name()), "external-link", move |_, cx| cx.open_url(&page)));
         items.push({
@@ -384,42 +337,6 @@ fn service_menu(work: Work, service: Service, at: Point<Pixels>, window: &Window
         });
         items
     });
-}
-
-fn scores(work: Work, track: Track, now: Mark, at: Point<Pixels>, window: &Window, cx: &mut App) {
-    menu("Your score", at, window, cx, move |_| {
-        let item = |score: u8| {
-            let (work, track, now) = (work.clone(), track.clone(), now.clone());
-            let label = if score == 0 { "None".into() } else { score.to_string() };
-            Item::choice(label, now.score.round() as u8 == score, move |_, cx| {
-                put(work.clone(), track.clone(), Mark { score: score.into(), ..now.clone() }, cx)
-            })
-        };
-        (0..=10).rev().map(item).collect()
-    });
-}
-
-/// Shows a change at once, and tells the site.
-fn put(work: Work, track: Track, mark: Mark, cx: &mut App) {
-    let before = track.clone();
-    let after = Track { mark: Some(mark.clone()), ..track };
-    if let Err(error) = Core::get(cx).store.save_track(&work, &after) {
-        return say(error.to_string(), cx);
-    }
-    cx.refresh_windows();
-    later(
-        cx,
-        move |core| {
-            trackers::write(core, after.service, work.kind, &after.id, &mark)
-                .inspect_err(|_| drop(core.store.save_track(&work, &before)))?;
-            let alike = after.service == Service::AniList && anilist_sync::keeps_library(core);
-            if alike && core.store.in_library(&work.key)? {
-                anilist_sync::shelve(core, &work, mark.status)?;
-            }
-            Ok(())
-        },
-        |(), _| {},
-    );
 }
 
 /// Looks for a title on a site by a name someone types.

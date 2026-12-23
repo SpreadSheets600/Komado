@@ -60,7 +60,7 @@ pub fn framed(color: Hsla, line: Hsla, step: f32) -> impl IntoElement {
 
 /// Gives something that is pressed stepped corners: `color`, and `over` it under the pointer. Comes
 /// before what is inside.
-pub fn stepped<E: Styled + ParentElement + InteractiveElement>(el: E, color: Hsla, over: Hsla) -> E {
+pub fn stepped(el: Stateful<Div>, color: Hsla, over: Hsla) -> Stateful<Div> {
     let layer = || div().absolute().inset(-FRAME);
     el.relative()
         .group("stepped")

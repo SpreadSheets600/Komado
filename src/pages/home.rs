@@ -344,7 +344,7 @@ impl Home {
                 if let Err(error) = core.store.set_in_library(known.as_ref().unwrap_or(&work), !saved) {
                     log::error!("saving {}: {error}", work.title);
                 }
-                anilist_sync::soon();
+                anilist_sync::shortly();
                 cx.notify();
             }))
         };

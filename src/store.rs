@@ -608,6 +608,18 @@ impl Store {
         Ok(out)
     }
 
+    /// The title that is this one on a site. The one in the library, if there are two.
+    pub fn work_tracked(&self, service: Service, id: &str) -> Result<Option<Work>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT w.body FROM tracks t JOIN works w ON w.key = t.work WHERE t.service = ?1 AND t.id = ?2
+             ORDER BY w.saved_at IS NULL LIMIT 1",
+        )?;
+        let mut rows = statement.query([service.name(), id])?;
+        let body: Option<String> = rows.next()?.map(|row| row.get(0)).transpose()?;
+        Ok(body.and_then(|body| serde_json::from_str(&body).ok()))
+    }
+
     pub fn save_track(&self, work: &Work, track: &Track) -> Result<()> {
         if self.work(&work.key)?.is_none() {
             self.save_work(work)?;

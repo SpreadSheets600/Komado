@@ -554,7 +554,7 @@ impl Root {
             let sidebar = self.sidebar(window, cx).occlude().shadow(vec![shadow]);
             div().absolute().top_0().h_full().child(sidebar).with_spring(
                 "peek",
-                SpringAnimation::new(SNAPPY).from(0f32).to(if out { 1. } else { 0. }),
+                SpringAnimation::new(SNAPPY).to(if out { 1f32 } else { 0. }).from(0.),
                 |el, t| el.left((SIDEBAR + px(40.)) * (t.min(1.) - 1.)),
             )
         });
