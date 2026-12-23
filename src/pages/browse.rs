@@ -28,7 +28,8 @@ enum Show {
 
 pub struct Browse {
     field: Entity<TextField>,
-    kind: Kind,
+    /// The only kind shown, or all.
+    kind: Option<Kind>,
     /// What AniList shows while nothing is searched for.
     listing: &'static Listing,
     sources: Vec<(Installed, Source)>,
@@ -60,8 +61,8 @@ impl Browse {
         });
         Self {
             field,
-            kind: Kind::Anime,
-            listing: first_listing(Kind::Anime),
+            kind: None,
+            listing: first_listing(None),
             sources: Vec::new(),
             source: None,
             everywhere: false,
@@ -95,16 +96,17 @@ impl Browse {
     pub fn focus_search(&self, window: &mut Window, cx: &mut App) {
         let focus = self.field.focus_handle(cx);
         window.focus(&focus, cx);
+        self.field.update(cx, |field, cx| field.select_everything(window, cx));
     }
 
     pub fn show_listing(&mut self, listing: &'static Listing, window: &mut Window, cx: &mut Context<Self>) {
         self.field.update(cx, |field, cx| field.set_text("", window, cx));
-        self.kind = listing.kind;
+        self.kind = Some(listing.kind);
         self.listing = listing;
         self.show_source(None, cx);
     }
 
-    fn show_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
+    fn show_kind(&mut self, kind: Option<Kind>, cx: &mut Context<Self>) {
         self.kind = kind;
         self.listing = first_listing(kind);
         self.sources = sources(&Core::get(cx), kind);
@@ -160,10 +162,11 @@ impl Browse {
     fn offers(&self, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let colors = palette(cx);
         let Some((extension, source)) = self.source.clone() else { return Vec::new() };
-        let popular = chip("popular", "Popular", matches!(self.show, Show::Popular), cx)
+        let searching = !self.field.read(cx).text().trim().is_empty();
+        let popular = chip("popular", "Popular", matches!(self.show, Show::Popular) && !searching, cx)
             .on_click(cx.listener(|browse, _, _, cx| browse.change(Show::Popular, cx)));
         let latest = (source.supports_latest != Some(false)).then(|| {
-            chip("latest", "Newest", matches!(self.show, Show::Latest), cx)
+            chip("latest", "Newest", matches!(self.show, Show::Latest) && !searching, cx)
                 .on_click(cx.listener(|browse, _, _, cx| browse.change(Show::Latest, cx)))
         });
         let filtered = matches!(self.show, Show::Filtered(_));
@@ -256,7 +259,7 @@ impl Browse {
     fn load(&mut self, cx: &mut Context<Self>) {
         let page = self.page + 1;
         let text = self.field.read(cx).text().trim().to_owned();
-        let request = find(Core::get(cx), self.listing, self.source.clone(), self.show.clone(), text, page);
+        let request = find(Core::get(cx), self.kind, self.listing, self.source.clone(), self.show.clone(), text, page);
         self.loading = true;
         self.error = None;
         self.search = cx.spawn(async move |this, cx| {
@@ -319,7 +322,8 @@ impl Browse {
             1 => "From AniList and 1 source".to_owned(),
             _ => format!("From AniList and {count} sources"),
         };
-        let kinds = Kind::ALL.map(|kind| (kind, kind.shelf()));
+        let kinds: Vec<_> =
+            std::iter::once((None, "All")).chain(Kind::ALL.map(|kind| (Some(kind), kind.shelf()))).collect();
         let kinds =
             segmented("kind", &kinds, self.kind, cx, cx.listener(|browse, kind, _, cx| browse.show_kind(*kind, cx)));
         let row = |id: &'static str| {
@@ -327,7 +331,7 @@ impl Browse {
         };
         let from_anilist = chip("anilist", "AniList", self.source.is_none() && !self.everywhere, cx)
             .on_click(cx.listener(|browse, _, _, cx| browse.show_source(None, cx)));
-        let everywhere = (count > 1).then(|| {
+        let everywhere = (count > 0).then(|| {
             chip("everywhere", "All sources", self.everywhere, cx)
                 .on_click(cx.listener(|browse, _, _, cx| browse.show_everywhere(cx)))
         });
@@ -419,7 +423,12 @@ impl Browse {
             page.child(loading("browse-loading", cx))
         } else if self.found.is_empty() {
             let text = "Check the spelling, or try the title in another language.";
-            page.child(notice("search", "No titles found", text, cx))
+            // Sources have much that AniList does not list.
+            let elsewhere = (self.source.is_none() && !self.sources.is_empty()).then(|| {
+                button("elsewhere", "Search your sources", Some("layers"), Tone::Primary, cx)
+                    .on_click(cx.listener(|browse, _, _, cx| browse.show_everywhere(cx)))
+            });
+            page.child(notice("search", "No titles found", text, cx)).child(div().flex().children(elsewhere))
         } else {
             page
         }
@@ -452,13 +461,14 @@ pub fn field(symbol: &'static str, field: &Entity<TextField>, cx: &App) -> Div {
         .child(div().flex_1().min_w_0().child(field.clone()))
 }
 
-fn first_listing(kind: Kind) -> &'static Listing {
+fn first_listing(kind: Option<Kind>) -> &'static Listing {
     listings(kind).next().expect("each kind has listings")
 }
 
 /// What was searched for. With no text, a source shows what is popular and AniList the listing.
 async fn find(
     core: Core,
+    kind: Option<Kind>,
     listing: &'static Listing,
     source: Option<(Installed, Source)>,
     show: Show,
@@ -470,7 +480,7 @@ async fn find(
             if text.is_empty() {
                 anilist::browse(&core, listing, page)
             } else {
-                anilist::search(&core, listing.kind, &text, page)
+                anilist::search(&core, kind, &text, page)
             }
         })
         .await;

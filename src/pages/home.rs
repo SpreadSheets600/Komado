@@ -233,7 +233,7 @@ impl Home {
             pressable(div().id(name), name, cx)
                 .aria_selected(on)
                 .py(px(8.))
-                .text_color(colors.text.opacity(if on { 1. } else { 0.5 }))
+                .text_color(colors.text.opacity(if on { 1. } else { 0.65 }))
                 .child(name)
                 .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
         });

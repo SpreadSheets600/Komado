@@ -473,8 +473,10 @@ impl Root {
                 .border_color(colors.line)
                 .shadow(vec![BoxShadow::new(px(0.), px(8.), colors.shadow).blur_radius(px(28.))])
         };
-        let tabs = TABS.iter().enumerate().map(|(ix, &(tab, label, name))| {
-            let on = self.tab == tab || tab == Tab::Comics && self.tab == Tab::Novels;
+        let tabs = TABS.iter().enumerate().map(|(ix, place)| {
+            // Novels are in the place of the comics while one is there.
+            let (tab, label, name) = if place.0 == Tab::Comics && self.tab == Tab::Novels { NOVELS } else { *place };
+            let on = self.tab == tab;
             let accent = colors.accent;
             pressable(div().id(label), label, cx)
                 .aria_selected(on)

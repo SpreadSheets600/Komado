@@ -463,7 +463,7 @@ impl Novel {
             )
             .child(choices(
                 "Paper",
-                &[(Paper::App, "Dark"), (Paper::Black, "Black"), (Paper::Sepia, "Sepia"), (Paper::White, "White")],
+                &[(Paper::App, "The app's"), (Paper::Black, "Black"), (Paper::Sepia, "Sepia"), (Paper::White, "White")],
                 look.paper,
                 cx,
                 cx.listener(|novel, paper, _, cx| novel.set_look(Look { paper: *paper, ..novel.look.clone() }, cx)),

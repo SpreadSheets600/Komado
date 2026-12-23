@@ -25,9 +25,9 @@ those images after any UI change.
 | Path | What |
 | --- | --- |
 | `src/app.rs` | Window, navigation, the colour the current title gives the app |
-| `src/theme.rs` | Every colour, derived from one accent. No other file names a colour |
+| `src/theme.rs` | Every colour, derived from one accent and how light the app is. No other file names a colour |
 | `src/ui.rs` | Shared components (buttons, segmented controls, cards, shelves) |
-| `src/pages/` | One file per screen. `home.rs` is Home, Comics, Novels and Shows; `reader.rs` shows pages, `novel.rs` text |
+| `src/pages/` | One file per screen. `home.rs` is Home, Comics, Novels and Shows; `reader.rs` shows pages, `novel.rs` text; `welcome.rs` is what someone new sees |
 | `src/art.rs` | Images: disk cache, decoding, memory budget |
 | `src/anilist.rs` | Discovery (AniList GraphQL) |
 | `src/host.rs` | Client for the extension host |
@@ -53,7 +53,7 @@ those images after any UI change.
 - Network and file work goes through `blocking::unblock`, never on the UI thread. Single SQLite rows
   are fine where they are needed.
 - Every screen has to work at 390 px and at 1440 px wide, and with a keyboard.
-- `KOMADO_OPEN=home|comics|novels|shows|library|activity|downloads|browse|extensions|settings|title:<anilist id>|resume:<work key>` opens a
+- `KOMADO_OPEN=welcome|home|comics|novels|shows|library|calendar|activity|downloads|browse|extensions|settings|title:<anilist id>|resume:<work key>` opens a
   screen directly and
   `KOMADO_SIZE=390x844` sets the window size. CI uses both for screenshots.
 - GPL-3.0-or-later, because the host comes from SCANCORE.

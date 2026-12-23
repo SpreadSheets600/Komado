@@ -257,6 +257,7 @@ impl TitlePage {
                 work.banner = found.background;
                 work.blurb = found.description.as_deref().map(anilist::plain_text);
                 work.genres = found.genres;
+                work.genres.retain(|genre| genre.chars().any(char::is_alphanumeric));
                 work.credit = found.author;
                 cx.notify();
             })

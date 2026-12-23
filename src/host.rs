@@ -163,6 +163,8 @@ impl Link {
         let java = runtime.join("bin").join(if cfg!(windows) { "java.exe" } else { "java" });
         let mut command = Command::new(java);
         command
+            // Code made from Android's has types the verifier cannot follow, though Android does.
+            .args(["-XX:+UnlockDiagnosticVMOptions", "-XX:-BytecodeVerificationRemote"])
             .args(["-Xss2m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Dfile.encoding=UTF-8"])
             .args(std::env::var("KOMADO_JAVA_OPTS").iter().flat_map(|opts| opts.split_whitespace()))
             .arg("-cp")

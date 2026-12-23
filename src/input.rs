@@ -93,6 +93,12 @@ impl TextField {
         cx.notify();
     }
 
+    /// Everything in it selected, so typing replaces it.
+    pub fn select_everything(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.move_to(0, window, cx);
+        self.select_to(self.content.len(), window, cx);
+    }
+
     fn cursor(&self) -> usize {
         if self.reversed { self.selection.start } else { self.selection.end }
     }
@@ -153,8 +159,7 @@ impl TextField {
     }
 
     fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
-        self.move_to(0, window, cx);
-        self.select_to(self.content.len(), window, cx);
+        self.select_everything(window, cx);
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {

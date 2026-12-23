@@ -50,8 +50,9 @@ pub const LISTINGS: &[Listing] = &[
     listing("best-novels", "Best-rated novels", Kind::Novel, "sort: SCORE_DESC, format: NOVEL"),
 ];
 
-pub fn listings(kind: Kind) -> impl Iterator<Item = &'static Listing> {
-    LISTINGS.iter().filter(move |listing| listing.kind == kind)
+pub fn listings(kind: impl Into<Option<Kind>>) -> impl Iterator<Item = &'static Listing> {
+    let kind = kind.into();
+    LISTINGS.iter().filter(move |listing| kind.is_none_or(|kind| listing.kind == kind))
 }
 
 /// AniList has novels among the manga, as a format.
@@ -428,22 +429,23 @@ pub fn discover(core: &Core) -> Result<Discover> {
 /// A page of a listing, and whether there are more.
 pub fn browse(core: &Core, listing: &Listing, page: usize) -> Result<(Vec<Work>, bool)> {
     let (season, year) = season(now());
-    let variables = json!({ "page": page, "type": media_type(listing.kind), "season": season, "year": year });
+    let variables = json!({ "page": page, "season": season, "year": year });
     // GraphQL refuses variables a query declares and does not use.
     let seasonal = if listing.filter.contains("$season") { ", $season: MediaSeason, $year: Int" } else { "" };
-    results(core, &format!("$page: Int, $type: MediaType{seasonal}"), listing.filter, variables)
+    let filter = format!("type: {}, {}", media_type(listing.kind), listing.filter);
+    results(core, &format!("$page: Int{seasonal}"), &filter, variables)
 }
 
 /// A page of results, and whether there are more.
-pub fn search(core: &Core, kind: Kind, text: &str, page: usize) -> Result<(Vec<Work>, bool)> {
-    let variables = json!({ "page": page, "type": media_type(kind), "search": text });
-    let declared = "$page: Int, $type: MediaType, $search: String";
-    let format = match kind {
-        Kind::Anime => "",
-        Kind::Manga => ", format_not: NOVEL",
-        Kind::Novel => ", format: NOVEL",
+pub fn search(core: &Core, kind: Option<Kind>, text: &str, page: usize) -> Result<(Vec<Work>, bool)> {
+    let only = match kind {
+        None => "",
+        Some(Kind::Anime) => "type: ANIME, ",
+        Some(Kind::Manga) => "type: MANGA, format_not: NOVEL, ",
+        Some(Kind::Novel) => "type: MANGA, format: NOVEL, ",
     };
-    results(core, declared, &format!("search: $search, sort: SEARCH_MATCH{format}"), variables)
+    let filter = format!("{only}search: $search, sort: SEARCH_MATCH");
+    results(core, "$page: Int, $search: String", &filter, json!({ "page": page, "search": text }))
 }
 
 fn results(core: &Core, declared: &str, filter: &str, variables: Value) -> Result<(Vec<Work>, bool)> {
@@ -451,7 +453,7 @@ fn results(core: &Core, declared: &str, filter: &str, variables: Value) -> Resul
         core,
         &format!(
             "query ({declared}) {{ Page(page: $page, perPage: 40) {{ pageInfo {{ hasNextPage }}
-                media(type: $type, isAdult: false, {filter}) {{ ...card }} }} }}"
+                media(isAdult: false, {filter}) {{ ...card }} }} }}"
         ),
         variables,
     )?;

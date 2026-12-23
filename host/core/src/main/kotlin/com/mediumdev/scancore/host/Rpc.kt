@@ -26,6 +26,7 @@ import java.io.IOException
 import java.io.Writer
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 // What SCANCORE and the host say to each other: one JSON object per line.
 //   -> {"id": 1, "method": "search", "params": {...}}
@@ -202,6 +203,7 @@ class RpcServer(
             http != null -> error(id, "The site answered HTTP ${http.code}.", http.code)
             e is TimeoutCancellationException || chain.any { it is SocketTimeoutException } -> error(id, "The site took too long to respond.", 504)
             unknownHost != null -> error(id, "Could not find ${hostName(unknownHost.message)}. Check your connection.", 502)
+            io is SSLException -> error(id, "The site cannot prove that it is who it says. Its certificate may have run out.", 502)
             io != null -> error(id, "Could not reach the site (${io.message ?: io.javaClass.simpleName}).", 502)
             root is UnsupportedOperationException -> error(id, root.message ?: "The extension cannot do that.", 501)
             else -> {

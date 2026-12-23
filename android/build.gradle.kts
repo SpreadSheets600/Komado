@@ -13,7 +13,7 @@ android {
         targetSdk = 36
         // Android only installs a build over an older one when this has gone up.
         versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").getOrElse("1").toInt()
-        versionName = "0.1.0"
+        versionName = "0.2.0"
         // The one the Rust library was built for: others would install and not start.
         ndk { abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a") }
     }

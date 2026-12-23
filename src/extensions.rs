@@ -125,7 +125,16 @@ pub fn fetch_repo(core: &Core, address: &str) -> Result<Repo> {
     if let Some(raw) = github_index(&url) {
         url = raw;
     }
-    let body = core.get(url.as_str(), MAX_INDEX)?;
+    let mut body = core.get(url.as_str(), MAX_INDEX);
+    // Old links name a file that many repositories no longer have.
+    if missing(&body)
+        && let Some(path) = url.path().strip_suffix(".min.json").map(|path| format!("{path}.json"))
+    {
+        url.set_path(&path);
+        body = core.get(url.as_str(), MAX_INDEX);
+    }
+    ensure!(!missing(&body), "There is nothing at that address. Look for a newer link to this repository.");
+    let body = body?;
     let index: Value = serde_json::from_slice(&body).context("That link is not an extension repository.")?;
 
     if let Some(meta) = index.get("meta") {
@@ -156,6 +165,11 @@ pub fn fetch_repo(core: &Core, address: &str) -> Result<Repo> {
         return parse_index(&index, meta.as_ref().map(|m| &m["meta"]), &url, url.as_str());
     }
     parse_index(&index, None, &url, url.as_str())
+}
+
+fn missing(answer: &Result<Vec<u8>>) -> bool {
+    let error = answer.as_ref().err().and_then(|error| error.downcast_ref());
+    matches!(error, Some(ureq::Error::StatusCode(404)))
 }
 
 /// The index of a repository given as its page on GitHub.
@@ -418,19 +432,20 @@ pub fn speaks(lang: &str, wanted: &str) -> bool {
     matches!(lang, "" | "all" | "multi") || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
 }
 
-/// Every source of `kind` in the reader's language.
-pub fn sources(core: &Core, kind: Kind) -> Vec<(Installed, Source)> {
-    let wanted = core.language();
+/// Every source of `kind`, or of all kinds, in the reader's language.
+pub fn sources(core: &Core, kind: impl Into<Option<Kind>>) -> Vec<(Installed, Source)> {
+    let (kind, wanted) = (kind.into(), core.language());
     let mut out = Vec::new();
     for extension in core.store.extensions().unwrap_or_default() {
-        if extension.package.kind != kind {
+        if kind.is_some_and(|kind| extension.package.kind != kind) {
             continue;
         }
-        for source in extension.sources.clone() {
-            if speaks(&source.lang, &wanted) {
-                out.push((extension.clone(), source));
-            }
+        let mut found: Vec<_> = extension.sources.iter().filter(|source| speaks(&source.lang, &wanted)).collect();
+        // Some have the same site again for each language and for all of them.
+        if found.iter().any(|source| source.lang == wanted) {
+            found.retain(|source| source.lang == wanted);
         }
+        out.extend(found.into_iter().map(|source| (extension.clone(), source.clone())));
     }
     out
 }
@@ -466,8 +481,9 @@ pub async fn entries(core: &Core, kind: Kind, link: &Link) -> Result<Vec<Entry>>
             entry.number = number_in(&entry.name, &link.title).unwrap_or(-1.);
         }
         // Many novels count anew in every volume: the numbers do not tell their chapters apart then.
+        // A few that are there twice are only that.
         let numbers: HashSet<_> = entries.iter().map(|entry| entry.number.to_bits()).collect();
-        if kind == Kind::Novel && numbers.len() < entries.len() {
+        if kind == Kind::Novel && numbers.len() * 10 < entries.len() * 9 {
             entries.iter_mut().for_each(|entry| entry.number = -1.);
         }
         return Ok(entries);
