@@ -3,11 +3,12 @@ use crate::art::{self, Art, ArtKey, Fit, Origin};
 use crate::core::Core;
 use crate::downloads;
 use crate::extensions::from_fastest;
+use crate::local::{self, LOCAL};
 use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour, story_order};
 use crate::overlay::{Ask, Item, form, menu, say};
 use crate::pages::stay_awake;
-use crate::store::Bookmark;
+use crate::store::{Bookmark, Own};
 use crate::theme::{Backdrop, WARMTH, palette};
 use crate::ui::{self, *};
 use anyhow::{Result, ensure};
@@ -26,7 +27,7 @@ const AHEAD: usize = 4;
 const NEAR_END: usize = 6;
 /// Pages this much taller than wide belong to a strip.
 const STRIP_RATIO: f32 = 2.2;
-/// A strip may open with a cover of the usual shape, so this many pages are looked at.
+/// A strip can have a page of the usual shape, such as its cover, so this many are looked at.
 const LOOKED_AT: usize = 3;
 /// The shape of a page nobody has seen yet.
 const USUAL_RATIO: f32 = 0.69;
@@ -105,6 +106,10 @@ struct Look {
     /// One half of a wide page after the other.
     split: bool,
     grey: bool,
+    /// Black where it is white, for reading in the dark.
+    invert: bool,
+    /// What turns pages on one side turns them on the other.
+    flip: bool,
     /// Percent taken off the brightness.
     dim: u8,
     warm: u8,
@@ -186,7 +191,7 @@ pub struct Reader {
     /// The second half of a wide page is shown.
     second: bool,
     layout: Layout,
-    /// Nobody chose a layout for this title, so its first pages may.
+    /// Nobody chose a layout for this title, so its pages may.
     undecided: bool,
     right_to_left: bool,
     look: Look,
@@ -298,7 +303,12 @@ impl Reader {
     }
 
     fn fit(&self) -> Fit {
-        if self.look.trim { Fit::Trimmed } else { Fit::Page }
+        match (self.look.trim, self.look.invert) {
+            (false, false) => Fit::Page,
+            (true, false) => Fit::Trimmed,
+            (false, true) => Fit::Dark,
+            (true, true) => Fit::TrimmedDark,
+        }
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -660,8 +670,8 @@ impl Reader {
     }
 
     fn set_look(&mut self, look: Look, cx: &mut Context<Self>) {
-        if look.trim != self.look.trim {
-            self.look.trim = look.trim;
+        if (look.trim, look.invert) != (self.look.trim, self.look.invert) {
+            (self.look.trim, self.look.invert) = (look.trim, look.invert);
             let fit = self.fit();
             let parts = self.parts.iter_mut().flat_map(|part| &mut part.pages);
             self.pages.iter_mut().chain(parts).for_each(|page| page.fit = fit);
@@ -791,7 +801,7 @@ impl Reader {
         }
         let size = window.viewport_size();
         let (mut x, y) = (event.position().x / size.width, event.position().y / size.height);
-        if self.right_to_left && !self.strip() {
+        if (self.right_to_left && !self.strip()) != self.look.flip {
             x = 1. - x;
         }
         let turn =
@@ -829,6 +839,8 @@ impl Reader {
                     bookmarks_menu(&work, &entries, at, swap, window, cx)
                 }));
             }
+            let (own, work) = (key.clone(), work.clone());
+            items.push(Item::new("Make it the cover", "bookmark-check", move |_, cx| make_cover(&own, &work, cx)));
             items.push(Item::new("Load it again", "refresh-cw", move |_, cx| {
                 art::retry(&again, cx);
                 reader.update(cx, |_, cx| cx.notify()).ok();
@@ -909,19 +921,18 @@ impl Reader {
 
     /// Chooses the strip once one of the first pages looks like a part of one.
     fn decide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let first = self.pages.iter().take(LOOKED_AT);
-        let tall: Vec<Option<bool>> = first
-            .map(|key| {
-                let art = art::art(key, window, cx)?;
-                Some(art.is_ok_and(|art| art.height as f32 > art.width as f32 * STRIP_RATIO))
-            })
-            .collect();
-        if tall.contains(&Some(true)) {
+        let near: Vec<ArtKey> = self.pages.iter().skip(self.at).take(LOOKED_AT).cloned().collect();
+        let tall = near.iter().any(|key| {
+            let art = art::art(key, window, cx).and_then(Result::ok);
+            art.is_some_and(|art| art.height as f32 > art.width as f32 * STRIP_RATIO)
+        });
+        if tall {
             self.undecided = false;
             self.layout = Layout::Strip;
+            // The next chapter was for turning to, and is to follow in the strip now.
+            self.ahead = None;
+            self.turn_to(self.at, cx);
             window.request_animation_frame();
-        } else if !tall.contains(&None) || self.at >= LOOKED_AT {
-            self.undecided = false;
         }
     }
 
@@ -1135,6 +1146,11 @@ impl Reader {
                 cx,
                 |reader, taps, cx| reader.set_look(Look { taps, ..reader.look.clone() }, cx),
             ))
+            .when(look.taps != Taps::Off, |el| {
+                el.child(self.choices("Sides swapped", &onoff, look.flip, cx, |reader, flip, cx| {
+                    reader.set_look(Look { flip, ..reader.look.clone() }, cx)
+                }))
+            })
             .child(self.choices(
                 "Moving on by itself",
                 &[(0, "Slow"), (1, "Normal"), (2, "Fast"), (3, "Faster")],
@@ -1170,6 +1186,9 @@ impl Reader {
             })
             .child(self.choices("Black and white", &onoff, look.grey, cx, |reader, grey, cx| {
                 reader.set_look(Look { grey, ..reader.look.clone() }, cx)
+            }))
+            .child(self.choices("White pages in black", &onoff, look.invert, cx, |reader, invert, cx| {
+                reader.set_look(Look { invert, ..reader.look.clone() }, cx)
             }))
             .child(self.choices(
                 "These settings are for",
@@ -1472,6 +1491,24 @@ fn save(key: &ArtKey, name: &str, cx: &mut App) {
     .detach();
 }
 
+fn make_cover(key: &ArtKey, work: &Work, cx: &mut App) {
+    let (core, work, file) = (Core::get(cx), work.clone(), art::file(&Core::get(cx), key));
+    cx.spawn(async move |cx| {
+        let made = blocking::unblock(move || -> Result<()> {
+            let cover = local::cover_from(&core, &work.key, &std::fs::read(file)?)?;
+            core.store.set_own(&work.key, &Own { cover, ..core.store.own(&work.key) })?;
+            core.store.save_work(&work)
+        })
+        .await;
+        let text = match made {
+            Ok(()) => "This page is the cover now. Edit the title to go back to the one before.".to_owned(),
+            Err(error) => format!("The cover was not changed. {error}"),
+        };
+        cx.update(|cx| say(text, cx));
+    })
+    .detach();
+}
+
 /// A page drawn from its slices, with no seams between them.
 fn stack(art: &Art, width: Pixels, grey: bool) -> Div {
     let scale = width / px(art.width as f32);
@@ -1486,6 +1523,11 @@ fn stack(art: &Art, width: Pixels, grey: bool) -> Div {
 
 pub async fn fetch_pages(core: &Core, work: &Work, entry: &Entry) -> Result<Vec<Origin>> {
     let link = work.link.as_ref().ok_or_else(|| anyhow::anyhow!("This series has no source."))?;
+    if link.pkg == LOCAL {
+        let (core, entry) = (core.clone(), entry.clone());
+        let pages = blocking::unblock(move || local::pages(&core, &entry)).await?;
+        return Ok(pages.into_iter().map(|page| Origin::File(page.into())).collect());
+    }
     let extension = core.store.extension(&link.pkg)?;
     let params = json!({ "url": entry.url, "name": entry.name });
     let pages: Vec<Value> = core.host.source(&extension, &link.source, "pages", params).await?;

@@ -2,6 +2,7 @@
 //! their sources.
 
 use crate::core::Core;
+use crate::local::{self, LOCAL};
 use crate::model::{Entry, Kind, Link, Work, number_in};
 use anyhow::{Context as _, Result, bail, ensure};
 use futures::future::{Either, select};
@@ -425,7 +426,34 @@ pub fn speaks(lang: &str, wanted: &str) -> bool {
 }
 
 /// Every source of `kind`, or of all kinds, in the reader's language.
+///
+/// Without those someone hid, and with those they keep at the front first.
 pub fn sources(core: &Core, kind: impl Into<Option<Kind>>) -> Vec<(Installed, Source)> {
+    let (hidden, front) = (marked(core, HIDDEN), marked(core, FRONT));
+    let mut all = all_sources(core, kind);
+    all.retain(|(_, source)| !hidden.contains(&source.id));
+    all.sort_by_key(|(_, source)| !front.contains(&source.id));
+    all
+}
+
+pub const HIDDEN: &str = "sources.hidden";
+pub const FRONT: &str = "sources.front";
+
+/// The sources a setting names.
+pub fn marked(core: &Core, setting: &str) -> Vec<String> {
+    core.store.setting(setting).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+pub fn mark(core: &Core, setting: &str, source: &str, on: bool) -> Result<()> {
+    let mut all = marked(core, setting);
+    all.retain(|other| other != source);
+    if on {
+        all.push(source.to_owned());
+    }
+    core.store.set_setting(setting, &json!(all).to_string())
+}
+
+pub fn all_sources(core: &Core, kind: impl Into<Option<Kind>>) -> Vec<(Installed, Source)> {
     let (kind, wanted) = (kind.into(), core.language());
     let mut out = Vec::new();
     for extension in core.store.extensions().unwrap_or_default() {
@@ -473,6 +501,9 @@ pub struct About {
 }
 
 pub async fn about(core: &Core, link: &Link) -> Result<About> {
+    if link.pkg == LOCAL {
+        bail!("Nothing more is known about files.");
+    }
     let extension = core.store.extension(&link.pkg)?;
     let params = json!({ "url": link.url, "title": link.title });
     core.host.source(&extension, &link.source, "details", params).await
@@ -480,6 +511,10 @@ pub async fn about(core: &Core, link: &Link) -> Result<About> {
 
 /// A title's episodes or chapters in a source, as the source orders them.
 pub async fn entries(core: &Core, kind: Kind, link: &Link) -> Result<Vec<Entry>> {
+    if link.pkg == LOCAL {
+        let link = link.clone();
+        return blocking::unblock(move || local::entries(&link)).await;
+    }
     let extension = core.store.extension(&link.pkg)?;
     let params = json!({ "url": link.url, "title": link.title });
     let ask = |method: &'static str, params| core.host.source(&extension, &link.source, method, params);

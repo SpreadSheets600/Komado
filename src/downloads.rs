@@ -4,6 +4,7 @@
 use crate::core::Core;
 use crate::extensions::from_any;
 use crate::host::USER_AGENT;
+use crate::local::{self, LOCAL};
 use crate::model::{Entry, Kind, Link, Work};
 use crate::video::{Side, Stream, Video, preferred};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
@@ -90,7 +91,17 @@ impl Queue {
 }
 
 fn paused(core: &Core) -> bool {
-    core.flag("downloads.paused")
+    core.flag("downloads.paused") || waits_for_wifi(core)
+}
+
+/// Phones pay for some connections by what goes over them.
+pub fn waits_for_wifi(core: &Core) -> bool {
+    #[cfg(target_os = "android")]
+    let paid = core.flag("downloads.wifi") && crate::android::is_metered();
+    #[cfg(not(target_os = "android"))]
+    let paid = false;
+    let _ = core;
+    paid
 }
 
 pub fn set_paused(core: &Core, paused: bool) -> Result<()> {
@@ -107,6 +118,7 @@ pub fn root(core: &Core) -> PathBuf {
 
 pub fn add(core: &Core, work: &Work, entries: &[&Entry]) -> Result<()> {
     let link = work.link.as_ref().context("This title has no source to download from.")?;
+    ensure!(link.pkg != LOCAL, "This is on your device already.");
     core.store.save_work(work)?;
     for entry in entries {
         // All of the way there, so choosing another place leaves these where they are.
@@ -178,6 +190,9 @@ pub fn pages(core: &Core, work: &Work, entry: &Entry) -> Option<Vec<PathBuf>> {
 
 /// An episode that is on the device, with addresses of files.
 pub fn video(core: &Core, work: &Work, entry: &Entry) -> Option<Video> {
+    if work.link.as_ref().is_some_and(|link| link.pkg == LOCAL) {
+        return local::video(entry);
+    }
     let folder = ready(core, work, entry)?;
     let mut video: Video = serde_json::from_slice(&fs::read(folder.join(ABOUT)).ok()?).ok()?;
     // Kept as names, for a folder that moves.
@@ -204,7 +219,7 @@ fn folder(work: &Work, entry: &Entry) -> String {
 }
 
 /// A name every system takes.
-fn file_name(text: &str) -> String {
+pub fn file_name(text: &str) -> String {
     let safe = |c: char| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { ' ' } else { c };
     let name: String = text.chars().map(safe).take(80).collect();
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");

@@ -3,6 +3,7 @@
 use crate::anilist::Listing;
 use crate::core::Core;
 use crate::input::command;
+use crate::lock::{self, Lock};
 use crate::model::{Entry, Kind, Work};
 use crate::overlay::Overlay;
 #[cfg(not(target_os = "android"))]
@@ -19,7 +20,7 @@ use crate::ui::{
 use gpui::{prelude::*, *};
 use std::{
     sync::{Arc, atomic::Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 actions!(komado, [Back, Search, NextControl, PreviousControl, ShowKeys, FoldSidebar]);
@@ -170,6 +171,25 @@ pub fn refresh(cx: &mut App) {
     });
 }
 
+/// The right number was given.
+pub fn unlock(window: &Window, cx: &mut App) {
+    with_root(window, cx, |root, window, cx| {
+        root.lock = None;
+        root.arrive(window, cx);
+    });
+}
+
+/// What a title is called has changed: its page asks for everything again.
+pub fn renew(cx: &mut App) {
+    cx.defer(|cx| {
+        let Some(root) = cx.global::<Nav>().root.upgrade() else { return };
+        root.update(cx, |root, cx| match root.stack.last() {
+            Some(Page::Title(page)) => page.update(cx, |page, cx| page.renew(cx)),
+            _ => root.refresh(cx),
+        });
+    });
+}
+
 pub fn go(route: Route, window: &Window, cx: &mut App) {
     with_root(window, cx, move |root, window, cx| root.go(route, window, cx));
 }
@@ -289,6 +309,10 @@ pub struct Root {
     peek: Peek,
     /// Takes the sidebar off once it is out of sight.
     leaving: Task<()>,
+    /// Over everything until the right number is given.
+    lock: Option<Entity<Lock>>,
+    /// When the window was left for another.
+    left: Option<Instant>,
     /// The small window a video was moved to.
     #[cfg(not(target_os = "android"))]
     small: Option<AnyWindowHandle>,
@@ -310,10 +334,21 @@ impl Root {
         let focus_lost = cx.on_focus_lost(window, |root, window, cx| root.take_focus(window, cx));
         // Coming back to the window: progress may have moved in Android's own player.
         let returned = cx.observe_window_activation(window, |root, window, cx| {
-            if window.is_window_active() {
-                root.refresh(cx);
+            if !window.is_window_active() {
+                #[cfg(target_os = "android")]
+                if crate::android::is_playing() {
+                    return;
+                }
+                root.left = Some(Instant::now());
+                return;
             }
+            let away = root.left.take().map(|left| left.elapsed()).unwrap_or_default();
+            if root.lock.is_none() && !away.is_zero() && lock::after(&Core::get(cx).store, away) {
+                root.lock = Some(cx.new(|cx| Lock::new(window, cx)));
+            }
+            root.refresh(cx);
         });
+        let locked = lock::is_set(&Core::get(cx).store).then(|| cx.new(|cx| Lock::new(window, cx)));
         let mut root = Self {
             focus,
             tab: Tab::Home,
@@ -334,6 +369,8 @@ impl Root {
             folded: Core::get(cx).flag("look.folded"),
             peek: Peek::Away,
             leaving: Task::ready(()),
+            lock: locked,
+            left: None,
             #[cfg(not(target_os = "android"))]
             small: None,
             seed: VERMILION,
@@ -348,7 +385,13 @@ impl Root {
                 None => log::warn!("KOMADO_OPEN names no screen: {screen}"),
             },
             Err(_) if pages::welcome::is_new(&Core::get(cx)) => root.welcome(cx),
-            Err(_) => {}
+            Err(_) => {
+                let start = Core::get(cx).store.setting("look.start").unwrap_or_default();
+                if let Some(Route::Tab(tab)) = first_screen(&start, cx) {
+                    root.tab = tab;
+                    root.refresh(cx);
+                }
+            }
         }
         root
     }
@@ -460,6 +503,9 @@ impl Root {
     }
 
     fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(lock) = self.lock.clone() {
+            return lock.update(cx, |lock, cx| lock.focus(window, cx));
+        }
         let focus = match self.stack.last() {
             Some(Page::Reader(page)) => page.read(cx).focus.clone(),
             #[cfg(not(target_os = "android"))]
@@ -860,6 +906,20 @@ impl Render for Root {
         #[cfg(target_os = "android")]
         crate::android::system_bars(crate::theme::is_light(cx));
         let colors = palette(cx);
+        if let Some(lock) = self.lock.clone() {
+            let bar = has_titlebar(window).then(|| self.titlebar(false, true, window, cx));
+            // Without the app's keys: none of them may lead past it.
+            return div()
+                .id("locked")
+                .size_full()
+                .bg(colors.bg)
+                .text_color(colors.text)
+                .text_size(px(15.))
+                .font_family(SANS)
+                .child(wallpaper(Scene::Settings, window, cx))
+                .child(div().relative().size_full().child(lock))
+                .children(bar);
+        }
         let (page, immersive) = self.page();
         let narrow = compact(window);
         let from = self.from;

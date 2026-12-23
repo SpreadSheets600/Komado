@@ -3,6 +3,7 @@
 use crate::backup::{Kept, Row};
 use crate::downloads::{Download, State};
 use crate::extensions::{Installed, Repo};
+use crate::local::LOCAL;
 use crate::model::{Entry, Kind, Link, Progress, Work};
 use crate::trackers::{Service, Track};
 use anyhow::{Context as _, Result};
@@ -112,6 +113,10 @@ pub struct Saved {
     pub found: i64,
     pub total: usize,
     pub done: usize,
+    /// How many of them are on this device.
+    pub kept: usize,
+    /// Why nobody answered when it was last asked about.
+    pub trouble: Option<String>,
     pub categories: Vec<i64>,
 }
 
@@ -119,6 +124,15 @@ impl Saved {
     pub fn left(&self) -> usize {
         self.total.saturating_sub(self.done)
     }
+}
+
+/// What someone calls a title themselves, instead of what AniList or a source does. Empty for theirs.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Own {
+    pub title: String,
+    pub cover: String,
+    pub blurb: String,
 }
 
 /// A page someone wants to find again.
@@ -182,6 +196,7 @@ impl Store {
 
     /// Remembers a title's details without changing whether it is in the library.
     pub fn save_work(&self, work: &Work) -> Result<()> {
+        let work = &self.renamed(work.clone());
         self.db().execute(
             "INSERT INTO works (key, kind, body) VALUES (?1, ?2, ?3)
              ON CONFLICT(key) DO UPDATE SET body = excluded.body",
@@ -194,6 +209,58 @@ impl Store {
         let body: Option<String> =
             self.db().query_row("SELECT body FROM works WHERE key = ?1", [key], |r| r.get(0)).optional()?;
         Ok(body.and_then(|body| serde_json::from_str(&body).ok()))
+    }
+
+    pub fn own(&self, key: &str) -> Own {
+        self.setting(&format!("own:{key}")).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    }
+
+    pub fn set_own(&self, key: &str, own: &Own) -> Result<()> {
+        self.set_setting(&format!("own:{key}"), &serde_json::to_string(own)?)
+    }
+
+    /// The title with someone's own name, cover and description, where they gave it any.
+    pub fn renamed(&self, mut work: Work) -> Work {
+        let Own { title, cover, blurb } = self.own(&work.key);
+        if !title.is_empty() && title != work.title {
+            // It is still found by the name it had.
+            let before = std::mem::replace(&mut work.title, title);
+            if !before.is_empty() && !work.aliases.contains(&before) {
+                work.aliases.insert(0, before);
+            }
+        }
+        if !cover.is_empty() {
+            work.cover = Some(cover);
+            work.color = None;
+        }
+        if !blurb.is_empty() {
+            work.blurb = Some(blurb);
+        }
+        work
+    }
+
+    /// Gives `to` everything remembered about `from`, which leaves the library.
+    pub fn join(&self, from: &Work, to: &Work) -> Result<()> {
+        let to = Work { link: to.link.clone().or(from.link.clone()), ..to.clone() };
+        self.set_in_library(&to, true)?;
+        let mut db = self.db();
+        let change = db.transaction()?;
+        change.execute(
+            "INSERT INTO progress (work, entry, label, position, total, done, updated_at, changed_at)
+             SELECT ?2, entry, label, position, total, done, updated_at, ?3 FROM progress WHERE work = ?1
+             ON CONFLICT(work, entry) DO UPDATE SET
+                position = iif(excluded.updated_at > updated_at, excluded.position, position),
+                total = iif(excluded.updated_at > updated_at, excluded.total, total),
+                done = max(done, excluded.done), updated_at = max(updated_at, excluded.updated_at),
+                changed_at = excluded.changed_at",
+            params![from.key, to.key, now()],
+        )?;
+        for table in ["bookmarks", "links", "work_categories", "downloads", "tracks"] {
+            let sql = format!("UPDATE OR IGNORE {table} SET work = ?2 WHERE work = ?1");
+            change.execute(&sql, params![from.key, to.key])?;
+        }
+        change.execute("UPDATE works SET saved_at = NULL, changed_at = ?2 WHERE key = ?1", params![from.key, now()])?;
+        Ok(change.commit()?)
     }
 
     pub fn in_library(&self, key: &str) -> Result<bool> {
@@ -221,7 +288,9 @@ impl Store {
                 (SELECT count(DISTINCT key) FROM entries e WHERE e.work = w.key),
                 (SELECT count(DISTINCT e.key) FROM entries e JOIN progress p ON p.work = e.work AND p.entry = e.key
                     WHERE e.work = w.key AND p.done),
-                (SELECT group_concat(category) FROM work_categories c WHERE c.work = w.key)
+                (SELECT group_concat(category) FROM work_categories c WHERE c.work = w.key),
+                (SELECT count(*) FROM downloads d WHERE d.work = w.key AND d.state = 'done'),
+                (SELECT value FROM settings s WHERE s.key = 'trouble:' || w.key AND s.value != '')
              FROM works w WHERE w.saved_at IS NOT NULL ORDER BY w.saved_at DESC, w.rowid DESC",
         )?;
         let mut rows = statement.query([])?;
@@ -235,6 +304,8 @@ impl Store {
                 found: row.get::<_, Option<i64>>(2)?.unwrap_or(0),
                 total: row.get::<_, i64>(3)? as usize,
                 done: row.get::<_, i64>(4)? as usize,
+                kept: row.get::<_, i64>(6)? as usize,
+                trouble: row.get(7)?,
                 categories: categories.iter().flat_map(|ids| ids.split(',')).flat_map(str::parse).collect(),
             });
         }
@@ -246,7 +317,28 @@ impl Store {
     pub fn categories(&self) -> Result<Vec<(i64, String)>> {
         let db = self.db();
         let mut statement = db.prepare("SELECT id, name FROM categories ORDER BY id")?;
-        Ok(statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?)
+        let mut lists: Vec<(i64, String)> =
+            statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?;
+        drop(statement);
+        drop(db);
+        // Those moved to the front, the last one first.
+        let front = self.lists_with("lists.front");
+        lists.sort_by_key(|(id, _)| std::cmp::Reverse(front.iter().position(|other| other == id)));
+        Ok(lists)
+    }
+
+    /// The lists a setting names, such as those kept out of the whole library.
+    pub fn lists_with(&self, setting: &str) -> Vec<i64> {
+        self.setting(setting).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    }
+
+    pub fn set_list_with(&self, setting: &str, list: i64, on: bool) -> Result<()> {
+        let mut lists = self.lists_with(setting);
+        lists.retain(|other| *other != list);
+        if on {
+            lists.push(list);
+        }
+        self.set_setting(setting, &serde_json::to_string(&lists)?)
     }
 
     /// The category of this name, made if there is none.
@@ -507,7 +599,7 @@ impl Store {
             }
         }
         let installed = self.extensions()?;
-        links.retain(|link| installed.iter().any(|extension| extension.package.pkg == link.pkg));
+        links.retain(|link| link.pkg == LOCAL || installed.iter().any(|ext| ext.package.pkg == link.pkg));
         Ok(links)
     }
 
@@ -1071,6 +1163,40 @@ mod tests {
         store.save_track(&a, &Track { off: true, ..track }).unwrap();
         store.await_track(&a, service, 6).unwrap();
         assert!(store.awaiting().unwrap().is_empty(), "not while it is off");
+    }
+
+    #[test]
+    fn two_of_one_title_become_one() {
+        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
+        let (from, to) = (work("src:a"), work("al:1"));
+        store.set_in_library(&from, true).unwrap();
+        for (work, progress) in [
+            (&from, at("n1", 20., true)),
+            (&from, at("n2", 7., false)),
+            (&to, at("n1", 3., false)),
+            (&to, at("n3", 5., false)),
+        ] {
+            store.set_progress(work, &progress).unwrap();
+        }
+        let list = store.add_category("Friday").unwrap();
+        store.set_category("src:a", list, true).unwrap();
+        store.join(&from, &to).unwrap();
+        let progress = store.progress("al:1").unwrap();
+        assert!(progress["n1"].done);
+        assert_eq!((progress["n2"].position, progress["n3"].position), (7., 5.));
+        let library = store.library().unwrap();
+        assert_eq!((library.len(), library[0].work.key.as_str()), (1, "al:1"));
+        assert_eq!(library[0].categories, [list]);
+    }
+
+    #[test]
+    fn names_of_ones_own_stay() {
+        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
+        store.set_own("a", &Own { title: "Mine".into(), ..Own::default() }).unwrap();
+        store.save_work(&work("a")).unwrap();
+        store.save_work(&store.work("a").unwrap().unwrap()).unwrap();
+        let kept = store.work("a").unwrap().unwrap();
+        assert_eq!((kept.title.as_str(), kept.aliases), ("Mine", vec!["a".to_owned()]));
     }
 
     #[test]

@@ -4,6 +4,7 @@ pub mod calendar;
 pub mod downloads;
 pub mod entry;
 pub mod extensions;
+pub mod health;
 pub mod home;
 pub mod keeping;
 pub mod library;

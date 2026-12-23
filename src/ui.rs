@@ -387,6 +387,29 @@ pub fn panel(cx: &App) -> Div {
     div().relative().p(px(18.)).child(framed(colors.surface, colors.line, LARGE))
 }
 
+/// Stands over the foot of a page while several things are chosen on it.
+pub fn choosing_bar(text: String, acts: Div, window: &Window, cx: &App) -> Div {
+    let colors = palette(cx);
+    let narrow = compact(window);
+    let text = div().flex_1().min_w_0().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(text);
+    let bar = div()
+        .relative()
+        .occlude()
+        .flex()
+        .items_center()
+        .gap(px(if narrow { 4. } else { 24. }))
+        .pl(px(16.))
+        .pr(px(6.))
+        .h(px(58.))
+        .when(narrow, |el| el.w_full())
+        .shadow(vec![lift(&colors)])
+        .child(framed(colors.surface, colors.line, LARGE))
+        .child(text)
+        .child(acts.flex_none());
+    let bottom = safe_bottom(window) - px(if narrow { 6. } else { 16. });
+    div().absolute().left_0().right_0().bottom(bottom).flex().justify_center().px(px(12.)).child(bar)
+}
+
 /// The colour of a title's own artwork.
 pub fn tint(work: &Work) -> Option<Hsla> {
     work.color.as_deref().and_then(parse_hex)

@@ -16,7 +16,10 @@ use gpui_mobile::{StatusBarContentStyle, SystemChromeStyle};
 use jni::objects::JValue;
 use serde_json::json;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 const PLAYER: &str = "io.github.spreadsheets600.komado.PlayerActivity";
 const PHONE: &str = "io.github.spreadsheets600.komado.Phone";
@@ -69,12 +72,14 @@ enum Event {
 }
 
 /// Where the player on screen sends its events.
+static PLAYING: AtomicBool = AtomicBool::new(false);
 static PLAYER_EVENTS: Mutex<Option<mpsc::UnboundedSender<Event>>> = Mutex::new(None);
 
 /// Opens the player over the app, and follows it until it closes.
 pub fn play(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize) {
     let (tx, rx) = mpsc::unbounded();
     *PLAYER_EVENTS.lock().unwrap() = Some(tx);
+    PLAYING.store(true, Ordering::Relaxed);
     // Not GPUI's threads: those sleep while another activity is in front.
     std::thread::spawn(move || {
         let number = |name: &str| choice(&core, &work, name).and_then(|text| text.parse::<f64>().ok());
@@ -330,6 +335,39 @@ pub fn downloading(now: Option<(&str, String)>) {
     }
 }
 
+/// Whether what goes over the connection in use is paid for or counted. Not when nobody knows.
+pub fn is_metered() -> bool {
+    let asked = mobile::with_env(|env| {
+        let activity = mobile::activity(env)?;
+        let name = env.new_string("connectivity").map_err(|e| e.to_string())?;
+        let answer = env
+            .call_method(
+                &activity,
+                jni::jni_str!("getSystemService"),
+                jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+                &[JValue::Object(&name)],
+            )
+            .and_then(|service| service.l())
+            .and_then(|service| {
+                env.call_method(&service, jni::jni_str!("isActiveNetworkMetered"), jni::jni_sig!("()Z"), &[])
+            })
+            .and_then(|answer| answer.z());
+        answer.map_err(|error| {
+            env.exception_clear();
+            error.to_string()
+        })
+    });
+    asked.unwrap_or_else(|error| {
+        log::warn!("asking about the connection: {error}");
+        false
+    })
+}
+
+/// Whether the player is over the app, or was a moment ago.
+pub fn is_playing() -> bool {
+    PLAYING.load(Ordering::Relaxed)
+}
+
 /// Calls `tell` of one of the app's own classes.
 fn tell(class: &str, method: &'static str, message: &str) -> Result<()> {
     mobile::with_env(|env| {
@@ -374,7 +412,10 @@ pub extern "system" fn Java_io_github_spreadsheets600_komado_PlayerActivity_even
         },
         "next" => Event::Next,
         "previous" => Event::Previous,
-        _ => Event::Closed,
+        _ => {
+            PLAYING.store(false, Ordering::Relaxed);
+            Event::Closed
+        }
     };
     if let Some(events) = PLAYER_EVENTS.lock().unwrap().as_ref() {
         events.unbounded_send(event).ok();

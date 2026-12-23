@@ -20,7 +20,20 @@ use std::{
 const MOST: u64 = 256 << 20;
 
 /// Settings that belong to one device, or that nobody else should read.
-const OWN: [&str; 6] = ["account.", "anilist.", "client.", "sync.", "downloads.folder", "updates.at"];
+const OWN: [&str; 11] = [
+    "account.",
+    "anilist.",
+    "client.",
+    "sync.",
+    "downloads.folder",
+    "updates.at",
+    "local.",
+    "lock.",
+    "trouble:",
+    "copies.",
+    // Numbers of lists, which another device gives out differently.
+    "lists.",
+];
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Backup {
@@ -127,11 +140,51 @@ pub fn everything(core: &Core) -> Result<Backup> {
     })
 }
 
-/// Brings a file in, and says what came. Extensions are for `reinstall`. Blocks.
-pub fn bring_in(core: &Core, path: &Path) -> Result<(usize, Backup)> {
+/// How many days are kept.
+const DAYS: usize = 3;
+
+/// The copies the app made by itself, newest first.
+pub fn copies(core: &Core) -> Vec<std::path::PathBuf> {
+    let files = std::fs::read_dir(core.data.join("copies")).into_iter().flatten().flatten();
+    let mut files: Vec<_> =
+        files.map(|file| file.path()).filter(|path| path.extension() == Some("gz".as_ref())).collect();
+    files.sort();
+    files.reverse();
+    files
+}
+
+/// Keeps a copy of everything once a day, for when something goes wrong. Blocks.
+pub fn copy_today(core: &Core) -> Result<()> {
+    let day = (now() + core.store.clock_offset()) / 86_400;
+    let (year, month, date) = crate::anilist::civil(day * 86_400);
+    let folder = core.data.join("copies");
+    let path = folder.join(format!("{year}-{month:02}-{date:02}.json.gz"));
+    // An empty library is what one of them is for, not worth one itself.
+    if path.exists() || core.store.library()?.is_empty() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&folder)?;
+    let part = path.with_extension("part");
+    std::fs::write(&part, pack(&everything(core)?)?)?;
+    std::fs::rename(part, path)?;
+    for old in copies(core).iter().skip(DAYS) {
+        std::fs::remove_file(old)?;
+    }
+    Ok(())
+}
+
+/// Brings a file in, and says what came. Extensions are for `reinstall`. What is newer here stays,
+/// unless `back` asks for how it was then. Blocks.
+pub fn bring_in(core: &Core, path: &Path, back: bool) -> Result<(usize, Backup)> {
     let mut file = Vec::new();
     std::fs::File::open(path)?.take(MOST).read_to_end(&mut file)?;
-    let backup = unpack(&file)?;
+    let mut backup = unpack(&file)?;
+    if back {
+        for kept in &mut backup.works {
+            kept.changed_at = now();
+            kept.progress.iter_mut().for_each(|row| row.changed_at = now());
+        }
+    }
     for list in &backup.lists {
         core.store.add_category(list)?;
     }

@@ -1,11 +1,11 @@
 use crate::anilist::{self, Listing, listings};
-use crate::app::{Route, Tab, go};
+use crate::app::{Route, Tab, go, refresh};
 use crate::core::Core;
-use crate::extensions::{Installed, Items, Source, sources};
+use crate::extensions::{FRONT, HIDDEN, Installed, Items, Source, all_sources, mark, marked, sources};
 use crate::input::{FieldEvent, TextField};
 use crate::mascot::Pose;
 use crate::model::{Kind, Work};
-use crate::overlay::say;
+use crate::overlay::{Item, menu, say};
 use crate::pages::{
     home::work_card,
     source::{Filters, check_button, filters_menu, source_settings},
@@ -365,6 +365,17 @@ impl Browse {
             let chosen = entry.clone();
             chip(("source", ix), label(&entry.1), self.source.as_ref() == Some(entry), cx)
                 .on_click(cx.listener(move |browse, _, _, cx| browse.show_source(Some(chosen.clone()), cx)))
+                .on_aux_click({
+                    let entry = entry.clone();
+                    move |event, window, cx| source_menu(entry.clone(), event.position(), window, cx)
+                })
+        });
+        let hidden = marked(&Core::get(cx), HIDDEN);
+        let any = all_sources(&Core::get(cx), self.kind).iter().any(|(_, source)| hidden.contains(&source.id));
+        let hidden = any.then(|| {
+            chip("hidden", "Hidden", false, cx)
+                .child(icon("ellipsis-vertical", 24., colors.muted))
+                .on_click(|event, window, cx| hidden_menu(event.position(), window, cx))
         });
         let listed = listings(self.kind).enumerate().map(|(ix, listing)| {
             chip(("listing", ix), listing.title, self.listing.id == listing.id, cx).on_click(cx.listener(
@@ -406,8 +417,9 @@ impl Browse {
                     )))
                     .child(kinds),
             )
-            .when(count > 0, |el| {
-                el.child(row("sources").child(from_anilist).children(everywhere).children(from_sources))
+            .when(count > 0 || any, |el| {
+                let row = row("sources").child(from_anilist).children(everywhere);
+                el.child(row.children(from_sources).children(hidden))
             })
             .when(self.source.is_some(), |el| el.child(row("offers").children(offers)))
             .when(self.source.is_none() && !self.everywhere && !searching, |el| {
@@ -459,6 +471,39 @@ impl Browse {
             page
         }
     }
+}
+
+fn toggle(setting: &'static str, source: &str, on: bool, cx: &mut App) {
+    if let Err(error) = mark(&Core::get(cx), setting, source, on) {
+        say(error.to_string(), cx);
+    }
+    refresh(cx);
+}
+
+fn source_menu((extension, source): (Installed, Source), at: Point<Pixels>, window: &Window, cx: &mut App) {
+    menu(label(&source), at, window, cx, move |cx| {
+        let front = marked(&Core::get(cx), FRONT).contains(&source.id);
+        let (first, hide) = (source.id.clone(), source.id.clone());
+        let (extension, source) = (extension.clone(), source.clone());
+        vec![
+            Item::toggle("Keep at the front", front, move |_, cx| toggle(FRONT, &first, !front, cx)),
+            Item::new("Settings", "settings", move |window, cx| {
+                source_settings(extension.clone(), source.clone(), at, window, cx)
+            }),
+            Item::new("Hide it, and ask it for nothing", "x", move |_, cx| toggle(HIDDEN, &hide, true, cx)),
+        ]
+    });
+}
+
+fn hidden_menu(at: Point<Pixels>, window: &Window, cx: &mut App) {
+    menu("Show again", at, window, cx, |cx| {
+        let core = Core::get(cx);
+        let hidden = marked(&core, HIDDEN);
+        let there = all_sources(&core, None).into_iter().filter(|(_, source)| hidden.contains(&source.id));
+        let items = there
+            .map(|(_, source)| Item::new(label(&source), "plus", move |_, cx| toggle(HIDDEN, &source.id, false, cx)));
+        items.collect()
+    });
 }
 
 /// A source's name, with its language if it has one.

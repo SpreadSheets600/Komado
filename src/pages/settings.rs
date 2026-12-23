@@ -3,11 +3,14 @@ use crate::core::Core;
 use crate::downloads;
 use crate::extensions;
 use crate::overlay::say;
-use crate::pages::{keeping::backups, tracking::accounts};
+use crate::pages::{
+    keeping::{backups, locking, own_files, pictures},
+    tracking::accounts,
+};
 use crate::pixel::{STEP, block};
 use crate::theme::{ACCENTS, Base, Theme, palette, palette_in};
 use crate::ui::*;
-use crate::updates::EVERY;
+use crate::updates::{EVERY, ONLY};
 use gpui::{prelude::*, *};
 
 const LANGUAGES: &[(&str, &str)] = &[
@@ -368,6 +371,14 @@ impl Render for Settings {
                 look(cx),
                 language(cx),
                 setting(
+                    "look.start",
+                    "Open on",
+                    "The page Komado starts with.",
+                    &[("", "Home"), ("manga", "Manga"), ("anime", "Anime"), ("library", "Library")],
+                    "",
+                    cx,
+                ),
+                setting(
                     "incognito",
                     "Incognito",
                     "While it is on, nothing you open is remembered: no history and no progress.",
@@ -381,6 +392,20 @@ impl Render for Settings {
                     "Whether repositories list the ones marked as adult.",
                     &[("0", "Hide"), ("1", "Show")],
                     "0",
+                    cx,
+                ),
+                locking(cx),
+                setting(
+                    "lock.after",
+                    "Lock again",
+                    "Once a PIN is set, how long you can be away before it is asked for.",
+                    &[
+                        ("0", "At once"),
+                        ("5", "After 5 minutes"),
+                        ("60", "After an hour"),
+                        ("start", "Only when it opens"),
+                    ],
+                    "5",
                     cx,
                 ),
             ],
@@ -476,6 +501,14 @@ impl Render for Settings {
                         cx,
                     ),
                     setting(
+                        "updates.only",
+                        "Which titles to look at",
+                        "Those that have ended are left alone. A list can be left out too: press and hold it in the library.",
+                        ONLY,
+                        "",
+                        cx,
+                    ),
+                    setting(
                         "updates.notify",
                         "Notifications",
                         "Tells you through the system when something new is out.",
@@ -508,9 +541,19 @@ impl Render for Settings {
                         cx,
                     ),
                 ];
-                if cfg!(not(target_os = "android")) {
+                if cfg!(target_os = "android") {
+                    shown.push(setting(
+                        "downloads.wifi",
+                        "Download over",
+                        "Mobile data may cost you. With Wi-Fi only, downloads wait until there is some.",
+                        &[("0", "Any connection"), ("1", "Wi-Fi only")],
+                        "0",
+                        cx,
+                    ));
+                } else {
                     shown.push(folder(cx));
                 }
+                shown.extend([own_files(cx), pictures(cx)]);
                 shown
             }
             Part::Accounts => vec![accounts(cx), backups(cx)],
