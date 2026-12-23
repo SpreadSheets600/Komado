@@ -401,7 +401,7 @@ impl Reader {
         if self.zoom > 1. || self.spent && touch || larger && self.pan.y != before {
             return;
         }
-        self.pulled = self.pulled + delta;
+        self.pulled += delta;
         let across = self.pulled.x.abs() > self.pulled.y.abs();
         let (far, forward) = if across {
             (self.pulled.x.abs(), (self.pulled.x > px(0.)) == self.right_to_left)
