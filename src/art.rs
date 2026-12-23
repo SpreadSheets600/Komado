@@ -14,7 +14,10 @@ use std::{
     future::Future,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -62,7 +65,7 @@ impl ArtKey {
     /// A title's cover. Those from a source are fetched the way that source does it.
     pub fn cover(work: &Work, fit: Fit) -> Option<Self> {
         let cover = work.cover.clone()?;
-        Some(match &work.link {
+        Some(match work.origin() {
             Some(link) if work.anilist.is_none() => Self {
                 origin: Origin::Source {
                     pkg: link.pkg.clone().into(),
@@ -136,8 +139,12 @@ pub async fn load(core: Core, key: ArtKey) -> Result<Art> {
             }
             Origin::Source { pkg, source, page, cover } => {
                 let extension = core.store.extension(pkg)?;
-                let params = json!({ "page": page, "target": path, "cover": cover });
+                // Two sizes of one image can download at once.
+                static DOWNLOADS: AtomicU64 = AtomicU64::new(0);
+                let part = path.with_extension(format!("{}.part", DOWNLOADS.fetch_add(1, Ordering::Relaxed)));
+                let params = json!({ "page": page, "target": part, "cover": cover });
                 core.host.source::<serde_json::Value>(&extension, source, "fetchImage", params).await?;
+                std::fs::rename(part, &path)?;
             }
         }
     }

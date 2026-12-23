@@ -1,7 +1,7 @@
 //! What Komado remembers, in one SQLite file.
 
 use crate::extensions::{Installed, Repo};
-use crate::model::{Kind, Progress, Work};
+use crate::model::{Kind, Link, Progress, Work};
 use anyhow::{Context as _, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -39,6 +39,13 @@ const SCHEMA: &str = "
         PRIMARY KEY (work, entry)
     );
     CREATE INDEX IF NOT EXISTS progress_recent ON progress(updated_at DESC);
+    CREATE TABLE IF NOT EXISTS links (
+        work TEXT NOT NULL,
+        pkg TEXT NOT NULL,
+        source TEXT NOT NULL,
+        body TEXT NOT NULL,
+        PRIMARY KEY (work, pkg, source)
+    );
     CREATE TABLE IF NOT EXISTS repos (url TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS extensions (pkg TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -146,6 +153,34 @@ impl Store {
         Ok(out)
     }
 
+    /// Remembers that a title is in a source.
+    pub fn save_link(&self, work: &str, link: &Link) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO links (work, pkg, source, body) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(work, pkg, source) DO UPDATE SET body = excluded.body",
+            params![work, link.pkg, link.source, serde_json::to_string(link)?],
+        )?;
+        Ok(())
+    }
+
+    /// Every installed source a title is known to be in, the one it uses first.
+    pub fn links(&self, work: &Work) -> Result<Vec<Link>> {
+        let bodies: Vec<String> = {
+            let db = self.db();
+            let mut statement = db.prepare("SELECT body FROM links WHERE work = ?1 ORDER BY rowid")?;
+            statement.query_map([&work.key], |row| row.get(0))?.collect::<Result<_, _>>()?
+        };
+        let mut links: Vec<Link> = work.link.iter().cloned().collect();
+        for link in bodies.iter().filter_map(|body| serde_json::from_str::<Link>(body).ok()) {
+            if links.iter().all(|known| !known.same_source(&link)) {
+                links.push(link);
+            }
+        }
+        let installed = self.extensions()?;
+        links.retain(|link| installed.iter().any(|extension| extension.package.pkg == link.pkg));
+        Ok(links)
+    }
+
     // Extensions
 
     pub fn repos(&self) -> Result<Vec<Repo>> {
@@ -243,6 +278,30 @@ mod tests {
 
     fn at(entry: &str, position: f64, done: bool) -> Progress {
         Progress { entry: entry.into(), label: entry.into(), position, total: 20., done }
+    }
+
+    #[test]
+    fn remembers_every_source_of_a_title() {
+        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
+        let link = |pkg: &str, url: &str| -> Link {
+            let body = serde_json::json!({ "pkg": pkg, "source": "1", "source_name": pkg, "url": url, "title": "" });
+            serde_json::from_value(body).unwrap()
+        };
+        for pkg in ["a", "b"] {
+            let package = serde_json::json!({
+                "pkg": pkg, "name": pkg, "version": "1", "code": 1, "lang": "en", "adult": false, "apk": "",
+                "icon": "", "kind": "MANGA"
+            });
+            let extension = serde_json::json!({ "package": package, "path": "", "sources": [] });
+            store.save_extension(&serde_json::from_value(extension).unwrap()).unwrap();
+        }
+        for link in [link("a", "/old"), link("gone", "/"), link("b", "/b"), link("a", "/a")] {
+            store.save_link("x", &link).unwrap();
+        }
+        let urls = |work: &Work| store.links(work).unwrap().into_iter().map(|link| link.url).collect::<Vec<_>>();
+        assert_eq!(urls(&work("x")), ["/a", "/b"]);
+        assert_eq!(urls(&Work { link: Some(link("b", "/b")), ..work("x") }), ["/b", "/a"], "the one in use is first");
+        assert!(urls(&work("y")).is_empty());
     }
 
     #[test]

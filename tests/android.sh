@@ -83,6 +83,9 @@ tap 286 850
 shoot library 5
 tap 80 290
 shoot entries 8
+# Its second source, a Mangayomi script.
+tap 275 671
+shoot script 8
 
 # Left with Back and opened again, then a setting changes under it.
 launch

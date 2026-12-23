@@ -216,7 +216,11 @@ impl Browse {
                     .pr(right)
                     .gap(px(12.))
                     .when(narrow, |el| el.flex_col())
-                    .child(div().when(!narrow, |el| el.flex_1().max_w(px(520.))).child(field(&self.field, cx)))
+                    .child(div().when(!narrow, |el| el.flex_1().max_w(px(520.))).child(field(
+                        "search",
+                        &self.field,
+                        cx,
+                    )))
                     .child(kinds),
             )
             .when(count > 0, |el| el.child(row("sources").child(from_anilist).children(from_sources)))
@@ -247,7 +251,7 @@ impl Browse {
 }
 
 /// A search box around a text field.
-pub fn field(field: &Entity<TextField>, cx: &App) -> Div {
+pub fn field(symbol: &'static str, field: &Entity<TextField>, cx: &App) -> Div {
     let colors = palette(cx);
     div()
         .flex()
@@ -260,7 +264,7 @@ pub fn field(field: &Entity<TextField>, cx: &App) -> Div {
         .border_1()
         .border_color(colors.line)
         .text_size(px(16.))
-        .child(icon("search", 18., colors.muted))
+        .child(icon(symbol, 18., colors.muted))
         .child(div().flex_1().min_w_0().child(field.clone()))
 }
 

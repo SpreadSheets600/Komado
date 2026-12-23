@@ -100,6 +100,7 @@ impl Installed {
             genres: Vec::new(),
             anilist: None,
             link: Some(self.link(source, item)),
+            origin: None,
         }
     }
 }
@@ -409,6 +410,35 @@ pub async fn entries(core: &Core, kind: Kind, link: &Link) -> Result<Vec<Entry>>
         }));
     }
     Ok(entries)
+}
+
+/// Asks a title's own source about an episode or chapter, and when that fails the others it is in.
+pub async fn from_any<T>(
+    core: &Core,
+    work: &Work,
+    entry: &Entry,
+    ask: impl AsyncFn(&Work, &Entry) -> Result<T>,
+) -> Result<T> {
+    let failure = match ask(work, entry).await {
+        Ok(found) => return Ok(found),
+        Err(error) => error,
+    };
+    // Without a number there is no telling which one it is elsewhere.
+    if entry.number < 0. {
+        return Err(failure);
+    }
+    for link in core.store.links(work)? {
+        if work.link.as_ref().is_some_and(|own| own.same_source(&link)) {
+            continue;
+        }
+        let Ok(listed) = entries(core, work.kind, &link).await else { continue };
+        let Some(same) = listed.iter().find(|other| other.number == entry.number) else { continue };
+        log::info!("{} from {} instead: {failure}", work.title, link.source_name);
+        if let Ok(found) = ask(&Work { link: Some(link), ..work.clone() }, same).await {
+            return Ok(found);
+        }
+    }
+    Err(failure)
 }
 
 /// How alike two titles are: shared letter pairs, ignoring case and punctuation.

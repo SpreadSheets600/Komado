@@ -57,6 +57,13 @@ pub struct TitlePage {
     field: Entity<TextField>,
     list: ListState,
     shelves: [ScrollHandle; 2],
+    /// Every source the title is known in.
+    links: Vec<Link>,
+    /// All installed sources were asked for it since the page opened.
+    looked: bool,
+    /// Why the list is not from the source chosen.
+    swapped: Option<String>,
+    search: Task<()>,
     work_task: Task<()>,
     window: AnyWindowHandle,
     _typed: Subscription,
@@ -99,6 +106,10 @@ impl TitlePage {
             field,
             list: ListState::new(3, ListAlignment::Top, px(600.)),
             shelves: Default::default(),
+            links: Vec::new(),
+            looked: false,
+            swapped: None,
+            search: Task::ready(()),
             work_task: Task::ready(()),
             window: window.window_handle(),
             _typed: typed,
@@ -184,7 +195,7 @@ impl TitlePage {
             genres: Vec<String>,
         }
         let core = Core::get(cx);
-        let Some(link) = self.work.link.clone() else { return };
+        let Some(link) = self.work.origin().cloned() else { return };
         cx.spawn(async move |this, cx| {
             let found: Result<Found> = async {
                 let extension = core.store.extension(&link.pkg)?;
@@ -210,62 +221,157 @@ impl TitlePage {
         .detach();
     }
 
-    /// Finds the title in a source if it has none, then lists its episodes or chapters.
+    /// Lists the title's episodes or chapters, after finding it in a source if it has none.
     fn connect(&mut self, cx: &mut Context<Self>) {
         if self.work.title.is_empty() {
             return;
         }
+        self.links = Core::get(cx).store.links(&self.work).unwrap_or_default();
+        if self.links.is_empty() { self.look(None, cx) } else { self.load_entries(cx) }
+    }
+
+    /// Asks the installed sources the title is not known in, all at once. The first that surely has it
+    /// is used if none is yet, or if those there were failed. The others are remembered.
+    fn look(&mut self, failure: Option<String>, cx: &mut Context<Self>) {
         let core = Core::get(cx);
-        if self.work.link.as_ref().is_some_and(|link| core.store.extension(&link.pkg).is_ok()) {
-            return self.load_entries(cx);
-        }
+        self.looked = true;
         let mut sources = sources(&core, self.work.kind);
+        let any = !sources.is_empty();
+        sources.retain(|(extension, source)| {
+            self.links.iter().all(|link| (&link.pkg, &link.source) != (&extension.package.pkg, &source.id))
+        });
         sources.truncate(MAX_SOURCES);
-        if sources.is_empty() {
-            self.stage = Stage::NoSources;
-            return cx.notify();
-        }
-        self.stage = Stage::Looking;
+        self.stage = match &failure {
+            None if !any => Stage::NoSources,
+            Some(error) if sources.is_empty() => Stage::Failed(error.clone()),
+            _ => Stage::Looking,
+        };
         cx.notify();
+        if !matches!(self.stage, Stage::Looking) {
+            return;
+        }
         let work = self.work.clone();
-        self.work_task = cx.spawn(async move |this, cx| {
-            let found = best_match(&core, &work, &sources).await;
-            this.update(cx, |page, cx| match found {
-                Ok(Some(link)) => page.choose(link, cx),
-                Ok(None) => {
-                    page.stage = Stage::NotFound;
-                    cx.notify();
+        self.search = cx.spawn(async move |this, cx| {
+            let mut asked: FuturesUnordered<_> =
+                sources.iter().map(|(extension, source)| find(&core, &work, extension, source)).collect();
+            let mut best: Option<(f32, Link)> = None;
+            let mut error = failure.clone();
+            while let Some(found) = asked.next().await {
+                match found {
+                    Ok(Some((score, link))) if score > 0.95 => {
+                        this.update(cx, |page, cx| page.found(link, cx)).ok();
+                    }
+                    Ok(Some((score, link))) if best.as_ref().is_none_or(|(top, _)| score > *top) => {
+                        best = Some((score, link));
+                    }
+                    Ok(_) => {}
+                    Err(problem) => {
+                        error.get_or_insert(problem.to_string());
+                    }
                 }
-                Err(error) => {
-                    page.stage = Stage::Failed(error.to_string());
-                    cx.notify();
+            }
+            this.update(cx, |page, cx| {
+                if !matches!(page.stage, Stage::Looking) {
+                    return;
                 }
+                page.stage = match (best, error) {
+                    // Only a likely match: fine to start with, not to swap a known one for.
+                    (Some((_, link)), _) if failure.is_none() => return page.choose(link, cx),
+                    (_, Some(error)) => Stage::Failed(error),
+                    _ => Stage::NotFound,
+                };
+                cx.notify();
             })
             .ok();
         });
     }
 
-    fn choose(&mut self, link: Link, cx: &mut Context<Self>) {
-        self.work.link = Some(link);
-        if let Err(error) = Core::get(cx).store.save_work(&self.work) {
-            log::error!("saving {}: {error}", self.work.title);
+    fn found(&mut self, link: Link, cx: &mut Context<Self>) {
+        if matches!(self.stage, Stage::Looking | Stage::Failed(_)) {
+            return self.choose(link, cx);
         }
+        self.remember(link, cx);
+        cx.notify();
+    }
+
+    fn remember(&mut self, link: Link, cx: &mut Context<Self>) {
+        let store = &Core::get(cx).store;
+        if let Err(error) = store.save_link(&self.work.key, &link) {
+            log::error!("saving a source of {}: {error}", self.work.title);
+        }
+        match self.links.iter_mut().find(|known| known.same_source(&link)) {
+            Some(known) => *known = link,
+            None => self.links.push(link),
+        }
+    }
+
+    fn choose(&mut self, link: Link, cx: &mut Context<Self>) {
         self.picker = None;
+        self.remember(link.clone(), cx);
+        self.use_link(link, cx);
         self.load_entries(cx);
     }
 
+    fn use_link(&mut self, link: Link, cx: &mut Context<Self>) {
+        // The one from before sources were remembered in a list of their own.
+        if let Some(before) = self.work.link.replace(link) {
+            if self.links.iter().all(|known| !known.same_source(&before)) {
+                self.remember(before.clone(), cx);
+            }
+            self.work.origin.get_or_insert(before);
+        }
+        if let Err(error) = Core::get(cx).store.save_work(&self.work) {
+            log::error!("saving {}: {error}", self.work.title);
+        }
+    }
+
+    /// From the source in use, or the first other one that answers.
     fn load_entries(&mut self, cx: &mut Context<Self>) {
-        let Some(link) = self.work.link.clone() else { return };
         let (core, kind) = (Core::get(cx), self.work.kind);
+        let mut links = self.links.clone();
+        links.sort_by_key(|link| !self.work.link.as_ref().is_some_and(|own| own.same_source(link)));
         self.stage = Stage::Loading;
+        self.swapped = None;
         cx.notify();
         self.work_task = cx.spawn(async move |this, cx| {
-            let found = entries(&core, kind, &link).await;
-            this.update(cx, |page, cx| match found {
-                Ok(entries) => page.show_entries(entries, cx),
-                Err(error) => {
-                    page.stage = Stage::Failed(error.to_string());
-                    cx.notify();
+            let mut failure = None;
+            let mut empty = false;
+            for link in &links {
+                match entries(&core, kind, link).await {
+                    Ok(entries) if entries.is_empty() => empty = true,
+                    Ok(entries) => {
+                        let link = link.clone();
+                        let swapped = (link != links[0]).then(|| {
+                            format!(
+                                "{} did not work just now. This is from {}.",
+                                links[0].source_name, link.source_name
+                            )
+                        });
+                        this.update(cx, |page, cx| {
+                            page.swapped = swapped;
+                            page.use_link(link, cx);
+                            page.show_entries(entries, cx);
+                        })
+                        .ok();
+                        return;
+                    }
+                    Err(error) => {
+                        failure.get_or_insert(error.to_string());
+                    }
+                }
+            }
+            this.update(cx, |page, cx| {
+                // One may have turned up since.
+                if let Some(new) = page.links.iter().find(|link| !links.contains(link)).cloned() {
+                    return page.choose(new, cx);
+                }
+                match failure {
+                    Some(error) if !page.looked => page.look(Some(error), cx),
+                    Some(error) if !empty => {
+                        page.stage = Stage::Failed(error);
+                        cx.notify();
+                    }
+                    _ => page.show_entries(Vec::new(), cx),
                 }
             })
             .ok();
@@ -399,7 +505,7 @@ impl TitlePage {
             .flex_col()
             .gap(px(16.))
             .child(div().flex().flex_wrap().gap(px(8.)).children(chips))
-            .child(div().max_w(px(520.)).child(field(&self.field, cx)))
+            .child(div().max_w(px(520.)).child(field("search", &self.field, cx)))
             .child(if let Some(error) = &picker.error {
                 div().text_color(colors.muted).child(error.clone()).into_any_element()
             } else if picker.loading {
@@ -601,13 +707,26 @@ impl TitlePage {
         if self.part == Part::Related {
             return page.child(row);
         }
-        let source = self.work.link.as_ref().map(|link| link.source_name.clone());
+        let own = self.work.link.as_ref();
+        let known: Vec<_> = self
+            .links
+            .iter()
+            .enumerate()
+            .map(|(ix, link)| {
+                let on = own.is_some_and(|own| own.same_source(link));
+                let link = link.clone();
+                chip(("known", ix), link.source_name.clone(), on, cx)
+                    .on_click(cx.listener(move |page, _, _, cx| page.choose(link.clone(), cx)))
+            })
+            .collect();
+        let swapped = self.swapped.clone().map(|why| div().text_size(px(14.)).text_color(colors.muted).child(why));
         let row = row
+            .children(known)
             .when(!matches!(self.stage, Stage::NoSources), |el| {
                 el.child(
-                    chip("source", source.unwrap_or_else(|| "Choose a source".into()), false, cx)
+                    chip("source", if self.links.is_empty() { "Choose a source" } else { "Sources" }, false, cx)
                         .aria_expanded(self.picker.is_some())
-                        .child(icon("chevron-down", 16., colors.muted))
+                        .child(icon("layers", 16., colors.muted))
                         .on_click(cx.listener(|page, _, window, cx| page.open_picker(window, cx))),
                 )
             })
@@ -623,7 +742,7 @@ impl TitlePage {
             });
         let picker = self.picker.as_ref().map(|picker| self.picker(picker, window, cx));
         let state = self.state(cx);
-        page.child(row).children(picker).children(state)
+        page.child(row).children(picker).children(swapped).children(state)
     }
 
     /// What stands in for the list while there is none.
@@ -632,6 +751,7 @@ impl TitlePage {
         let unit = kind.unit().to_lowercase();
         let again = |cx: &mut Context<Self>| {
             button("again", "Try again", Some("refresh-cw"), Tone::Quiet, cx).on_click(cx.listener(|page, _, _, cx| {
+                page.looked = false;
                 if page.work.title.is_empty() { page.load_details(cx) } else { page.connect(cx) }
             }))
         };
@@ -777,27 +897,6 @@ fn numeral(entry: &Entry, size: f32, cx: &App) -> Div {
         .text_size(px(size))
         .text_color(palette(cx).accent)
         .child(entry.number_label())
-}
-
-/// Asks every source at once, and takes the first that surely has it, else the closest.
-async fn best_match(core: &Core, work: &Work, sources: &[(Installed, Source)]) -> Result<Option<Link>> {
-    let mut asked: FuturesUnordered<_> =
-        sources.iter().map(|(extension, source)| find(core, work, extension, source)).collect();
-    let mut best: Option<(f32, Link)> = None;
-    let mut failure = None;
-    while let Some(found) = asked.next().await {
-        match found {
-            Ok(Some((score, link))) if score > 0.95 => return Ok(Some(link)),
-            Ok(Some((score, link))) if best.as_ref().is_none_or(|(top, _)| score > *top) => best = Some((score, link)),
-            Ok(_) => {}
-            Err(error) => failure = Some(error),
-        }
-    }
-    match (best, failure) {
-        (Some((_, link)), _) => Ok(Some(link)),
-        (None, Some(error)) => Err(error),
-        (None, None) => Ok(None),
-    }
 }
 
 impl Render for TitlePage {

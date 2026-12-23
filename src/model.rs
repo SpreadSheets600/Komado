@@ -50,6 +50,12 @@ pub struct Link {
     pub seasons: bool,
 }
 
+impl Link {
+    pub fn same_source(&self, other: &Link) -> bool {
+        (&self.pkg, &self.source) == (&other.pkg, &other.source)
+    }
+}
+
 /// A series, from AniList or straight from a source.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Work {
@@ -75,9 +81,16 @@ pub struct Work {
     pub genres: Vec<String>,
     pub anilist: Option<i64>,
     pub link: Option<Link>,
+    /// The source the title and its cover are from, once its chapters or episodes come from another.
+    #[serde(default)]
+    pub origin: Option<Link>,
 }
 
 impl Work {
+    pub fn origin(&self) -> Option<&Link> {
+        self.origin.as_ref().or(self.link.as_ref())
+    }
+
     /// A title known only by its AniList number, until its page has loaded.
     pub fn unknown(key: String, anilist: i64) -> Self {
         Self {
@@ -95,6 +108,7 @@ impl Work {
             genres: Vec::new(),
             anilist: Some(anilist),
             link: None,
+            origin: None,
         }
     }
 }
