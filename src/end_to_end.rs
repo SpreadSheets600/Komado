@@ -7,8 +7,10 @@
 use crate::anilist::{self, listings};
 use crate::art::{ArtKey, Fit, Origin, load};
 use crate::core::Core;
+use crate::downloads::{self, State};
 use crate::extensions::{Installed, Item, Items, Package, entries, find, from_any, install, sources, uninstall};
-use crate::model::{Entry, Kind, Progress, Work};
+use crate::model::{BlockKind, Entry, Kind, Progress, Work};
+use crate::pages::novel::fetch_text;
 use crate::updates::look;
 use crate::video::Stream;
 use futures::executor::block_on;
@@ -36,18 +38,12 @@ fn package(root: &Path, folder: &str, apk: &str, pkg: &str, kind: Kind, core: &C
     }
 }
 
-/// tests/site/mangayomi.js, saved as a download would have been.
-fn script(kind: Kind, core: &Core) -> Package {
-    let entry = json!({
-        "name": "Script", "id": 7, "lang": "en", "baseUrl": "http://fixture.test:8799",
-        "isManga": kind == Kind::Manga, "itemType": if kind == Kind::Manga { 0 } else { 1 },
-    });
-    let pkg = format!("mangayomi.{}", kind.unit());
-    let code = include_str!("../tests/site/mangayomi.js");
+/// A script saved as a download would have been, below its entry in an index.
+fn scripted(pkg: String, name: &str, kind: Kind, entry: Value, code: &str, core: &Core) -> Package {
     std::fs::write(core.data.join(format!("extensions/{pkg}-1.js")), format!("//{entry}\n{code}")).unwrap();
     Package {
         pkg,
-        name: "Script".into(),
+        name: name.into(),
         version: "1.0".into(),
         code: 1,
         lang: "en".into(),
@@ -58,6 +54,62 @@ fn script(kind: Kind, core: &Core) -> Package {
         signer: None,
         script: Some(entry),
     }
+}
+
+/// tests/site/mangayomi.js.
+fn script(kind: Kind, core: &Core) -> Package {
+    let entry = json!({
+        "name": "Script", "id": 7, "lang": "en", "baseUrl": "http://fixture.test:8799",
+        "isManga": kind == Kind::Manga, "itemType": if kind == Kind::Manga { 0 } else { 1 },
+    });
+    let code = include_str!("../tests/site/mangayomi.js");
+    scripted(format!("mangayomi.{}", kind.unit()), "Script", kind, entry, code, core)
+}
+
+/// Reads a novel through an LNReader plugin, and leaves it in the middle of a chapter.
+async fn novel(core: &Core) {
+    let entry = json!({ "id": "fixture.novels", "name": "Pages", "lang": "en", "site": "http://fixture.test:8799/" });
+    let code = include_str!("../tests/site/lnreader.js");
+    let package = scripted("lnreader.fixture".into(), "Pages", Kind::Novel, entry, code, core);
+    let extension = install(core.clone(), package).await.unwrap();
+    let source = &extension.sources[0];
+    assert_eq!((source.lang.as_str(), source.supports_latest), ("en", Some(true)));
+    let ask = async |method: &str, params: Value| -> Value {
+        core.host.source(&extension, &source.id, method, params).await.unwrap()
+    };
+    let found = ask("popular", json!({ "page": 1 })).await;
+    assert_eq!((&found["items"][0]["title"], &found["hasNextPage"]), (&json!("Fixture Novel"), &json!(true)));
+    assert_eq!(ask("latest", json!({ "page": 2 })).await["hasNextPage"], false);
+    let filters = ask("filters", json!({})).await;
+    assert_eq!((&filters[0]["type"], &filters[0]["values"]), (&json!("select"), &json!(["Name", "New"])));
+    assert_eq!(ask("search", json!({ "query": "", "filters": filters })).await["items"][0]["url"], "/novel/1");
+    assert_eq!(ask("details", json!({ "url": "/novel/1" })).await["genres"], json!(["Action", "Drama"]));
+
+    let wanted = Work { title: "Fixture Novel".into(), kind: Kind::Novel, ..Work::unknown("al:3".into(), 3) };
+    let (_, link) = find(core, &wanted, &extension, source).await.unwrap().expect("the title is found");
+    let entries = entries(core, Kind::Novel, &link).await.unwrap();
+    assert_eq!((entries.len(), entries[0].number), (12, 12.), "the newest is first");
+    let chapter = entries.into_iter().find(|entry| entry.number == 3.).unwrap();
+    let item: Item = serde_json::from_value(found["items"][0].clone()).unwrap();
+    let work = extension.work(source, &item);
+    let text = fetch_text(core, &work, &chapter).await.unwrap();
+    assert_eq!((text.len(), text[0].kind), (39, BlockKind::Heading));
+    assert!(text[2].runs.iter().any(|run| run.italic && run.text == "Nobody counts lamps"), "{:?}", text[2]);
+    ask("setPreference", json!({ "key": "signed", "value": true })).await;
+    assert_eq!(ask("preferences", json!({})).await[0]["value"], true);
+    assert_eq!(fetch_text(core, &work, &chapter).await.unwrap().len(), 40, "the plugin sees its setting");
+
+    download(core, &work, &chapter).await;
+    let progress =
+        Progress { entry: chapter.key(), label: chapter.label(Kind::Novel), position: 9., total: 40., done: false };
+    core.store.set_progress(&work, &progress).unwrap();
+    leave_key(&work);
+}
+
+/// For KOMADO_OPEN=resume:<key>.
+fn leave_key(work: &Work) {
+    let keys = PathBuf::from(std::env::var_os("KOMADO_TEST_EXTENSIONS").unwrap());
+    std::fs::write(keys.join(format!("{}.key", work.kind.shelf())), &work.key).unwrap();
 }
 
 /// A title found through a Mangayomi script, with its third chapter or episode.
@@ -89,17 +141,49 @@ async fn half_finish(core: &Core, kind: Kind, title: &str, method: &str) -> (Wor
     let entry = entries.into_iter().find(|entry| entry.number == 3.).unwrap();
     let progress = Progress { entry: entry.key(), label: entry.label(kind), position: 4., total: 8., done: false };
     core.store.set_progress(&work, &progress).unwrap();
-    // For KOMADO_OPEN=resume:<key>.
-    let keys = PathBuf::from(std::env::var_os("KOMADO_TEST_EXTENSIONS").unwrap());
-    std::fs::write(keys.join(format!("{}.key", kind.unit())), &work.key).unwrap();
+    leave_key(&work);
     (work, entry)
+}
+
+/// Downloads an episode or a chapter, and reads it from the device.
+async fn download(core: &Core, work: &Work, entry: &Entry) {
+    downloads::add(core, work, &[entry]).unwrap();
+    let kept = (0..240).find_map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let now = core.store.download(&work.key, &entry.key()).unwrap().unwrap();
+        assert_ne!(now.state, State::Failed, "{:?}", now.error);
+        (now.state == State::Done).then_some(now)
+    });
+    let kept = kept.expect("the download ends");
+    assert!(kept.bytes > 0 && kept.done == kept.total, "{kept:?}");
+    match work.kind {
+        Kind::Manga => {
+            let pages = downloads::pages(core, work, entry).unwrap();
+            assert_eq!(pages.len(), 8);
+            assert!(pages[0].ends_with("0001.png") || pages[0].ends_with("0001.jpg"), "{:?}", pages[0]);
+            let key = ArtKey { origin: Origin::File(pages[1].clone().into()), fit: Fit::Page };
+            let page = load(core.clone(), key).await.unwrap();
+            assert_eq!((page.width, page.height), (600, 980));
+        }
+        Kind::Novel => assert_eq!(downloads::text(core, work, entry).unwrap().len(), 40),
+        Kind::Anime => {
+            let video = downloads::video(core, work, entry).unwrap();
+            let playlist = url::Url::parse(&video.url).unwrap().to_file_path().unwrap();
+            let text = std::fs::read_to_string(&playlist).unwrap();
+            let pieces: Vec<_> = text.lines().filter(|line| !line.starts_with('#')).collect();
+            assert!(!pieces.is_empty(), "{text}");
+            for piece in pieces {
+                assert!(playlist.with_file_name(piece).metadata().unwrap().len() > 0, "{piece}");
+            }
+        }
+    }
 }
 
 /// More titles for the pictures, when AniList answers.
 fn fill_library(core: &Core) {
     let list = core.store.add_category("Weekend").unwrap();
     core.store.add_category("Read next").unwrap();
-    for kind in [Kind::Anime, Kind::Manga] {
+    for kind in Kind::ALL {
         let Ok((works, _)) = anilist::browse(core, listings(kind).nth(2).unwrap(), 1) else { return };
         for (ix, work) in works.iter().take(9).enumerate() {
             core.store.set_in_library(work, true).unwrap();
@@ -122,8 +206,10 @@ fn extensions_give_pages_and_video() {
         let anime = package(&root, "animeapk", "testanime.apk", "com.mediumdev.scancore.testanime", Kind::Anime, &core);
         install(core.clone(), anime).await.unwrap();
 
+        novel(&core).await;
         let (work, chapter) = half_finish(&core, Kind::Manga, "Fixture One", "chapters").await;
         core.store.set_in_library(&work, true).unwrap();
+        download(&core, &work, &chapter).await;
         let cover = load(core.clone(), ArtKey::cover(&work, Fit::Thumb).unwrap()).await.unwrap();
         assert_eq!((cover.width, cover.height), (300, 430));
         let link = work.link.unwrap();
@@ -139,6 +225,7 @@ fn extensions_give_pages_and_video() {
         assert_eq!((page.width, page.height), (600, 980));
 
         let (work, episode) = half_finish(&core, Kind::Anime, "Fixture Anime", "episodes").await;
+        download(&core, &work, &episode).await;
         let stream = Stream::open(core.clone(), &work, &episode).await.unwrap();
         let (_, videos) = stream.first().await.unwrap();
         assert_eq!(videos.len(), 2);

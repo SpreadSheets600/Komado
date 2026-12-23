@@ -1,7 +1,10 @@
 //! What Komado remembers, in one SQLite file.
 
+use crate::backup::{Kept, Row};
+use crate::downloads::{Download, State};
 use crate::extensions::{Installed, Repo};
 use crate::model::{Entry, Kind, Link, Progress, Work};
+use crate::trackers::{Service, Track};
 use anyhow::{Context as _, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -60,6 +63,30 @@ const SCHEMA: &str = "
         category INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
         PRIMARY KEY (work, category)
     );
+    CREATE TABLE IF NOT EXISTS downloads (
+        work TEXT NOT NULL REFERENCES works(key) ON DELETE CASCADE,
+        key TEXT NOT NULL,
+        entry TEXT NOT NULL,
+        link TEXT NOT NULL,
+        folder TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'waiting',
+        error TEXT,
+        done INTEGER NOT NULL DEFAULT 0,
+        total INTEGER NOT NULL DEFAULT 0,
+        bytes INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (work, key)
+    );
+    CREATE TABLE IF NOT EXISTS tracks (
+        work TEXT NOT NULL REFERENCES works(key) ON DELETE CASCADE,
+        service TEXT NOT NULL,
+        id TEXT NOT NULL DEFAULT '',
+        title TEXT NOT NULL DEFAULT '',
+        mark TEXT,
+        off INTEGER NOT NULL DEFAULT 0,
+        -- The last one finished that the site has not heard of.
+        waiting INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (work, service)
+    );
     CREATE TABLE IF NOT EXISTS repos (url TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS extensions (pkg TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -98,6 +125,7 @@ fn kind_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Anime => "anime",
         Kind::Manga => "manga",
+        Kind::Novel => "novel",
     }
 }
 
@@ -108,6 +136,16 @@ impl Store {
 
     fn with(connection: Connection) -> Result<Self> {
         connection.execute_batch(SCHEMA)?;
+        // The first versions did not note when something changed.
+        for (table, known) in [("works", "saved_at"), ("progress", "max(updated_at, 1)")] {
+            let sql = "SELECT count(*) FROM pragma_table_info(?1) WHERE name = 'changed_at'";
+            if connection.query_row(sql, [table], |row| row.get::<_, i64>(0))? == 0 {
+                connection.execute_batch(&format!(
+                    "ALTER TABLE {table} ADD COLUMN changed_at INTEGER NOT NULL DEFAULT 0;
+                     UPDATE {table} SET changed_at = coalesce({known}, 0);"
+                ))?;
+            }
+        }
         Ok(Self(Mutex::new(connection)))
     }
 
@@ -148,7 +186,10 @@ impl Store {
 
     pub fn set_in_library(&self, work: &Work, saved: bool) -> Result<()> {
         self.save_work(work)?;
-        self.db().execute("UPDATE works SET saved_at = ?2 WHERE key = ?1", params![work.key, saved.then(now)])?;
+        self.db().execute(
+            "UPDATE works SET saved_at = ?2, changed_at = ?3 WHERE key = ?1",
+            params![work.key, saved.then(now), now()],
+        )?;
         Ok(())
     }
 
@@ -199,12 +240,22 @@ impl Store {
 
     pub fn rename_category(&self, id: i64, name: &str) -> Result<()> {
         self.db().execute("UPDATE OR IGNORE categories SET name = ?2 WHERE id = ?1", params![id, name])?;
-        Ok(())
+        self.touch_category(id)
     }
 
     /// Its titles stay in the library.
     pub fn remove_category(&self, id: i64) -> Result<()> {
+        self.touch_category(id)?;
         self.db().execute("DELETE FROM categories WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Everything in it has changed.
+    fn touch_category(&self, id: i64) -> Result<()> {
+        self.db().execute(
+            "UPDATE works SET changed_at = ?2 WHERE key IN (SELECT work FROM work_categories WHERE category = ?1)",
+            params![id, now()],
+        )?;
         Ok(())
     }
 
@@ -220,7 +271,9 @@ impl Store {
         } else {
             "DELETE FROM work_categories WHERE work = ?1 AND category = ?2"
         };
-        self.db().execute(sql, params![work, category])?;
+        let db = self.db();
+        db.execute(sql, params![work, category])?;
+        db.execute("UPDATE works SET changed_at = ?2 WHERE key = ?1", params![work, now()])?;
         Ok(())
     }
 
@@ -297,10 +350,11 @@ impl Store {
         let change = db.transaction()?;
         for entry in entries {
             change.execute(
-                "INSERT INTO progress (work, entry, label, position, total, done, updated_at)
-                 VALUES (?1, ?2, ?3, 0, 0, ?4, 0)
-                 ON CONFLICT(work, entry) DO UPDATE SET done = excluded.done, position = 0",
-                params![work.key, entry.key(), entry.label(work.kind), done],
+                "INSERT INTO progress (work, entry, label, position, total, done, updated_at, changed_at)
+                 VALUES (?1, ?2, ?3, 0, 0, ?4, 0, ?5)
+                 ON CONFLICT(work, entry) DO UPDATE SET done = excluded.done, position = 0,
+                     changed_at = excluded.changed_at",
+                params![work.key, entry.key(), entry.label(work.kind), done, now()],
             )?;
         }
         Ok(change.commit()?)
@@ -329,8 +383,9 @@ impl Store {
     /// Takes one entry, a whole title or everything out of history. What was finished stays finished.
     pub fn forget(&self, work: Option<&str>, entry: Option<&str>) -> Result<()> {
         self.db().execute(
-            "UPDATE progress SET updated_at = 0 WHERE (?1 IS NULL OR work = ?1) AND (?2 IS NULL OR entry = ?2)",
-            params![work, entry],
+            "UPDATE progress SET updated_at = 0, changed_at = ?3
+             WHERE updated_at > 0 AND (?1 IS NULL OR work = ?1) AND (?2 IS NULL OR entry = ?2)",
+            params![work, entry, now()],
         )?;
         Ok(())
     }
@@ -342,10 +397,11 @@ impl Store {
         self.save_work(work)?;
         self.db().execute(
             // Going back to an earlier page does not make a finished chapter unread.
-            "INSERT INTO progress (work, entry, label, position, total, done, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "INSERT INTO progress (work, entry, label, position, total, done, updated_at, changed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
              ON CONFLICT(work, entry) DO UPDATE SET label = excluded.label, position = excluded.position,
-                total = excluded.total, done = max(done, excluded.done), updated_at = excluded.updated_at",
+                total = excluded.total, done = max(done, excluded.done), updated_at = excluded.updated_at,
+                changed_at = excluded.changed_at",
             params![work.key, progress.entry, progress.label, progress.position, progress.total, progress.done, now()],
         )?;
         Ok(())
@@ -405,6 +461,90 @@ impl Store {
         Ok(links)
     }
 
+    // Downloads
+
+    /// One that failed waits again.
+    pub fn add_download(&self, work: &Work, link: &Link, entry: &Entry, folder: &str) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO downloads (work, key, entry, link, folder) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(work, key) DO UPDATE SET state = 'waiting', error = NULL WHERE state = 'failed'",
+            params![work.key, entry.key(), serde_json::to_string(entry)?, serde_json::to_string(link)?, folder],
+        )?;
+        Ok(())
+    }
+
+    fn downloads_where(&self, filter: &str, values: impl rusqlite::Params) -> Result<Vec<Download>> {
+        let db = self.db();
+        let mut statement = db.prepare(&format!(
+            "SELECT w.body, d.entry, d.link, d.folder, d.state, d.error, d.done, d.total, d.bytes
+             FROM downloads d JOIN works w ON w.key = d.work WHERE {filter} ORDER BY d.rowid"
+        ))?;
+        let mut rows = statement.query(values)?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let text = |ix| row.get::<_, String>(ix);
+            out.push(Download {
+                work: serde_json::from_str(&text(0)?)?,
+                entry: serde_json::from_str(&text(1)?)?,
+                link: serde_json::from_str(&text(2)?)?,
+                folder: text(3)?,
+                state: match text(4)?.as_str() {
+                    "done" => State::Done,
+                    "failed" => State::Failed,
+                    _ => State::Waiting,
+                },
+                error: row.get(5)?,
+                done: row.get::<_, i64>(6)? as u64,
+                total: row.get::<_, i64>(7)? as u64,
+                bytes: row.get::<_, i64>(8)? as u64,
+            });
+        }
+        Ok(out)
+    }
+
+    /// In the order they were asked for.
+    pub fn downloads(&self) -> Result<Vec<Download>> {
+        self.downloads_where("1", [])
+    }
+
+    pub fn downloads_of(&self, work: &str) -> Result<Vec<Download>> {
+        self.downloads_where("d.work = ?1", [work])
+    }
+
+    pub fn download(&self, work: &str, key: &str) -> Result<Option<Download>> {
+        Ok(self.downloads_where("d.work = ?1 AND d.key = ?2", [work, key])?.pop())
+    }
+
+    pub fn next_download(&self) -> Result<Option<Download>> {
+        Ok(self.downloads_where("d.state = 'waiting'", [])?.into_iter().next())
+    }
+
+    pub fn set_download(&self, work: &str, key: &str, state: State, error: Option<&str>) -> Result<()> {
+        let state = match state {
+            State::Waiting => "waiting",
+            State::Done => "done",
+            State::Failed => "failed",
+        };
+        self.db().execute(
+            "UPDATE downloads SET state = ?3, error = ?4 WHERE work = ?1 AND key = ?2",
+            params![work, key, state, error],
+        )?;
+        Ok(())
+    }
+
+    pub fn count_download(&self, work: &str, key: &str, done: u64, total: u64, bytes: u64) -> Result<()> {
+        self.db().execute(
+            "UPDATE downloads SET done = ?3, total = ?4, bytes = ?5 WHERE work = ?1 AND key = ?2",
+            params![work, key, done as i64, total as i64, bytes as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_download(&self, work: &str, key: &str) -> Result<()> {
+        self.db().execute("DELETE FROM downloads WHERE work = ?1 AND key = ?2", [work, key])?;
+        Ok(())
+    }
+
     // Extensions
 
     pub fn repos(&self) -> Result<Vec<Repo>> {
@@ -438,7 +578,7 @@ impl Store {
             "INSERT INTO extensions (pkg, body) VALUES (?1, ?2) ON CONFLICT(pkg) DO UPDATE SET body = excluded.body",
             params![extension.package.pkg, serde_json::to_string(extension)?],
         )?;
-        Ok(())
+        self.adopt(extension)
     }
 
     pub fn remove_extension(&self, pkg: &str) -> Result<()> {
@@ -446,7 +586,232 @@ impl Store {
         Ok(())
     }
 
+    // Lists on other sites
+
+    pub fn tracks(&self, work: &str) -> Result<Vec<Track>> {
+        let db = self.db();
+        let mut statement = db.prepare("SELECT service, id, title, mark, off FROM tracks WHERE work = ?1")?;
+        let mut rows = statement.query([work])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let Some(service) = Service::named(&row.get::<_, String>(0)?) else { continue };
+            let mark: Option<String> = row.get(3)?;
+            out.push(Track {
+                service,
+                id: row.get(1)?,
+                title: row.get(2)?,
+                mark: mark.and_then(|mark| serde_json::from_str(&mark).ok()),
+                off: row.get(4)?,
+            });
+        }
+        Ok(out)
+    }
+
+    pub fn save_track(&self, work: &Work, track: &Track) -> Result<()> {
+        if self.work(&work.key)?.is_none() {
+            self.save_work(work)?;
+        }
+        let mark = track.mark.as_ref().map(serde_json::to_string).transpose()?;
+        self.db().execute(
+            "INSERT INTO tracks (work, service, id, title, mark, off) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(work, service) DO UPDATE SET id = excluded.id, title = excluded.title,
+                 mark = excluded.mark, off = excluded.off",
+            params![work.key, track.service.name(), track.id, track.title, mark, track.off],
+        )?;
+        Ok(())
+    }
+
+    /// A site has to hear that `number` was finished.
+    pub fn await_track(&self, work: &Work, service: Service, number: u32) -> Result<()> {
+        if self.work(&work.key)?.is_none() {
+            self.save_work(work)?;
+        }
+        self.db().execute(
+            "INSERT INTO tracks (work, service, waiting) VALUES (?1, ?2, ?3)
+             ON CONFLICT(work, service) DO UPDATE SET waiting = max(waiting, excluded.waiting) WHERE NOT off",
+            params![work.key, service.name(), number],
+        )?;
+        Ok(())
+    }
+
+    pub fn awaiting(&self) -> Result<Vec<(Work, Service, u32)>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT w.body, t.service, t.waiting FROM tracks t JOIN works w ON w.key = t.work
+             WHERE t.waiting > 0 AND NOT t.off",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let (body, service): (String, String) = (row.get(0)?, row.get(1)?);
+            if let (Ok(work), Some(service)) = (serde_json::from_str(&body), Service::named(&service)) {
+                out.push((work, service, row.get(2)?));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Unless a later one was finished while it was told.
+    pub fn heard(&self, work: &str, service: Service, number: u32) -> Result<()> {
+        self.db().execute(
+            "UPDATE tracks SET waiting = 0 WHERE work = ?1 AND service = ?2 AND waiting <= ?3",
+            params![work, service.name(), number],
+        )?;
+        Ok(())
+    }
+
+    // Backups
+
+    /// Every title something is remembered about, in an order that is the same on every device.
+    pub fn kept(&self) -> Result<Vec<Kept>> {
+        let db = self.db();
+        let mut works = db.prepare(
+            "SELECT key, body, saved_at, changed_at FROM works w
+             WHERE changed_at > 0 OR EXISTS (SELECT 1 FROM progress p WHERE p.work = w.key) ORDER BY key",
+        )?;
+        let mut lists = db.prepare(
+            "SELECT c.name FROM work_categories w JOIN categories c ON c.id = w.category WHERE w.work = ?1 ORDER BY c.name",
+        )?;
+        let mut progress = db.prepare(
+            "SELECT entry, label, position, total, done, updated_at, changed_at FROM progress WHERE work = ?1 ORDER BY entry",
+        )?;
+        let mut links = db.prepare("SELECT body FROM links WHERE work = ?1 ORDER BY rowid")?;
+        let mut tracks = db.prepare("SELECT service, id, title FROM tracks WHERE work = ?1 AND id != ''")?;
+        let mut rows = works.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let key: String = row.get(0)?;
+            let Ok(work) = serde_json::from_str(&row.get::<_, String>(1)?) else { continue };
+            let bodies = links.query_map([&key], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+            out.push(Kept {
+                work,
+                saved_at: row.get(2)?,
+                changed_at: row.get(3)?,
+                lists: lists.query_map([&key], |row| row.get(0))?.collect::<Result<_, _>>()?,
+                progress: progress
+                    .query_map([&key], |row| {
+                        Ok(Row {
+                            entry: row.get(0)?,
+                            label: row.get(1)?,
+                            position: row.get(2)?,
+                            total: row.get(3)?,
+                            done: row.get(4)?,
+                            at: row.get(5)?,
+                            changed_at: row.get(6)?,
+                        })
+                    })?
+                    .collect::<Result<_, _>>()?,
+                links: bodies.iter().filter_map(|body| serde_json::from_str(body).ok()).collect(),
+                tracks: tracks
+                    .query_map([&key], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                    .collect::<Result<_, _>>()?,
+                entries: Vec::new(),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Adds what others remember. Of what both know, whatever changed last counts.
+    pub fn merge(&self, works: &[Kept]) -> Result<()> {
+        let mut db = self.db();
+        let change = db.transaction()?;
+        for kept in works {
+            let key = &kept.work.key;
+            change.execute(
+                "INSERT OR IGNORE INTO works (key, kind, body) VALUES (?1, ?2, ?3)",
+                params![key, kind_name(kept.work.kind), serde_json::to_string(&kept.work)?],
+            )?;
+            let newer = change.execute(
+                "UPDATE works SET saved_at = ?2, changed_at = ?3 WHERE key = ?1 AND changed_at < ?3",
+                params![key, kept.saved_at, kept.changed_at],
+            )?;
+            if newer > 0 {
+                change.execute("DELETE FROM work_categories WHERE work = ?1", [key])?;
+                for list in &kept.lists {
+                    change.execute("INSERT OR IGNORE INTO categories (name) VALUES (?1)", [list])?;
+                    change.execute(
+                        "INSERT OR IGNORE INTO work_categories (work, category)
+                         SELECT ?1, id FROM categories WHERE name = ?2",
+                        params![key, list],
+                    )?;
+                }
+            }
+            for row in &kept.progress {
+                change.execute(
+                    "INSERT INTO progress (work, entry, label, position, total, done, updated_at, changed_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                     ON CONFLICT(work, entry) DO UPDATE SET label = excluded.label, position = excluded.position,
+                        total = excluded.total, done = excluded.done, updated_at = excluded.updated_at,
+                        changed_at = excluded.changed_at
+                     WHERE excluded.changed_at > changed_at",
+                    params![key, row.entry, row.label, row.position, row.total, row.done, row.at, row.changed_at],
+                )?;
+            }
+            for link in &kept.links {
+                change.execute(
+                    "INSERT OR IGNORE INTO links (work, pkg, source, body) VALUES (?1, ?2, ?3, ?4)",
+                    params![key, link.pkg, link.source, serde_json::to_string(link)?],
+                )?;
+            }
+            for (service, id, title) in &kept.tracks {
+                change.execute(
+                    "INSERT OR IGNORE INTO tracks (work, service, id, title) VALUES (?1, ?2, ?3, ?4)",
+                    params![key, service, id, title],
+                )?;
+            }
+            let known: i64 =
+                change.query_row("SELECT count(*) FROM entries WHERE work = ?1", [key], |row| row.get(0))?;
+            for entry in kept.entries.iter().filter(|_| known == 0) {
+                change.execute(
+                    "INSERT INTO entries (work, key, body, found_at) VALUES (?1, ?2, ?3, 0)",
+                    params![key, entry.key(), serde_json::to_string(entry)?],
+                )?;
+            }
+        }
+        change.commit()?;
+        drop(db);
+        for extension in self.extensions()? {
+            self.adopt(&extension)?;
+        }
+        Ok(())
+    }
+
+    /// Titles from other apps' backups know their source, but not which extension has it.
+    fn adopt(&self, extension: &Installed) -> Result<()> {
+        let mut db = self.db();
+        let change = db.transaction()?;
+        for source in &extension.sources {
+            for (table, field) in [("works", "$.link.pkg"), ("links", "$.pkg")] {
+                let id = field.replace("pkg", "source");
+                change.execute(
+                    &format!(
+                        "UPDATE {table} SET body = json_set(body, '{field}', ?1)
+                         WHERE json_extract(body, '{field}') = '' AND json_extract(body, '{id}') = ?2"
+                    ),
+                    params![extension.package.pkg, source.id],
+                )?;
+            }
+            change.execute(
+                "UPDATE OR REPLACE links SET pkg = ?1 WHERE pkg = '' AND source = ?2",
+                params![extension.package.pkg, source.id],
+            )?;
+        }
+        Ok(change.commit()?)
+    }
+
     // Settings and cached answers
+
+    pub fn settings(&self) -> Result<HashMap<String, String>> {
+        let db = self.db();
+        let mut statement = db.prepare("SELECT key, value FROM settings")?;
+        Ok(statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?)
+    }
+
+    /// Seconds the clock here is ahead of UTC.
+    pub fn clock_offset(&self) -> i64 {
+        let asked = "SELECT strftime('%s', 'now', 'localtime') - strftime('%s', 'now')";
+        self.db().query_row(asked, [], |row| row.get(0)).unwrap_or(0)
+    }
 
     pub fn setting(&self, key: &str) -> Option<String> {
         self.db().query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional().ok()?
@@ -575,6 +940,67 @@ mod tests {
         assert!(store.history(10).unwrap().is_empty(), "marking is not reading");
         store.set_done(&a, &[&chapter(1.)], false).unwrap();
         assert_eq!(store.library().unwrap()[0].left(), 2);
+    }
+
+    #[test]
+    fn the_last_change_counts() {
+        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
+        store.set_in_library(&work("a"), true).unwrap();
+        store.set_progress(&work("a"), &at("n1", 20., true)).unwrap();
+        let mut kept = store.kept().unwrap().remove(0);
+        let (saved, then) = (kept.saved_at, kept.changed_at);
+        kept.saved_at = None;
+        kept.progress[0].done = false;
+        store.merge(&[kept.clone()]).unwrap();
+        assert!(store.in_library("a").unwrap() && store.progress("a").unwrap()["n1"].done, "no later than this one");
+        kept.changed_at += 1;
+        kept.progress[0].changed_at += 1;
+        kept.lists = vec!["Later".into()];
+        store.merge(&[kept.clone()]).unwrap();
+        assert!(!store.in_library("a").unwrap() && !store.progress("a").unwrap()["n1"].done);
+        assert_eq!(store.kept().unwrap(), [kept.clone()]);
+        store.merge(&[Kept { saved_at: saved, changed_at: then, ..kept }]).unwrap();
+        assert!(!store.in_library("a").unwrap());
+    }
+
+    #[test]
+    fn titles_find_their_extension_later() {
+        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
+        let link = serde_json::json!({ "pkg": "", "source": "-5", "source_name": "S", "url": "/a", "title": "a" });
+        let link: Link = serde_json::from_value(link).unwrap();
+        let own = Work { link: Some(link.clone()), ..work("a") };
+        store.save_work(&own).unwrap();
+        store.save_link("a", &link).unwrap();
+        assert!(store.links(&own).unwrap().is_empty());
+        let package = serde_json::json!({
+            "pkg": "p", "name": "P", "version": "1", "code": 1, "lang": "en", "adult": false, "apk": "", "icon": "",
+            "kind": "MANGA"
+        });
+        let extension = serde_json::json!({ "package": package, "path": "", "sources": [{ "id": "-5", "name": "S" }] });
+        store.save_extension(&serde_json::from_value(extension).unwrap()).unwrap();
+        let own = store.work("a").unwrap().unwrap();
+        assert_eq!(own.link.as_ref().unwrap().pkg, "p");
+        assert_eq!(store.links(&own).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn sites_hear_of_everything_once() {
+        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
+        let (a, service) = (work("a"), Service::Kitsu);
+        store.await_track(&a, service, 4).unwrap();
+        store.await_track(&a, service, 3).unwrap();
+        assert_eq!(store.awaiting().unwrap()[0].2, 4);
+        let track = Track { service, id: "7".into(), title: "A".into(), mark: None, off: false };
+        store.save_track(&a, &track).unwrap();
+        store.await_track(&a, service, 5).unwrap();
+        store.heard("a", service, 4).unwrap();
+        assert_eq!(store.awaiting().unwrap().len(), 1, "5 was finished meanwhile");
+        store.heard("a", service, 5).unwrap();
+        assert!(store.awaiting().unwrap().is_empty());
+        assert_eq!(store.tracks("a").unwrap()[0].id, "7");
+        store.save_track(&a, &Track { off: true, ..track }).unwrap();
+        store.await_track(&a, service, 6).unwrap();
+        assert!(store.awaiting().unwrap().is_empty(), "not while it is off");
     }
 
     #[test]

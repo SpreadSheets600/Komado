@@ -33,6 +33,19 @@ ANIME = {
     "description": "A test anime.",
 }
 
+NOVEL = {
+    "url": "/novel/1",
+    "title": "Fixture Novel",
+    "cover": "/img/cover-3.png",
+    "description": "A test novel.",
+}
+STORY = (
+    "The lamps along the harbour went out one by one, and nobody on the quay looked up to see it.",
+    "“You counted them?” she asked. He had not. <i>Nobody counts lamps</i>, he thought, until they are <b>gone</b>.",
+    "By morning the water had taken the lowest step. It left behind a line of salt, a single glove, and a letter with "
+    "the ink still wet.",
+)
+
 
 def numbered(kind: str, name: str) -> list[dict]:
     return [
@@ -44,7 +57,11 @@ def numbered(kind: str, name: str) -> list[dict]:
 def web_page(path: str):
     """The site as people see it, for host scripts that read HTML (tests/site/mangayomi.js)."""
     kind, _, rest = path.removeprefix("/web/").partition("/")
-    item, entries = (ANIME, "Episode") if kind == "anime" else (SERIES, "Chapter")
+    if match := re.fullmatch(r"chapter/(\d+)", rest):
+        body = "".join(f"<p>{text}</p>" for text in STORY * 12)
+        return f"<h2>Chapter {match[1]}</h2>{body}<p>* * *</p><blockquote>Come before the tide.</blockquote>"
+    item = {"anime": ANIME, "novel": NOVEL}.get(kind, SERIES)
+    entries = "Episode" if kind == "anime" else "Chapter"
     if rest == "search":
         return f"""<ul class="found"><li><a href="{item["url"]}"><img data-src="{item["cover"]}" src="/blank.png">
             <b>{item["title"]}</b></a></li></ul>"""
@@ -97,7 +114,7 @@ def png(width: int, height: int, colour) -> bytes:
 def picture(name: str) -> bytes:
     number = int(re.search(r"\d+", name)[0])
     if name.startswith("cover"):
-        tint = (40, 120, 200) if number == 1 else (200, 70, 110)
+        tint = ((40, 120, 200), (200, 70, 110), (60, 150, 90))[number - 1]
         return png(300, 430, lambda x, y: [min(255, c * (200 + (x + y) % 90) // 220) for c in tint])
 
     # A page of panels: white gutters, a black outline, a grey inside that differs by page.

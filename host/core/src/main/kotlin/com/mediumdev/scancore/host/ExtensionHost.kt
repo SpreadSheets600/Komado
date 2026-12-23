@@ -12,6 +12,7 @@ import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.source.CatalogueSource
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
+import eu.kanade.tachiyomi.source.model.MangasPage
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
@@ -44,7 +45,7 @@ import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.withContext
 
 // What one extension holds: Mihon sources (comics), Aniyomi sources
-// (anime, CloudStream's too), either from a Mangayomi script, or music sources (Echo).
+// (anime, CloudStream's too), either from a script, or music sources (Echo).
 class LoadedExtension(
     val sources: List<Source> = emptyList(),
     val anime: List<AnimeSource> = emptyList(),
@@ -142,7 +143,7 @@ class ExtensionHost(
             loaded[pkg] ?: eu.kanade.tachiyomi.network.NetworkUse
                 .during(pkg) {
                     val path = params.string("apk")
-                    if (path.endsWith(".js")) Mangayomi.load(File(path)) else loader.load(pkg, path, params.optString("signer"))
+                    if (path.endsWith(".js")) Scripts.load(File(path)) else loader.load(pkg, path, params.optString("signer"))
                 }
                 .let { it.sources.associateBy { s -> s.id } + it.anime.associateBy { s -> s.id } + it.music.associateBy { s -> s.id } }
                 .also {
@@ -371,11 +372,16 @@ class ExtensionHost(
                 Codec.mangas(result, base(source))
             }
             "search" -> {
-                val filters = Codec.applyFilters(source.getFilterList(), params["filters"] as? JsonArray ?: JsonArray(emptyList()))
-                Codec.mangas(
-                    catalogue(source).getSearchManga(page, params.optString("query").orEmpty(), filters).also { remember(source, it.mangas) },
-                    base(source),
-                )
+                val query = params.optString("query").orEmpty()
+                val states = params["filters"] as? JsonArray ?: JsonArray(emptyList())
+                val found =
+                    if (source is ScriptSource) {
+                        source.search(page, query, states) as MangasPage
+                    } else {
+                        catalogue(source).getSearchManga(page, query, Codec.applyFilters(source.getFilterList(), states))
+                    }
+                remember(source, found.mangas)
+                Codec.mangas(found, base(source))
             }
             "details" ->
                 checkInWebView(source, { (it as HttpSource).getMangaUrl(manga(source, params.string("url"))) }) {
@@ -397,15 +403,22 @@ class ExtensionHost(
                     Codec.pages(source.getPageList(chapter))
                 }
             }
+            "text" ->
+                (source as? TextSource ?: throw HostError("${source.name} has no text.", 501))
+                    .text(chapter(source, params.string("url"), params.optString("name")))
             "imageUrl" -> {
                 val http = source as? HttpSource ?: throw HostError("${source.name} has no image addresses.", 501)
                 JsonPrimitive(http.getImageUrl(Codec.page(params["page"]?.jsonObject ?: JsonObject(emptyMap()))))
             }
             "fetchImage" -> fetchImage(source, params)
-            "filters" -> Codec.filters(source.getFilterList())
-            "preferences" -> (source as? ConfigurableSource)?.let { settings.describe(Configurable.of(it)) } ?: JsonArray(emptyList())
+            "filters" -> (source as? ScriptSource)?.filters() ?: Codec.filters(source.getFilterList())
+            "preferences" ->
+                (source as? ScriptSource)?.preferences()
+                    ?: (source as? ConfigurableSource)?.let { settings.describe(Configurable.of(it)) } ?: JsonArray(emptyList())
             "setPreference" -> {
-                settings.set(configurable(source), params.string("key"), params["value"] ?: JsonNull)
+                val value = params["value"] ?: JsonNull
+                (source as? ScriptSource)?.setPreference(params.string("key"), value)
+                    ?: settings.set(configurable(source), params.string("key"), value)
                 JsonNull
             }
             else -> throw HostError("The host does not know \"$method\".", 400)

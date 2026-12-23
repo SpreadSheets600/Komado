@@ -6,6 +6,7 @@ use crate::model::{Entry, Kind, Link, Work, number_in};
 use anyhow::{Context as _, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::path::PathBuf;
 use url::Url;
 
@@ -47,11 +48,17 @@ pub struct Installed {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Source {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub lang: String,
+    /// Whether it has a list of what is new. Unknown for extensions from before Komado asked.
+    #[serde(default)]
+    pub supports_latest: Option<bool>,
+    #[serde(default)]
+    pub base_url: Option<String>,
 }
 
 /// A row in a source's catalogue.
@@ -118,7 +125,16 @@ pub fn fetch_repo(core: &Core, address: &str) -> Result<Repo> {
     if let Some(raw) = github_index(&url) {
         url = raw;
     }
-    let body = core.get(url.as_str(), MAX_INDEX)?;
+    let mut body = core.get(url.as_str(), MAX_INDEX);
+    // Old links name a file that many repositories no longer have.
+    if missing(&body)
+        && let Some(path) = url.path().strip_suffix(".min.json").map(|path| format!("{path}.json"))
+    {
+        url.set_path(&path);
+        body = core.get(url.as_str(), MAX_INDEX);
+    }
+    ensure!(!missing(&body), "There is nothing at that address. Look for a newer link to this repository.");
+    let body = body?;
     let index: Value = serde_json::from_slice(&body).context("That link is not an extension repository.")?;
 
     if let Some(meta) = index.get("meta") {
@@ -136,12 +152,24 @@ pub fn fetch_repo(core: &Core, address: &str) -> Result<Repo> {
             .ok()
             .and_then(|meta| core.get(meta.as_str(), MAX_INDEX).ok())
             .and_then(|body| serde_json::from_slice::<Value>(&body).ok());
+        if rows.iter().any(|row| row["site"].is_string()) {
+            let packages: Vec<_> = rows.iter().filter_map(|row| lnreader_package(row, &url)).collect();
+            ensure!(!packages.is_empty(), "There is nothing in this repository that Komado can use.");
+            let name = url.path_segments().and_then(|mut parts| parts.next()).filter(|name| !name.is_empty());
+            let name = name.or(url.host_str()).unwrap_or("Repository").to_owned();
+            return Ok(Repo { url: url.to_string(), name, signer: None, packages });
+        }
         if rows.iter().all(|row| row["pkg"].is_null()) {
             return mangayomi_repo(core, &url, meta.as_ref());
         }
         return parse_index(&index, meta.as_ref().map(|m| &m["meta"]), &url, url.as_str());
     }
     parse_index(&index, None, &url, url.as_str())
+}
+
+fn missing(answer: &Result<Vec<u8>>) -> bool {
+    let error = answer.as_ref().err().and_then(|error| error.downcast_ref());
+    matches!(error, Some(ureq::Error::StatusCode(404)))
 }
 
 /// The index of a repository given as its page on GitHub.
@@ -167,11 +195,12 @@ fn mangayomi_repo(core: &Core, url: &Url, meta: Option<&Value>) -> Result<Repo> 
     Ok(Repo { url: url.to_string(), name, signer: None, packages })
 }
 
-/// None for novels, and for extensions written in Dart.
+/// None for extensions written in Dart.
 fn mangayomi_package(row: &Value, from: &Url) -> Option<Package> {
     let kind = match (row["itemType"].as_i64(), row["isManga"].as_bool()) {
         (Some(0), _) | (None, Some(true)) => Kind::Manga,
         (Some(1), _) | (None, Some(false)) => Kind::Anime,
+        (Some(2), _) => Kind::Novel,
         _ => return None,
     };
     if row["sourceCodeLanguage"].as_i64() != Some(1) {
@@ -183,7 +212,7 @@ fn mangayomi_package(row: &Value, from: &Url) -> Option<Package> {
         // One extension can be listed once for each language, under one number.
         pkg: format!("mangayomi.{}.{lang}", row["id"].as_i64()?).replace('-', "_"),
         name: text(&row["name"])?,
-        code: version.split('.').fold(0, |code, part| code * 1000 + part.parse::<i64>().unwrap_or(0).min(999)),
+        code: version_code(&version),
         version,
         lang,
         adult: row["isNsfw"].as_bool().unwrap_or_default(),
@@ -194,6 +223,57 @@ fn mangayomi_package(row: &Value, from: &Url) -> Option<Package> {
         script: Some(row.clone()),
     })
     .filter(|package| valid_pkg(&package.pkg))
+}
+
+fn version_code(version: &str) -> i64 {
+    version.split('.').fold(0, |code, part| code * 1000 + part.parse::<i64>().unwrap_or(0).min(999))
+}
+
+/// LNReader's index has one flat list of plugins, with languages by their own names.
+fn lnreader_package(row: &Value, from: &Url) -> Option<Package> {
+    let version = text(&row["version"])?;
+    let id = text(&row["id"])?;
+    let safe = |c: char| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' };
+    let lang = language_code(row["lang"].as_str().unwrap_or_default());
+    let mut script = row.clone();
+    script["lang"] = json!(lang);
+    Some(Package {
+        pkg: format!("lnreader.{}", id.chars().map(safe).collect::<String>()),
+        name: text(&row["name"])?,
+        code: version_code(&version),
+        version,
+        lang: lang.into(),
+        adult: false,
+        apk: link(from, row["url"].as_str()?)?,
+        icon: row["iconUrl"].as_str().and_then(|icon| link(from, icon)).unwrap_or_default(),
+        kind: Kind::Novel,
+        signer: None,
+        script: Some(script),
+    })
+    .filter(|package| valid_pkg(&package.pkg))
+}
+
+fn language_code(name: &str) -> &'static str {
+    const NAMES: [(&str, &str); 15] = [
+        ("English", "en"),
+        ("العربية", "ar"),
+        ("中文", "zh"),
+        ("Français", "fr"),
+        ("Bahasa Indonesia", "id"),
+        ("日本語", "ja"),
+        ("조선말", "ko"),
+        ("한국어", "ko"),
+        ("Polski", "pl"),
+        ("Português", "pt"),
+        ("Русский", "ru"),
+        ("Español", "es"),
+        ("ไทย", "th"),
+        ("Türkçe", "tr"),
+        ("Українська", "uk"),
+    ];
+    // Their site's lists begin some with marks that turn the text around.
+    let found = NAMES.iter().find(|(own, _)| name.contains(own)).map(|(_, code)| *code);
+    found.unwrap_or(if name.contains("Việt") { "vi" } else { "all" })
 }
 
 fn parse_index(index: &Value, meta: Option<&Value>, from: &Url, address: &str) -> Result<Repo> {
@@ -346,20 +426,26 @@ fn remove_file(path: &std::path::Path) {
 
 // Finding a title
 
-/// Every source of `kind` in the reader's language.
-pub fn sources(core: &Core, kind: Kind) -> Vec<(Installed, Source)> {
-    let wanted = core.language();
+/// Whether something in `lang` is for people who want `wanted`. "pt" is for those of "pt-BR" too.
+pub fn speaks(lang: &str, wanted: &str) -> bool {
+    let rest = lang.strip_prefix(wanted).or_else(|| wanted.strip_prefix(lang));
+    matches!(lang, "" | "all" | "multi") || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+}
+
+/// Every source of `kind`, or of all kinds, in the reader's language.
+pub fn sources(core: &Core, kind: impl Into<Option<Kind>>) -> Vec<(Installed, Source)> {
+    let (kind, wanted) = (kind.into(), core.language());
     let mut out = Vec::new();
     for extension in core.store.extensions().unwrap_or_default() {
-        if extension.package.kind != kind {
+        if kind.is_some_and(|kind| extension.package.kind != kind) {
             continue;
         }
-        for source in extension.sources.clone() {
-            let lang = source.lang.as_str();
-            if lang.is_empty() || lang == "all" || lang == "multi" || lang == wanted {
-                out.push((extension.clone(), source));
-            }
+        let mut found: Vec<_> = extension.sources.iter().filter(|source| speaks(&source.lang, &wanted)).collect();
+        // Some have the same site again for each language and for all of them.
+        if found.iter().any(|source| source.lang == wanted) {
+            found.retain(|source| source.lang == wanted);
         }
+        out.extend(found.into_iter().map(|source| (extension.clone(), source.clone())));
     }
     out
 }
@@ -388,11 +474,17 @@ pub async fn entries(core: &Core, kind: Kind, link: &Link) -> Result<Vec<Entry>>
     let extension = core.store.extension(&link.pkg)?;
     let params = json!({ "url": link.url, "title": link.title });
     let ask = |method: &'static str, params| core.host.source(&extension, &link.source, method, params);
-    if kind == Kind::Manga || !link.seasons {
-        let method = if kind == Kind::Manga { "chapters" } else { "episodes" };
+    if kind != Kind::Anime || !link.seasons {
+        let method = if kind == Kind::Anime { "episodes" } else { "chapters" };
         let mut entries: Vec<Entry> = ask(method, params).await?;
         for entry in entries.iter_mut().filter(|entry| entry.number < 0.) {
             entry.number = number_in(&entry.name, &link.title).unwrap_or(-1.);
+        }
+        // Many novels count anew in every volume: the numbers do not tell their chapters apart then.
+        // A few that are there twice are only that.
+        let numbers: HashSet<_> = entries.iter().map(|entry| entry.number.to_bits()).collect();
+        if kind == Kind::Novel && numbers.len() * 10 < entries.len() * 9 {
+            entries.iter_mut().for_each(|entry| entry.number = -1.);
         }
         return Ok(entries);
     }
@@ -442,7 +534,7 @@ pub async fn from_any<T>(
 }
 
 /// How alike two titles are: shared letter pairs, ignoring case and punctuation.
-fn similarity(a: &str, b: &str) -> f32 {
+pub fn similarity(a: &str, b: &str) -> f32 {
     let normal = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<Vec<_>>();
     let (a, b) = (normal(a), normal(b));
     if a == b {
@@ -515,7 +607,7 @@ mod tests {
         assert_eq!((package.pkg.as_str(), package.kind, package.code), ("mangayomi.12.pt_br", Kind::Anime, 1012003));
         assert!(package.adult);
         assert_eq!(package.script.as_ref(), Some(&row));
-        let refused = [("itemType", json!(2)), ("sourceCodeLanguage", json!(0)), ("sourceCodeUrl", json!("file:///a"))];
+        let refused = [("itemType", json!(7)), ("sourceCodeLanguage", json!(0)), ("sourceCodeUrl", json!("file:///a"))];
         for (key, value) in refused {
             let mut row = row.clone();
             row[key] = value;
@@ -525,6 +617,20 @@ mod tests {
         let index = github_index(&page).unwrap();
         assert_eq!(index.as_str(), "https://raw.githubusercontent.com/someone/extensions/HEAD/index.json");
         assert_eq!(github_index(&from), None);
+    }
+
+    #[test]
+    fn reads_lnreader_entries() {
+        let from = Url::parse("https://example.org/plugins.min.json").unwrap();
+        let row = json!({
+            "id": "some-site", "name": "Some Site", "site": "https://some.example/", "lang": "\u{200e}English",
+            "version": "2.1.0", "url": "https://example.org/js/some.js", "iconUrl": "https://example.org/i.png"
+        });
+        let package = lnreader_package(&row, &from).unwrap();
+        assert_eq!((package.pkg.as_str(), package.lang.as_str()), ("lnreader.some_site", "en"));
+        assert_eq!((package.kind, package.code), (Kind::Novel, 2001000));
+        assert_eq!(language_code("中文, 汉语, 漢語"), "zh");
+        assert_eq!(language_code("Multi"), "all");
     }
 
     #[test]

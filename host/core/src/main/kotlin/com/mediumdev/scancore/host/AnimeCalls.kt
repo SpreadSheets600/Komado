@@ -4,6 +4,7 @@ import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
+import eu.kanade.tachiyomi.animesource.model.AnimesPage
 import eu.kanade.tachiyomi.animesource.model.FetchType
 import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.Hoster.Companion.toHosterList
@@ -51,11 +52,16 @@ class AnimeCalls(
                 AnimeCodec.animes(result, base)
             }
             "search" -> {
-                val filters = AnimeCodec.applyFilters(source.getFilterList(), params["filters"] as? JsonArray ?: JsonArray(emptyList()))
-                AnimeCodec.animes(
-                    catalogue(source).getSearchAnime(page, params.optString("query").orEmpty(), filters).also { remember(source, it.animes) },
-                    base,
-                )
+                val query = params.optString("query").orEmpty()
+                val states = params["filters"] as? JsonArray ?: JsonArray(emptyList())
+                val found =
+                    if (source is ScriptSource) {
+                        source.search(page, query, states) as AnimesPage
+                    } else {
+                        catalogue(source).getSearchAnime(page, query, AnimeCodec.applyFilters(source.getFilterList(), states))
+                    }
+                remember(source, found.animes)
+                AnimeCodec.animes(found, base)
             }
             "details" -> {
                 val anime = anime(source, params)
@@ -128,10 +134,14 @@ class AnimeCalls(
                 AnimeCodec.video(handles.put(source, ready), ready, (source as? AnimeHttpSource)?.headers)
             }
             "fetchImage" -> fetchImage(source, params)
-            "filters" -> AnimeCodec.filters(source.getFilterList())
-            "preferences" -> (source as? ConfigurableAnimeSource)?.let { settings.describe(Configurable.of(it)) } ?: JsonArray(emptyList())
+            "filters" -> (source as? ScriptSource)?.filters() ?: AnimeCodec.filters(source.getFilterList())
+            "preferences" ->
+                (source as? ScriptSource)?.preferences()
+                    ?: (source as? ConfigurableAnimeSource)?.let { settings.describe(Configurable.of(it)) } ?: JsonArray(emptyList())
             "setPreference" -> {
-                settings.set(configurable(source), params.string("key"), params["value"] ?: JsonNull)
+                val value = params["value"] ?: JsonNull
+                (source as? ScriptSource)?.setPreference(params.string("key"), value)
+                    ?: settings.set(configurable(source), params.string("key"), value)
                 JsonNull
             }
             else -> throw HostError("The host does not know \"$method\" for anime.", 400)

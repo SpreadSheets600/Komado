@@ -96,4 +96,8 @@ adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
 shoot scrolled 4
 adb logcat -d >"$out/logcat.txt"
 grep -E " (komado|AndroidRuntime|DEBUG|RustStdoutStderr) *:| [EF] " "$out/logcat.txt" | grep -iE "komado|FATAL|panic|scancore" | tail -60 || true
+if grep -q "System.err.*at com.mediumdev.scancore" "$out/logcat.txt"; then
+    echo "::error::An extension failed inside the host"
+    failed=1
+fi
 exit $failed

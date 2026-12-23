@@ -1,11 +1,12 @@
 //! From an episode to something a player can open.
 
+use crate::anilist;
 use crate::core::Core;
 use crate::extensions::Installed;
 use crate::model::{Entry, Work};
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 /// A server an episode is on.
@@ -68,7 +69,7 @@ impl Chapter {
 /// The servers and videos of one episode.
 #[derive(Clone)]
 pub struct Stream {
-    core: Core,
+    pub core: Core,
     extension: Installed,
     source: String,
     pub hosters: Vec<Hoster>,
@@ -79,8 +80,10 @@ impl Stream {
         let link = work.link.clone().context("This series has no source.")?;
         let extension = core.store.extension(&link.pkg)?;
         let params = json!({ "url": entry.url, "name": entry.name });
-        let hosters: Vec<Hoster> = core.host.source(&extension, &link.source, "hosters", params).await?;
+        let mut hosters: Vec<Hoster> = core.host.source(&extension, &link.source, "hosters", params).await?;
         ensure!(!hosters.is_empty(), "The source has no video for this episode.");
+        let voice = Voice::wanted(&core);
+        hosters.sort_by_key(|hoster| !voice.fits(&hoster.name));
         Ok(Self { core, extension, source: link.source, hosters })
     }
 
@@ -120,8 +123,111 @@ fn is_web(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
 }
 
-pub fn preferred(videos: &[Video]) -> usize {
-    videos.iter().position(|video| video.preferred).unwrap_or(0)
+/// The one to start with, by what the settings ask for.
+pub fn preferred(core: &Core, videos: &[Video]) -> usize {
+    let quality = core.store.setting("player.quality").and_then(|text| text.parse().ok());
+    choose(videos, quality, Voice::wanted(core))
+}
+
+/// Which language an episode is wanted in, as far as names give it away.
+#[derive(Clone, Copy, PartialEq)]
+enum Voice {
+    Any,
+    Original,
+    Dubbed,
+}
+
+impl Voice {
+    fn wanted(core: &Core) -> Self {
+        match core.store.setting("player.voice").as_deref() {
+            Some("sub") => Self::Original,
+            Some("dub") => Self::Dubbed,
+            _ => Self::Any,
+        }
+    }
+
+    fn fits(self, name: &str) -> bool {
+        let dubbed = name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|word| word.starts_with("dub"));
+        self == Self::Any || dubbed == (self == Self::Dubbed)
+    }
+}
+
+/// "1080p" and "Server - 720p (sub)" say how many lines the picture has.
+fn lines(title: &str) -> Option<u32> {
+    let words = title.split(|c: char| !c.is_ascii_alphanumeric());
+    words.filter_map(|word| word.strip_suffix(['p', 'P'])?.parse().ok()).max()
+}
+
+/// The best picture up to `quality` lines, or the smallest above it. Without one, the source's choice.
+fn choose(videos: &[Video], quality: Option<u32>, voice: Voice) -> usize {
+    let mut all: Vec<usize> = (0..videos.len()).filter(|ix| voice.fits(&videos[*ix].title)).collect();
+    if all.is_empty() {
+        all = (0..videos.len()).collect();
+    }
+    if let Some(quality) = quality {
+        let lines = |ix: &usize| lines(&videos[*ix].title);
+        // The first of several alike: sources put the ones that work best there.
+        let below = all.iter().rev().filter(|ix| lines(ix).is_some_and(|n| n <= quality)).max_by_key(|ix| lines(ix));
+        let above = all.iter().filter(|ix| lines(ix).is_some()).min_by_key(|ix| lines(ix));
+        if let Some(ix) = below.or(above) {
+            return *ix;
+        }
+    }
+    all.iter().copied().find(|ix| videos[*ix].preferred).or(all.first().copied()).unwrap_or(0)
+}
+
+/// The opening, the ending and the recap of an episode, from AniSkip. Blocks.
+pub fn parts(core: &Core, work: &Work, entry: &Entry) -> Vec<Chapter> {
+    if entry.number < 1. || core.store.setting("player.skip").as_deref() == Some("off") {
+        return Vec::new();
+    }
+    let found = anilist::mal_id(core, work).and_then(|id| {
+        let Some(id) = id else { return Ok(Vec::new()) };
+        let key = format!("skips:{id}:{}", entry.number);
+        if let Some((parts, age)) = core.store.cached::<Vec<Chapter>>(&key)
+            && age < 7 * 86_400
+        {
+            return Ok(parts);
+        }
+        let parts = ask_aniskip(core, id, entry.number)?;
+        core.store.cache(&key, &parts)?;
+        Ok(parts)
+    });
+    found.inspect_err(|error| log::info!("no openings for {}: {error}", work.title)).unwrap_or_default()
+}
+
+fn ask_aniskip(core: &Core, id: i64, episode: f64) -> Result<Vec<Chapter>> {
+    let kinds = ["op", "ed", "mixed-op", "mixed-ed", "recap"].map(|kind| format!("types={kind}")).join("&");
+    let url = format!("https://api.aniskip.com/v2/skip-times/{id}/{episode}?{kinds}&episodeLength=0");
+    let answer = match core.http.get(url).call() {
+        Ok(mut found) => found.body_mut().read_json::<Value>()?,
+        // Nobody has marked this one yet.
+        Err(ureq::Error::StatusCode(404)) => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    Ok(read_aniskip(&answer))
+}
+
+fn read_aniskip(answer: &Value) -> Vec<Chapter> {
+    let results = answer["results"].as_array().into_iter().flatten();
+    let mut parts: Vec<Chapter> = Vec::new();
+    for row in results {
+        let kind = match row["skipType"].as_str() {
+            Some("op" | "mixed-op") => "Opening",
+            Some("ed" | "mixed-ed") => "Ending",
+            Some("recap") => "Recap",
+            _ => continue,
+        };
+        let (start, end) = (row["interval"]["startTime"].as_f64(), row["interval"]["endTime"].as_f64());
+        // People mark the same part more than once.
+        if let (Some(start), Some(end)) = (start, end)
+            && end > start
+            && parts.iter().all(|part| part.kind != kind)
+        {
+            parts.push(Chapter { start, end, kind: kind.into() });
+        }
+    }
+    parts
 }
 
 /// Close enough to the end that what is left is credits.
@@ -163,6 +269,23 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(video.timestamps[0].skip_label(), Some("Skip opening"));
-        assert_eq!(preferred(&[Video { preferred: false, ..video.clone() }, video]), 1);
+        let named = |title: &str| Video { preferred: false, title: title.into(), ..video.clone() };
+        assert_eq!(choose(&[named("a"), video.clone()], None, Voice::Any), 1);
+        let all = [named("A 1080p dub"), named("A 720p"), named("B 720p"), named("A 480p (Dub)")];
+        assert_eq!(choose(&all, Some(720), Voice::Any), 1);
+        assert_eq!(choose(&all, Some(1080), Voice::Original), 1);
+        assert_eq!(choose(&all, Some(720), Voice::Dubbed), 3);
+        assert_eq!(choose(&all, Some(360), Voice::Any), 3);
+        assert_eq!(choose(&all, None, Voice::Dubbed), 0);
+    }
+
+    #[test]
+    fn reads_openings() {
+        let answer = json!({ "found": true, "results": [
+            { "interval": { "startTime": 60.5, "endTime": 150.5 }, "skipType": "op" },
+            { "interval": { "startTime": 61.0, "endTime": 151.0 }, "skipType": "op" },
+            { "interval": { "startTime": 9.0, "endTime": 3.0 }, "skipType": "ed" },
+        ]});
+        assert_eq!(read_aniskip(&answer), [Chapter { start: 60.5, end: 150.5, kind: "Opening".into() }]);
     }
 }

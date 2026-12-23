@@ -2,6 +2,7 @@ use crate::anilist::{self, Details};
 use crate::app::{Route, Tab, back, go};
 use crate::art::{self, ArtKey, Fit};
 use crate::core::Core;
+use crate::downloads::{self, Download, State};
 use crate::extensions::{Installed, Item, Items, Source, entries, find, sources};
 use crate::input::{FieldEvent, TextField};
 use crate::model::{Entry, Kind, Link, Progress, Work, resume_index, story_order};
@@ -10,9 +11,12 @@ use crate::pages::{
     browse::field,
     home::{save_button, works},
     library::lists_menu,
+    source::check_button,
+    tracking::tracking_menu,
 };
 use crate::store::now;
 use crate::theme::{DISPLAY, palette};
+use crate::trackers;
 use crate::ui::*;
 use anyhow::Result;
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -58,13 +62,14 @@ pub struct TitlePage {
     /// Groups whose uploads are hidden.
     hidden: Vec<String>,
     progress: HashMap<String, Progress>,
+    downloads: HashMap<String, Download>,
     resume: bool,
     whole_blurb: bool,
     part: Part,
     picker: Option<Picker>,
     field: Entity<TextField>,
     list: ListState,
-    shelves: [ScrollHandle; 2],
+    shelves: [ScrollHandle; 3],
     /// Every source the title is known in.
     links: Vec<Link>,
     /// All installed sources were asked for it since the page opened.
@@ -110,6 +115,7 @@ impl TitlePage {
             entries: Arc::new(entries),
             order: Vec::new(),
             progress: HashMap::new(),
+            downloads: HashMap::new(),
             resume,
             whole_blurb: false,
             part: Part::Entries,
@@ -135,6 +141,8 @@ impl TitlePage {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let store = &Core::get(cx).store;
         self.progress = store.progress(&self.work.key).unwrap_or_default();
+        let downloads = store.downloads_of(&self.work.key).unwrap_or_default();
+        self.downloads = downloads.into_iter().map(|download| (download.entry.key(), download)).collect();
         self.saved = store.in_library(&self.work.key).unwrap_or_default();
         if self.unfinished {
             self.sort();
@@ -175,7 +183,7 @@ impl TitlePage {
         let Some(id) = self.work.anilist else {
             return self.load_source_details(cx);
         };
-        let key = format!("details:{id}");
+        let key = format!("details-2:{id}");
         if let Some((details, age)) = core.store.cached::<Details>(&key) {
             self.show_details(details, cx);
             if age < DETAILS_FRESH {
@@ -249,6 +257,7 @@ impl TitlePage {
                 work.banner = found.background;
                 work.blurb = found.description.as_deref().map(anilist::plain_text);
                 work.genres = found.genres;
+                work.genres.retain(|genre| genre.chars().any(char::is_alphanumeric));
                 work.credit = found.author;
                 cx.notify();
             })
@@ -490,8 +499,35 @@ impl TitlePage {
         let entries: Vec<&Entry> = which.iter().map(|ix| &self.entries[*ix]).collect();
         if let Err(error) = Core::get(cx).store.set_done(&self.work, &entries, done) {
             say(format!("That was not saved. {error}"), cx);
+        } else if done {
+            trackers::reached(&Core::get(cx), &self.work, entries);
         }
         self.refresh(cx);
+    }
+
+    fn download(&mut self, which: &[usize], cx: &mut Context<Self>) {
+        let entries: Vec<&Entry> = which.iter().map(|ix| &self.entries[*ix]).collect();
+        if let Err(error) = downloads::add(&Core::get(cx), &self.work, &entries) {
+            say(error.to_string(), cx);
+        }
+        self.refresh(cx);
+    }
+
+    fn remove(&mut self, keys: &[String], cx: &mut Context<Self>) {
+        if let Err(error) = downloads::remove(&Core::get(cx), &self.work.key, keys) {
+            say(error.to_string(), cx);
+        }
+        self.refresh(cx);
+    }
+
+    /// Those not finished and not downloaded, in the order of the story.
+    fn to_download(&self) -> Vec<usize> {
+        let mut order = story_order(&self.entries);
+        order.retain(|ix| {
+            let key = self.entries[*ix].key();
+            !self.progress.get(&key).is_some_and(|p| p.done) && !self.downloads.contains_key(&key)
+        });
+        order
     }
 
     /// This one and all that come before it.
@@ -505,6 +541,7 @@ impl TitlePage {
         let entry = &self.entries[ix];
         let kind = self.work.kind;
         let done = self.progress.get(&entry.key()).is_some_and(|p| p.done);
+        let downloaded = self.downloads.contains_key(&entry.key());
         let page = cx.weak_entity();
         menu(entry.label(kind), at, window, cx, move |_| {
             let item = |label: &'static str,
@@ -523,6 +560,11 @@ impl TitlePage {
                 item("Mark all up to here as finished", "check-check", |page, ix, _, cx| {
                     page.mark(&page.up_to(ix), true, cx)
                 }),
+                if downloaded {
+                    item("Remove the download", "trash-2", |page, ix, _, cx| page.remove(&[page.entries[ix].key()], cx))
+                } else {
+                    item("Download", "download", |page, ix, _, cx| page.download(&[ix], cx))
+                },
             ]
         });
     }
@@ -532,7 +574,7 @@ impl TitlePage {
         let this = cx.weak_entity();
         let title = match self.work.kind {
             Kind::Anime => "Episodes",
-            Kind::Manga => "Chapters",
+            Kind::Manga | Kind::Novel => "Chapters",
         };
         menu(title, at, window, cx, move |cx| {
             let Some(page) = this.upgrade() else { return Vec::new() };
@@ -570,6 +612,32 @@ impl TitlePage {
                         }))
                     }));
                 }
+            }
+            let left = page.to_download().len();
+            let mut counts = vec![5, 10, left];
+            counts.retain(|count| *count > 0 && *count <= left);
+            counts.dedup();
+            for count in counts {
+                let label = match count {
+                    _ if count == left && left > 1 => format!("Download all {left} not finished"),
+                    1 => "Download the next".into(),
+                    _ => format!("Download the next {count}"),
+                };
+                items.push(MenuItem::new(label, "download", {
+                    act(Box::new(move |page, cx| {
+                        let mut next = page.to_download();
+                        next.truncate(count);
+                        page.download(&next, cx);
+                    }))
+                }));
+            }
+            if !page.downloads.is_empty() {
+                items.push(MenuItem::new("Remove all downloads", "trash-2", {
+                    act(Box::new(|page, cx| {
+                        let keys: Vec<_> = page.downloads.keys().cloned().collect();
+                        page.remove(&keys, cx);
+                    }))
+                }));
             }
             for (label, name, done) in
                 [("Mark all as finished", "check-check", true), ("Mark all as not finished", "rotate-ccw", false)]
@@ -694,9 +762,44 @@ impl TitlePage {
                 let related = works("related", "Related", None, &self.shelves[0], &self.details.related, window, cx);
                 let similar =
                     works("similar", "More like this", None, &self.shelves[1], &self.details.similar, window, cx);
-                div().child(related).child(similar).child(end).into_any_element()
+                div().child(self.cast(window, cx)).child(related).child(similar).child(end).into_any_element()
             }
         }
+    }
+
+    /// The characters, main ones first.
+    fn cast(&self, window: &mut Window, cx: &mut App) -> Div {
+        if self.details.cast.is_empty() {
+            return div();
+        }
+        let colors = palette(cx);
+        let size = px(if compact(window) { 92. } else { 116. });
+        let people = self.details.cast.iter().map(|(name, role, portrait)| {
+            let key = portrait.clone().map(|url| ArtKey::url(url, Fit::Thumb));
+            div()
+                .flex_none()
+                .w(size)
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(div().size(size).child(picture(key.as_ref(), size / 2., colors.raised, window, cx)))
+                .child(
+                    div()
+                        .pt(px(9.))
+                        .w_full()
+                        .text_center()
+                        .text_size(px(13.))
+                        .line_height(px(17.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .line_clamp(2)
+                        .text_ellipsis()
+                        .child(name.clone()),
+                )
+                .child(div().pt(px(2.)).text_size(px(12.)).text_color(colors.muted).child(role.clone()))
+                .into_any_element()
+        });
+        let people = people.collect();
+        shelf("cast", "Characters", None, &self.shelves[2], people, window, cx)
     }
 
     fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -712,13 +815,13 @@ impl TitlePage {
         };
         let width = px(if narrow { 164. } else { 224. });
         let key = ArtKey::cover(&self.work, Fit::Thumb);
-        let cover = div().flex_none().w(width).h(width * 1.5).rounded(PANEL).shadow(vec![lift()]).child(picture(
-            key.as_ref(),
-            PANEL,
-            colors.raised,
-            window,
-            cx,
-        ));
+        let cover = div()
+            .flex_none()
+            .w(width)
+            .h(width * 1.5)
+            .rounded(PANEL)
+            .shadow(vec![lift(&colors)])
+            .child(picture(key.as_ref(), PANEL, colors.raised, window, cx));
         let info = self.info(window, cx);
         div()
             .relative()
@@ -778,12 +881,25 @@ impl TitlePage {
                 verb.to_owned()
             };
             button("start", label, Some(self.work.kind.icon()), Tone::Primary, cx)
+                .when(narrow, |el| el.flex_1())
                 .on_click(cx.listener(move |page, _, window, cx| go(page.route(ix), window, cx)))
         });
-        let save = save_button(self.saved, cx).on_click(cx.listener(|page, _, _, cx| page.toggle_saved(cx)));
+        // Phones have no room for its name beside the first.
+        let save = if narrow && start.is_some() {
+            let name = if self.saved { "bookmark-check" } else { "bookmark" };
+            icon_button("save", name, "Keep in library", cx).aria_selected(self.saved).bg(colors.raised)
+        } else {
+            save_button(self.saved, cx)
+        };
+        let save = save.on_click(cx.listener(|page, _, _, cx| page.toggle_saved(cx)));
         let lists = icon_button("lists", "tag", "Lists it is in", cx).bg(colors.raised).on_click(cx.listener(
             |page, event: &ClickEvent, window, cx| lists_menu(page.work.clone(), event.position(), window, cx),
         ));
+        let tracking = (!trackers::connected(&Core::get(cx), self.work.kind).is_empty()).then(|| {
+            icon_button("tracking", "flag", "Where it is on other sites", cx).bg(colors.raised).on_click(cx.listener(
+                |page, event: &ClickEvent, window, cx| tracking_menu(page.work.clone(), event.position(), window, cx),
+            ))
+        });
         let whole = self.whole_blurb;
         let blurb = self.work.blurb.clone().filter(|blurb| !blurb.is_empty()).map(|blurb| {
             pressable(div().id("blurb"), if whole { "Show less" } else { "Show all of it" }, cx)
@@ -804,7 +920,10 @@ impl TitlePage {
         let mut facts = self.work.facts.iter();
         let above = [Some(self.work.kind.shelf()), facts.next().map(String::as_str)];
         let above = above.into_iter().flatten().collect::<Vec<_>>().join(" · ");
-        let facts: Vec<_> = facts.map(|text| fact(text, cx)).collect();
+        // What was saved may be older than the episode.
+        let next = self.details.next.filter(|(_, at)| *at > now());
+        let next = next.map(|(episode, at)| format!("Episode {episode} {}", relative_time(at - now())));
+        let facts: Vec<_> = facts.chain(&next).map(|text| fact(text, cx)).collect();
         let tags = self
             .work
             .genres
@@ -823,7 +942,17 @@ impl TitlePage {
             .children(
                 self.work.credit.clone().map(|name| div().text_size(px(14.)).text_color(colors.muted).child(name)),
             )
-            .child(div().flex().flex_wrap().gap(px(10.)).py(px(3.)).children(start).child(save).child(lists))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(10.))
+                    .py(px(3.))
+                    .children(start)
+                    .child(save)
+                    .child(lists)
+                    .children(tracking),
+            )
             .children(blurb)
             .when(!self.work.genres.is_empty(), |el| {
                 el.child(
@@ -844,12 +973,13 @@ impl TitlePage {
         let (left, right) = gutters(window);
         let entries = match self.work.kind {
             Kind::Anime => "Episodes",
-            Kind::Manga => "Chapters",
+            Kind::Manga | Kind::Novel => "Chapters",
         };
-        let related = !self.details.related.is_empty() || !self.details.similar.is_empty();
+        let more = [&self.details.related, &self.details.similar].iter().any(|works| !works.is_empty());
+        let related = more || !self.details.cast.is_empty();
         let parts = segmented(
             "part",
-            &[(Part::Entries, entries), (Part::Related, "Related")],
+            &[(Part::Entries, entries), (Part::Related, "More")],
             self.part,
             cx,
             cx.listener(|page, part, _, cx| {
@@ -938,9 +1068,45 @@ impl TitlePage {
                 notice("search", "Not in your sources", "Choose a source above to look for it by another name.", cx),
                 None,
             ),
-            Stage::Failed(error) => (notice("triangle-alert", "That did not load", error.clone(), cx), Some(again(cx))),
+            Stage::Failed(error) => {
+                let error = error.clone();
+                let pass = check_button(&error, cx, |page, cx| page.connect(cx));
+                let both = div().flex().flex_wrap().gap(px(10.)).children(pass).child(again(cx));
+                return Some(notice("triangle-alert", "That did not load", error, cx).child(both).into_any_element());
+            }
         };
         Some(note.children(action).into_any_element())
+    }
+
+    fn download_button(&self, ix: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let colors = palette(cx);
+        let download = self.downloads.get(&self.entries[ix].key());
+        let (name, label, color) = match download.map(|download| download.state) {
+            None => ("download", "Download", colors.text.opacity(0.28)),
+            Some(State::Waiting) => ("clock", "Downloading. Press for more", colors.muted),
+            Some(State::Done) => ("circle-check", "Downloaded. Press for more", colors.accent),
+            Some(State::Failed) => ("triangle-alert", "The download failed. Press to try again", colors.text),
+        };
+        let fraction = download.filter(|d| d.state == State::Waiting && d.bytes > 0).map(Download::fraction);
+        let missing = download.is_none_or(|download| download.state == State::Failed);
+        pressable(div().id(("download", ix)), label, cx)
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(44.))
+            .mr(px(-8.))
+            .rounded_full()
+            .hover(|s| s.bg(colors.text.opacity(0.1)))
+            .child(icon(name, 19., color))
+            .children(fraction.map(|fraction| {
+                div().absolute().left(px(10.)).right(px(10.)).bottom(px(4.)).child(bar(fraction, &colors))
+            }))
+            .on_click(cx.listener(move |page, event: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                if missing { page.download(&[ix], cx) } else { page.entry_menu(ix, event.position(), window, cx) }
+            }))
     }
 
     fn entry(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -979,7 +1145,7 @@ impl TitlePage {
                         div().absolute().left(px(8.)).right(px(8.)).bottom(px(8.)).child(bar(fraction, &colors))
                     }))
             }
-            Kind::Manga => div().flex_none().w(px(50.)).text_center().child(numeral(entry, 20., cx)),
+            Kind::Manga | Kind::Novel => div().flex_none().w(px(50.)).text_center().child(numeral(entry, 20., cx)),
         };
         div()
             .pl(left - px(10.))
@@ -988,7 +1154,7 @@ impl TitlePage {
                 pressable(div().id(("entry", ix)), format!("{} {name}", self.work.kind.verb()), cx)
                     .flex()
                     .items_center()
-                    .gap(px(if narrow { 12. } else { 20. }))
+                    .gap(px(if narrow { 10. } else { 20. }))
                     .max_w(px(1000.))
                     .px(px(8.))
                     .py(px(7.))
@@ -1023,10 +1189,11 @@ impl TitlePage {
                             })
                             .children(
                                 started
-                                    .filter(|_| self.work.kind == Kind::Manga)
+                                    .filter(|_| self.work.kind != Kind::Anime)
                                     .map(|fraction| div().pt(px(5.)).max_w(px(220.)).child(bar(fraction, &colors))),
                             ),
                     )
+                    .child(self.download_button(ix, cx))
                     .child(
                         icon_button(
                             ("done", ix),

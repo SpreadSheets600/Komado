@@ -6,6 +6,7 @@ use crate::overlay::{Ask, Item, form, menu, say};
 use crate::pages::{browse::field, home::work_card};
 use crate::store::Saved;
 use crate::theme::palette;
+use crate::trackers;
 use crate::ui::*;
 use crate::updates;
 use gpui::{prelude::*, *};
@@ -176,7 +177,8 @@ impl Library {
         if self.saved.is_empty() {
             return title;
         }
-        let kinds = [(None, "All"), (Some(Kind::Manga), "Comics"), (Some(Kind::Anime), "Shows")];
+        let kinds: Vec<_> =
+            std::iter::once((None, "All")).chain(Kind::ALL.map(|kind| (Some(kind), kind.shelf()))).collect();
         let kinds = segmented(
             "kind",
             &kinds,
@@ -387,6 +389,8 @@ pub fn work_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
                     let all: Vec<&Entry> = entries.iter().collect();
                     if let Err(error) = Core::get(cx).store.set_done(&own, &all, done) {
                         say(error.to_string(), cx);
+                    } else if done {
+                        trackers::reached(&Core::get(cx), &own, all);
                     }
                     refresh(cx);
                 }));

@@ -3,7 +3,7 @@ use crate::core::Core;
 use crate::extensions::{self, Installed, Package, Repo};
 use crate::input::{FieldEvent, TextField};
 use crate::model::Kind;
-use crate::pages::browse::field;
+use crate::pages::{browse::field, source::extension_settings};
 use crate::theme::palette;
 use crate::ui::*;
 use gpui::{prelude::*, *};
@@ -13,6 +13,8 @@ pub struct Extensions {
     repos: Vec<Repo>,
     installed: Vec<Installed>,
     address: Entity<TextField>,
+    /// The link in the field was added, and can go.
+    added: bool,
     filter: Entity<TextField>,
     kind: Kind,
     /// Packages being installed or removed, and repositories being read.
@@ -49,6 +51,7 @@ impl Extensions {
             repos: Vec::new(),
             installed: Vec::new(),
             address,
+            added: false,
             filter,
             kind: Kind::Anime,
             busy: HashSet::new(),
@@ -69,22 +72,25 @@ impl Extensions {
     fn arrange(&mut self, cx: &mut Context<Self>) {
         let core = Core::get(cx);
         let (language, adult) = (core.language(), core.flag("adult"));
-        let wanted = self.filter.read(cx).text().trim().to_lowercase();
+        let bare = |text: &str| text.to_lowercase().replace(' ', "");
+        let wanted = bare(self.filter.read(cx).text());
+        let matches = |package: &Package| bare(&package.name).contains(&wanted);
         let offered = || self.repos.iter().flat_map(|repo| &repo.packages);
         let mut rows = vec![Row::Top];
 
         let installed: Vec<_> = self.installed.iter().filter(|e| e.package.kind == self.kind).collect();
-        if !installed.is_empty() {
+        let shown: Vec<_> = installed.iter().filter(|e| matches(&e.package)).collect();
+        if !shown.is_empty() {
             rows.push(Row::Heading("Installed".into()));
         }
-        for extension in &installed {
+        for extension in shown {
             let newer = offered().find(|p| p.pkg == extension.package.pkg && p.code > extension.package.code);
-            rows.push(Row::Installed(Box::new((*extension).clone()), newer.cloned()));
+            rows.push(Row::Installed(Box::new((**extension).clone()), newer.cloned()));
         }
         let mut available: Vec<_> = offered()
             .filter(|p| p.kind == self.kind && (adult || !p.adult))
-            .filter(|p| matches!(p.lang.as_str(), "all" | "multi") || p.lang == language)
-            .filter(|p| wanted.is_empty() || p.name.to_lowercase().contains(&wanted))
+            .filter(|p| extensions::speaks(&p.lang, &language))
+            .filter(|p| matches(p))
             .filter(|p| installed.iter().all(|e| e.package.pkg != p.pkg))
             .cloned()
             .collect();
@@ -124,6 +130,7 @@ impl Extensions {
                 match found {
                     // Shows the kind it has, so adding a manga repository does not look like nothing happened.
                     Ok(repo) => {
+                        page.added = page.address.read(cx).text().trim() == address;
                         if repo.packages.iter().all(|p| p.kind != page.kind)
                             && let Some(first) = repo.packages.first()
                         {
@@ -192,6 +199,9 @@ impl Extensions {
     fn top(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
         let narrow = compact(window);
+        if std::mem::take(&mut self.added) {
+            self.address.update(cx, |field, cx| field.set_text("", window, cx));
+        }
         let reading = self.busy.contains(self.address.read(cx).text().trim());
         let add = button("add", if reading { "Reading…" } else { "Add" }, Some("plus"), Tone::Primary, cx)
             .h(px(50.))
@@ -229,7 +239,7 @@ impl Extensions {
                     )
             })
             .collect();
-        let kinds = [Kind::Manga, Kind::Anime].map(|kind| (kind, kind.shelf()));
+        let kinds = Kind::ALL.map(|kind| (kind, kind.shelf()));
         let kinds = segmented(
             "kind",
             &kinds,
@@ -241,7 +251,7 @@ impl Extensions {
             }),
         );
         let any = !repos.is_empty() || !self.installed.is_empty();
-        let about = "Series come from extensions, and extensions from repositories other people keep. Paste a link to one for Mihon, Aniyomi or Mangayomi. Add only those you trust: extensions are programs.";
+        let about = "Series come from extensions, and extensions from repositories other people keep. Paste a link to one for Mihon, Aniyomi, Mangayomi or LNReader. Add only those you trust: extensions are programs.";
         div()
             .flex()
             .flex_col()
@@ -316,6 +326,15 @@ impl Extensions {
                 button(SharedString::from(format!("update-{pkg}")), "Update", None, Tone::Primary, cx)
                     .on_click(cx.listener(move |page, _, _, cx| page.install(newer.clone(), cx)))
             }))
+            .child({
+                let own = extension.clone();
+                let label = format!("Settings of {name}");
+                icon_button(SharedString::from(format!("settings-{pkg}")), "settings", label, cx).on_click(
+                    move |event: &ClickEvent, window, cx| {
+                        extension_settings(own.clone(), event.position(), window, cx);
+                    },
+                )
+            })
             .child(
                 icon_button(SharedString::from(format!("remove-{pkg}")), "trash-2", format!("Remove {name}"), cx)
                     .on_click(cx.listener(move |page, _, _, cx| page.uninstall(extension.clone(), cx))),

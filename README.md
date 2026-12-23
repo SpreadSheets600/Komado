@@ -1,6 +1,6 @@
 # Komado
 
-An anime player and manga reader for Linux, Windows, macOS and Android, written in Rust with
+An anime player and a reader of comics and novels for Linux, Windows, macOS and Android, written in Rust with
 [GPUI](https://github.com/zed-industries/gpui). It is a rework of
 [SCANCORE](https://github.com/medium-gh/scancore).
 
@@ -9,15 +9,28 @@ its own colour.
 
 ## What it does
 
-- Home with what is airing, trending and popular, from AniList. No account needed.
-- Reads manga page by page or as one long strip, and remembers where you were.
-- Plays anime with mpv on computers and Media3 on Android: servers, qualities, subtitles, speed,
-  skipping openings where the source marks them.
-- Uses the extensions people already have: Mihon's for manga, Aniyomi's for anime and Mangayomi's
-  JavaScript ones for both. Not those written in Dart, nor scripts that need Mangayomi's own web view
-  or video extractors.
-- Remembers every source a title is in: switch between them on its page, and when one is down the
-  next one that has the chapter or episode is used.
+- **Finding something**: what is airing, trending and popular, from AniList, without an account. A
+  calendar of the week's episodes. One search for shows, comics and novels, or through every source.
+- **Comics** page by page, two at a time or as one long strip, with zoom, cropped borders, moving on
+  by itself, and brightness and warmth for the evening.
+- **Novels** in a typeface for books, with your size, spacing, width and paper.
+- **Shows** with mpv on computers and Media3 on Android: servers, qualities, original or dubbed,
+  subtitles, speed, and skipping openings and endings (AniSkip). On Android also gestures and picture
+  in picture.
+- **Library** with lists of your own, sorting and filters, new episodes and chapters with a
+  notification, history, and an incognito mode.
+- **Downloads** of episodes and chapters, by hand, as they come out, or a few ahead of you.
+- **Extensions** people already have: Mihon's for comics, Aniyomi's for shows, Mangayomi's JavaScript
+  ones for all and LNReader's for novels. Not those written in Dart, nor scripts that need
+  Mangayomi's own web view or video extractors.
+- **Several sources a title**: switch between them on its page, and when one is down the next one
+  that has the chapter or episode is used.
+- **Trackers**: AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi. AniList,
+  MyAnimeList and Shikimori ask for a client ID of your own, made in your account there with
+  `http://127.0.0.1:52817/` as its redirect address.
+- **Backups**, also those of Mihon and Aniyomi, and the same library on several devices through a
+  WebDAV server or a folder something else keeps in step.
+- Dark, black or light, in the colour of the artwork or in one you choose.
 - Works with a keyboard, a mouse or a thumb, from 360 pixels wide.
 
 **Komado comes without sources and names none.** Open *Extensions*, paste the link of a repository
@@ -40,8 +53,8 @@ Every push builds all four. Open the newest green run under
 
 | | |
 | --- | --- |
-| Anywhere | `/` search, `Esc` back, `Tab` next control |
-| Reading | arrows, `Space`, `Home`, `End`, `N` and `P` for chapters |
+| Anywhere | `/` search, `Esc` back, `Tab` next control, `?` all of the keys |
+| Reading | arrows, `Space`, `Home`, `End`, `N` and `P` for chapters, `+` `-` size, `A` move on by itself, `S` settings |
 | Watching | `Space`, arrows, `J` `L` ten seconds, `M` mute, `F` full screen, `N` and `P` for episodes |
 
 ## Building
@@ -53,5 +66,5 @@ where.
 ## Licence
 
 GPL-3.0-or-later, because the extension host in [`host/`](host/README.md) comes from SCANCORE.
-Fonts: Space Grotesk and DM Sans (OFL). Icons: Lucide (ISC). `vendor/gpui-mobile` has its
+Fonts: Space Grotesk, DM Sans and Literata (OFL). Icons: Lucide (ISC). `vendor/gpui-mobile` has its
 own licences.

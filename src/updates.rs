@@ -2,6 +2,7 @@
 
 use crate::app;
 use crate::core::Core;
+use crate::downloads;
 use crate::extensions::entries;
 use crate::model::{Entry, Work};
 use crate::overlay::say;
@@ -51,7 +52,8 @@ pub fn check(by_hand: bool, cx: &mut App) {
     let library = core.store.library().unwrap_or_default();
     let due: Vec<Work> =
         library.into_iter().filter(|saved| by_hand || !has_ended(saved)).map(|saved| saved.work).collect();
-    let due: Vec<Work> = due.into_iter().filter(|work| work.link.is_some()).collect();
+    let due: Vec<Work> =
+        due.into_iter().filter(|work| work.link.as_ref().is_some_and(|link| !link.pkg.is_empty())).collect();
     if due.is_empty() {
         if by_hand {
             say("Nothing to look for: no title in your library has a source yet.", cx);
@@ -132,6 +134,13 @@ fn tell(news: &[(Work, Vec<Entry>)], failed: usize, by_hand: bool, cx: &mut App)
     if !news.is_empty() && core.store.setting("updates.notify").as_deref() != Some("0") {
         let body: Vec<_> = news.iter().take(6).map(|(work, new)| line(work, new)).collect();
         notify("New in your library", &body.join("\n"), cx);
+    }
+    if core.flag("downloads.new") {
+        for (work, new) in news {
+            if let Err(error) = downloads::add(&core, work, &new.iter().collect::<Vec<_>>()) {
+                log::warn!("downloading what is new of {}: {error}", work.title);
+            }
+        }
     }
     let count: usize = news.iter().map(|(_, new)| new.len()).sum();
     let failures = match failed {

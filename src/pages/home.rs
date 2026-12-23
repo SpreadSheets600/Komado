@@ -5,18 +5,19 @@ use crate::core::Core;
 use crate::model::{Kind, Progress, Work};
 use crate::pages::library::work_menu;
 use crate::store::now;
-use crate::theme::{Palette, palette};
+use crate::theme::{DISPLAY, palette, palette_of};
 use crate::ui::*;
 use gpui::{prelude::*, *};
-use std::time::Duration;
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
-const CACHE: &str = "discover-2";
+const CACHE: &str = "discover-3";
 /// Trending lists move slowly.
 const FRESH: i64 = 30 * 60;
 const HERO_TIME: Duration = Duration::from_secs(9);
 
-/// The listings shown on Home, which has both kinds.
-const MIXED: [&str; 5] = ["shows", "comics", "season", "best-shows", "best-comics"];
+/// The listings shown on Home, which has every kind.
+const MIXED: [&str; 6] = ["shows", "comics", "novels", "season", "best-shows", "best-comics"];
 
 #[derive(Clone, Copy)]
 enum Section {
@@ -27,9 +28,9 @@ enum Section {
     End,
 }
 
-/// A page of shelves under one large title at a time: Home, Comics and Shows.
+/// A page of shelves under one large title at a time: Home, Comics, Novels and Shows.
 pub struct Home {
-    /// The only kind shown, or both.
+    /// The only kind shown, or all.
     kind: Option<Kind>,
     discover: Discover,
     /// The titles the top of the page moves through, with their place among the trending.
@@ -43,6 +44,8 @@ pub struct Home {
     sections: Vec<(Section, ScrollHandle)>,
     list: ListState,
     rotation: Task<()>,
+    /// How far the top was pushed sideways by the scrolling going on, and when last.
+    push: (Pixels, Instant),
 }
 
 impl Home {
@@ -53,7 +56,7 @@ impl Home {
             None => MIXED.iter().filter_map(|id| LISTINGS.iter().find(|listing| listing.id == *id)).collect(),
         };
         let mut sections = vec![Section::Hero, Section::Continue];
-        if kind != Some(Kind::Manga) {
+        if kind.is_none_or(|kind| kind == Kind::Anime) {
             sections.push(Section::Airing);
         }
         sections.extend(shown.into_iter().map(Section::Listing));
@@ -70,6 +73,7 @@ impl Home {
             list: ListState::new(sections.len(), ListAlignment::Top, px(500.)),
             sections: sections.into_iter().map(|section| (section, ScrollHandle::new())).collect(),
             rotation: Task::ready(()),
+            push: (px(0.), Instant::now()),
         }
     }
 
@@ -119,7 +123,9 @@ impl Home {
     fn show(&mut self, discover: Discover, cx: &mut Context<Self>) {
         let ranked = |kind: Kind, count: usize| {
             let trending = listings(kind).next().map_or(&[][..], |listing| discover.list(listing));
-            let wide = |(_, work): &(usize, Work)| work.banner.is_some() && work.cover.is_some();
+            // Many novels have no other picture than their cover.
+            let wide =
+                |(_, work): &(usize, Work)| work.cover.is_some() && (work.banner.is_some() || work.kind == Kind::Novel);
             (1..).zip(trending.iter().cloned()).filter(wide).take(count).collect::<Vec<_>>()
         };
         self.heroes = match self.kind {
@@ -158,6 +164,33 @@ impl Home {
         cx.notify();
     }
 
+    /// Swiping sideways over the top moves through it, one title each time.
+    fn pushed(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let by = event.delta.pixel_delta(px(24.));
+        let count = self.heroes.len();
+        if by.x.abs() <= by.y.abs() || count < 2 {
+            return;
+        }
+        let (before, at) = self.push;
+        // What comes right after belongs to the same swipe, which may glide on for a while.
+        let before = if at.elapsed() > Duration::from_millis(180) { px(0.) } else { before };
+        let now = before + by.x;
+        self.push = (now, Instant::now());
+        const ENOUGH: Pixels = px(48.);
+        if before.abs() < ENOUGH && now.abs() >= ENOUGH {
+            let to = if now < px(0.) { self.hero + 1 } else { self.hero + count - 1 };
+            self.turn(to % count, cx);
+            self.rotate(cx);
+        }
+    }
+
+    /// Covers for the first screen of someone new.
+    pub fn covers(&self) -> Vec<Work> {
+        let of = |ix: usize| LISTINGS.iter().filter_map(move |listing| self.discover.list(listing).get(ix));
+        let mut seen = HashSet::new();
+        (0..8).flat_map(of).filter(|work| seen.insert(&work.key)).cloned().collect()
+    }
+
     pub fn seed(&self) -> Option<Hsla> {
         tint(&self.heroes.get(self.hero)?.1)
     }
@@ -178,25 +211,58 @@ impl Home {
         }
     }
 
-    /// Ways off the page that the bar of a phone has no room for.
+    /// The name, and ways off the page that the bar of a phone has no room for.
     fn shortcuts(&self, window: &Window, cx: &App) -> Div {
-        let (left, right) = gutters(window);
-        let listing = self.kind.and_then(|kind| listings(kind).next());
-        let browse = listing.map_or(Route::Tab(Tab::Browse), Route::Listing);
-        let mut places = vec![("Browse", "compass", browse), ("Extensions", "puzzle", Route::Tab(Tab::Extensions))];
-        if self.kind.is_none() {
-            places.push(("Settings", "settings", Route::Tab(Tab::Settings)));
-        }
         let colors = palette(cx);
-        div().absolute().top(safe_top(window) + px(12.)).left(left).right(right).flex().gap(px(8.)).children(
-            places.into_iter().map(|(label, name, route)| {
-                chip(label, label, false, cx)
-                    .bg(colors.bg.opacity(0.8))
-                    .flex_row_reverse()
-                    .child(icon(name, 16., colors.text))
-                    .on_click(move |_, window, cx| go(route.clone(), window, cx))
-            }),
-        )
+        let (left, right) = gutters(window);
+        let places = [
+            ("Activity", "history", Tab::Activity),
+            ("Downloads", "download", Tab::Downloads),
+            ("Extensions", "puzzle", Tab::Extensions),
+            ("Settings", "settings", Tab::Settings),
+        ];
+        // Comics and novels share a place in the bar, and are chosen between here.
+        let names = match self.kind {
+            Some(Kind::Manga | Kind::Novel) => {
+                vec![(Kind::Manga.shelf(), Tab::Comics), (Kind::Novel.shelf(), Tab::Novels)]
+            }
+            Some(Kind::Anime) => vec![(Kind::Anime.shelf(), Tab::Shows)],
+            None => vec![("Komado", Tab::Home)],
+        };
+        let own = self.kind.map(|kind| kind.shelf());
+        let names = names.into_iter().map(|(name, tab)| {
+            let on = own.is_none_or(|own| own == name);
+            pressable(div().id(name), name, cx)
+                .aria_selected(on)
+                .py(px(8.))
+                .text_color(colors.text.opacity(if on { 1. } else { 0.65 }))
+                .child(name)
+                .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
+        });
+        div()
+            .absolute()
+            .top(safe_top(window) + px(10.))
+            .left(left)
+            .right(right)
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .gap(px(14.))
+                    .font_family(DISPLAY)
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(21.))
+                    .children(names),
+            )
+            .child(div().flex().mr(px(-8.)).rounded_full().bg(colors.bg.opacity(0.55)).children(
+                places.into_iter().map(|(label, name, tab)| {
+                    icon_button(label, name, label, cx)
+                        .w(px(42.))
+                        .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
+                }),
+            ))
     }
 
     fn hero(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -319,6 +385,8 @@ impl Home {
             })
             .child(div().flex().flex_wrap().gap(px(10.)).pt(px(4.)).child(start).child(save));
         frame
+            .id("hero")
+            .on_scroll(cx.listener(Self::pushed))
             .child(div().absolute().inset_0().children(under))
             .child(over)
             .child(scrim(0., colors.bg, 1.).top(relative(0.3)))
@@ -361,6 +429,8 @@ impl Home {
             return div().into_any_element();
         }
         let width = card_width(window);
+        let more =
+            outlined("calendar", "Calendar", cx).on_click(|_, window, cx| go(Route::Tab(Tab::Calendar), window, cx));
         let items = next
             .iter()
             .enumerate()
@@ -372,7 +442,7 @@ impl Home {
                     .into_any_element()
             })
             .collect();
-        shelf("airing", "Airing today", None, handle, items, window, cx).into_any_element()
+        shelf("airing", "Airing today", Some(more), handle, items, window, cx).into_any_element()
     }
 }
 
@@ -423,13 +493,12 @@ fn resume_card(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let own = tint(work).map_or(palette(cx), Palette::new);
+    let own = palette_of(tint(work), cx);
     let banner = work.banner.as_ref().map(|url| ArtKey::url(url.clone(), Fit::Wide));
     let art = banner.or_else(|| ArtKey::cover(work, Fit::Wide));
     let left = match work.kind {
         _ if progress.done => "Next up".to_owned(),
-        Kind::Anime => format!("{} min left", ((progress.total - progress.position) / 60.).ceil().max(1.)),
-        Kind::Manga => format!("page {} of {}", progress.position, progress.total),
+        kind => progress.place(kind),
     };
     let (target, held) = (work.clone(), work.clone());
     pressable(div().id(ix), format!("{} {}", work.kind.verb(), work.title), cx)

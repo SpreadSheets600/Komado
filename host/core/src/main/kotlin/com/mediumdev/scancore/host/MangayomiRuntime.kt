@@ -96,13 +96,10 @@ internal const val MANGAYOMI_RUNTIME = """
     }
 
     class SharedPreferences {
-        // shortcut: always the extension's own default, until the app has a screen for these settings.
         get(key) {
-            const setting = __extension.getSourcePreferences().find((setting) => setting.key === key);
+            const setting = settings().find((setting) => setting.key === key);
             if (!setting) throw new Error("No setting is called " + key);
-            const { key: _, id, sourceId, ...kinds } = setting;
-            const value = Object.values(kinds).find((kind) => kind != null);
-            return value.entryValues && value.valueIndex != null ? value.entryValues[value.valueIndex] : value.values ?? value.value;
+            return setting.value;
         }
         getString(key, fallback) {
             return host("saved", key) ?? fallback;
@@ -112,6 +109,37 @@ internal const val MANGAYOMI_RUNTIME = """
         }
     }
 
+    // The extension's settings, with what was chosen in the app or its own defaults.
+    const settings = () =>
+        __extension.getSourcePreferences().map(({ key, id, sourceId, ...kinds }) => {
+            const [kind, own] = Object.entries(kinds).find(([, own]) => own != null);
+            const type = { listPreference: "list", multiSelectListPreference: "multiselect", editTextPreference: "text" }[kind] ?? "switch";
+            const chosen = host("saved", "setting." + key);
+            const first = type === "list" ? own.entryValues?.[own.valueIndex ?? 0] : own.values ?? own.value;
+            return {
+                key, type, title: own.title, summary: own.summary,
+                entries: own.entries ?? [], values: own.entryValues ?? [],
+                value: chosen == null ? first ?? null : JSON.parse(chosen),
+            };
+        });
+
+    // Its filters as the app has them (Codec.filters).
+    const filterTypes = {
+        HeaderFilter: "header", SelectFilter: "select", TextFilter: "text", CheckBox: "checkbox",
+        TriState: "tristate", SortFilter: "sort", GroupFilter: "group",
+    };
+    const sheet = (filters) => filters.map((filter) => {
+        const type = filterTypes[filter.type_name] ?? "separator";
+        const own = { type, name: filter.name ?? "" };
+        if (type === "group") return { ...own, filters: sheet(filter.state) };
+        return { ...own, state: filter.state ?? null, values: (filter.values ?? []).map((value) => value.name) };
+    });
+    const chosen = (filters, sheet) => filters.map((filter, at) => {
+        const given = sheet?.[at];
+        if (!given) return filter;
+        return { ...filter, state: Array.isArray(filter.state) ? chosen(filter.state, given.filters) : given.state ?? filter.state };
+    });
+
     const missing = (name) => { throw new Error(name + " not implemented"); };
     class MProvider {
         get source() {
@@ -120,8 +148,7 @@ internal const val MANGAYOMI_RUNTIME = """
         get supportsLatest() {
             return missing("supportsLatest");
         }
-        // Searching for a title leaves every filter as it was.
-        async __search(query, page) {
+        __filters() {
             const untouched = {
                 SelectFilter: 0, TriState: 0, CheckBox: false, TextFilter: "", SortFilter: { index: 0, ascending: false }, GroupFilter: [],
             };
@@ -129,11 +156,33 @@ internal const val MANGAYOMI_RUNTIME = """
                 const state = filter.state ?? untouched[filter.type_name];
                 return { ...filter, state: Array.isArray(state) ? fill(state) : state };
             });
-            let filters = [];
+            // Many extensions have none, and say so by throwing.
             try {
-                filters = fill(this.getFilterList());
-            } catch {}
-            return this.search(query, page, filters);
+                return fill(this.getFilterList());
+            } catch {
+                return [];
+            }
+        }
+        __sheet() {
+            return sheet(this.__filters());
+        }
+        async __search(query, page, states) {
+            return this.search(query, page, chosen(this.__filters(), states));
+        }
+        __settings() {
+            try {
+                return settings();
+            } catch {
+                return [];
+            }
+        }
+        // As in Mangayomi, unless it says otherwise.
+        __latest() {
+            try {
+                return this.supportsLatest !== false;
+            } catch {
+                return true;
+            }
         }
     }
     for (const name of [

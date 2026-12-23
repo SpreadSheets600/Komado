@@ -1,7 +1,7 @@
 use crate::app::{Route, Tab, go, refresh};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
-use crate::model::{Kind, Progress, Work};
+use crate::model::{Progress, Work};
 use crate::overlay::{Item, menu};
 use crate::pages::library::work_menu;
 use crate::store::{Found, now};
@@ -44,9 +44,10 @@ impl Activity {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let store = &Core::get(cx).store;
         let mut rows = vec![Row::Top];
+        let offset = store.clock_offset();
         let mut day = i64::MIN;
         let mut place = |at: i64, row: Row, rows: &mut Vec<Row>| {
-            let age = days_ago(at);
+            let age = days_ago(at, offset);
             if age != day {
                 day = age;
                 rows.push(Row::Day(day_name(age)));
@@ -96,8 +97,7 @@ impl Activity {
                 let (work, progress, at) = *opened;
                 let how_far = match work.kind {
                     _ if progress.done => "finished".to_owned(),
-                    Kind::Anime => format!("{} min left", ((progress.total - progress.position) / 60.).ceil().max(1.)),
-                    Kind::Manga => format!("page {} of {}", progress.position, progress.total),
+                    kind => progress.place(kind),
                 };
                 let about = format!("{} · {how_far}", progress.label);
                 let (target, key) = (work.clone(), progress.entry.clone());
@@ -253,9 +253,8 @@ fn history_menu(work: Work, progress: Progress, at: Point<Pixels>, window: &Wind
     });
 }
 
-/// shortcut: days in UTC, use the system's time zone if "Today" is noticed to turn at the wrong hour.
-fn days_ago(at: i64) -> i64 {
-    now().div_euclid(86_400) - at.div_euclid(86_400)
+fn days_ago(at: i64, offset: i64) -> i64 {
+    (now() + offset).div_euclid(86_400) - (at + offset).div_euclid(86_400)
 }
 
 fn day_name(age: i64) -> String {

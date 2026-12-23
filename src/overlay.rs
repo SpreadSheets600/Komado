@@ -273,7 +273,7 @@ impl Render for Overlay {
                 .bg(colors.surface)
                 .border_1()
                 .border_color(colors.line)
-                .shadow(vec![BoxShadow::new(px(0.), px(12.), black().opacity(0.55)).blur_radius(px(40.))])
+                .shadow(vec![BoxShadow::new(px(0.), px(12.), colors.shadow).blur_radius(px(40.))])
         };
         let enter = Animation::new(Duration::from_millis(200)).with_easing(ease_out_quint());
         let layer = self.layer.as_ref().map(|layer| {

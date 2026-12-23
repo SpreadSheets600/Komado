@@ -229,6 +229,8 @@ impl Mpv {
                 ("sub-auto", "no"),
                 ("audio-client-name", "Komado"),
                 ("demuxer-max-bytes", "150MiB"),
+                // Some sites name pieces of video as pictures, and downloads have keys beside them.
+                ("demuxer-lavf-o", "allowed_extensions=ALL,extension_picky=0"),
             ] {
                 let (name, value) = (CString::new(name)?, CString::new(value)?);
                 (api.set_option)(handle, name.as_ptr(), value.as_ptr());

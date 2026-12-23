@@ -9,14 +9,20 @@
         android:id="@+id/player"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:importantForAccessibility="no"
         app:show_buffering="never"
-        app:show_shuffle_button="false"
-        app:use_controller="true" />
+        app:use_controller="false" />
+
+    <!-- Taps, swipes and pinches land here. -->
+    <View
+        android:id="@+id/touch"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 
     <ProgressBar
         android:id="@+id/busy"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:layout_gravity="center"
         android:indeterminateTint="@color/accent" />
 
@@ -25,71 +31,238 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="center"
-        android:maxWidth="420dp"
+        android:gravity="center"
+        android:maxWidth="440dp"
         android:padding="24dp"
         android:textColor="@color/text"
         android:textSize="16sp"
         android:visibility="gone" />
 
-    <LinearLayout
-        android:id="@+id/header"
-        android:layout_width="match_parent"
+    <!-- What a swipe is changing. -->
+    <TextView
+        android:id="@+id/hint"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:background="@drawable/header_fade"
+        android:layout_gravity="center_horizontal|top"
+        android:layout_marginTop="40dp"
+        android:background="@drawable/round"
+        android:drawablePadding="10dp"
         android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingTop="12dp"
-        android:paddingEnd="24dp"
-        android:paddingBottom="36dp">
+        android:paddingHorizontal="18dp"
+        android:paddingVertical="11dp"
+        android:textColor="@color/text"
+        android:textSize="15sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
 
-        <ImageButton
-            android:id="@+id/back"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:background="?android:attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/back"
-            android:src="@drawable/back" />
+    <FrameLayout
+        android:id="@+id/controls"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
 
         <LinearLayout
-            android:layout_width="0dp"
+            android:id="@+id/header"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:background="@drawable/header_fade"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="16dp"
+            android:paddingTop="12dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="44dp">
+
+            <ImageButton
+                android:id="@+id/back"
+                style="@style/PlayerButton"
+                android:contentDescription="@string/back"
+                android:src="@drawable/back" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/series"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/text"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/episode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="@color/muted"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/lock"
+                style="@style/PlayerButton"
+                android:contentDescription="@string/lock"
+                android:src="@drawable/lock" />
+
+            <ImageButton
+                android:id="@+id/pip"
+                style="@style/PlayerButton"
+                android:contentDescription="@string/picture_in_picture"
+                android:src="@drawable/picture_in_picture_2" />
+
+            <ImageButton
+                android:id="@+id/size"
+                style="@style/PlayerButton"
+                android:contentDescription="@string/size"
+                android:src="@drawable/expand" />
+
+            <ImageButton
+                android:id="@+id/settings"
+                style="@style/PlayerButton"
+                android:contentDescription="@string/settings"
+                android:src="@drawable/settings" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/middle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/previous"
+                style="@style/PlayerButton"
+                android:contentDescription="@string/previous"
+                android:src="@drawable/skip_back" />
+
+            <ImageButton
+                android:id="@+id/sooner"
+                style="@style/PlayerButton"
+                android:layout_marginStart="22dp"
+                android:contentDescription="@string/sooner"
+                android:src="@drawable/rewind" />
+
+            <ImageButton
+                android:id="@+id/play"
+                android:layout_width="72dp"
+                android:layout_height="72dp"
+                android:layout_marginHorizontal="26dp"
+                android:background="@drawable/round_large"
+                android:contentDescription="@string/play"
+                android:padding="21dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/pause" />
+
+            <ImageButton
+                android:id="@+id/later"
+                style="@style/PlayerButton"
+                android:layout_marginEnd="22dp"
+                android:contentDescription="@string/later"
+                android:src="@drawable/fast_forward" />
+
+            <ImageButton
+                android:id="@+id/next"
+                style="@style/PlayerButton"
+                android:contentDescription="@string/next"
+                android:src="@drawable/skip_forward" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/footer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="@drawable/shade"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="28dp"
+            android:paddingTop="48dp"
+            android:paddingEnd="28dp"
+            android:paddingBottom="18dp">
 
             <TextView
-                android:id="@+id/series"
-                android:layout_width="match_parent"
+                android:id="@+id/position"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
+                android:minWidth="44dp"
                 android:textColor="@color/text"
-                android:textSize="17sp"
+                android:textSize="14sp"
                 android:textStyle="bold" />
 
+            <androidx.media3.ui.DefaultTimeBar
+                android:id="@+id/bar"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_marginHorizontal="10dp"
+                android:layout_weight="1"
+                app:bar_height="4dp"
+                app:buffered_color="#66FFFFFF"
+                app:scrubber_dragged_size="20dp"
+                app:scrubber_enabled_size="14dp"
+                app:unplayed_color="#33FFFFFF" />
+
             <TextView
-                android:id="@+id/episode"
-                android:layout_width="match_parent"
+                android:id="@+id/duration"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
+                android:gravity="end"
+                android:minWidth="44dp"
                 android:textColor="@color/muted"
-                android:textSize="13sp" />
+                android:textSize="14sp" />
         </LinearLayout>
-    </LinearLayout>
+    </FrameLayout>
+
+    <ImageButton
+        android:id="@+id/unlock"
+        style="@style/PlayerButton"
+        android:layout_gravity="center_horizontal|bottom"
+        android:layout_marginBottom="28dp"
+        android:background="@drawable/round"
+        android:contentDescription="@string/unlock"
+        android:src="@drawable/lock_open"
+        android:visibility="gone" />
 
     <Button
         android:id="@+id/skip"
         android:layout_width="wrap_content"
-        android:layout_height="48dp"
+        android:layout_height="46dp"
         android:layout_gravity="end|bottom"
-        android:layout_marginEnd="24dp"
-        android:layout_marginBottom="96dp"
-        android:background="@drawable/skip"
-        android:paddingStart="18dp"
-        android:paddingEnd="18dp"
+        android:layout_marginEnd="28dp"
+        android:layout_marginBottom="88dp"
+        android:background="@drawable/round"
+        android:paddingHorizontal="20dp"
+        android:stateListAnimator="@null"
         android:textAllCaps="false"
         android:textColor="@color/background"
+        android:textSize="15sp"
+        android:textStyle="bold"
         android:visibility="gone" />
+
+    <ScrollView
+        android:id="@+id/sheet"
+        android:layout_width="380dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="end"
+        android:background="@drawable/sheet"
+        android:clickable="true"
+        android:clipToPadding="false"
+        android:focusable="true"
+        android:paddingVertical="20dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/choices"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </ScrollView>
 </FrameLayout>

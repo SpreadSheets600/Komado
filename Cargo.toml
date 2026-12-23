@@ -1,6 +1,6 @@
 [package]
 name = "komado"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
@@ -13,8 +13,11 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow = "1"
+base64 = "0.23"
 blocking = "1"
+flate2 = "1"
 futures = "0.3"
+getrandom = "0.4"
 gpui = { version = "=0.3.0", default-features = false }
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 log = "0.4"

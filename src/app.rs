@@ -8,15 +8,15 @@ use crate::overlay::Overlay;
 #[cfg(not(target_os = "android"))]
 use crate::pages::player::Player;
 use crate::pages::{
-    activity::Activity, browse::Browse, extensions::Extensions, home::Home, library::Library, reader::Reader,
-    settings::Settings, title::TitlePage,
+    self, activity::Activity, browse::Browse, calendar::Calendar, downloads::Downloads, extensions::Extensions,
+    home::Home, library::Library, novel::Novel, reader::Reader, settings::Settings, title::TitlePage, welcome::Welcome,
 };
 use crate::theme::{DISPLAY, SANS, Theme, VERMILION, palette};
 use crate::ui::{SIDEBAR, compact, icon, pressable, scrim};
 use gpui::{prelude::*, *};
 use std::{sync::Arc, time::Duration};
 
-actions!(komado, [Back, Search, NextControl, PreviousControl]);
+actions!(komado, [Back, Search, NextControl, PreviousControl, ShowKeys]);
 
 const CONTEXT: &str = "Komado";
 
@@ -27,6 +27,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", NextControl, Some(CONTEXT)),
         KeyBinding::new("shift-tab", PreviousControl, Some(CONTEXT)),
         KeyBinding::new("/", Search, Some("Komado && !TextField")),
+        KeyBinding::new("?", ShowKeys, Some("Komado && !TextField")),
         KeyBinding::new(command!("f"), Search, Some(CONTEXT)),
     ]);
 }
@@ -53,10 +54,14 @@ pub enum Route {
 pub enum Tab {
     Home,
     Comics,
+    Novels,
     Shows,
     Library,
+    /// When episodes air.
+    Calendar,
     /// New episodes and chapters, and what was opened when.
     Activity,
+    Downloads,
     /// Search, and everything a source or a listing has.
     Browse,
     Extensions,
@@ -65,14 +70,17 @@ pub enum Tab {
 
 type Place = (Tab, &'static str, &'static str);
 
-/// Where the bar on phones goes, and the top of the sidebar.
+/// Where the bar on phones goes. The sidebar has novels too, which are beside the comics on phones.
 const TABS: [Place; 4] = [
     (Tab::Home, "Home", "house"),
     (Tab::Comics, "Comics", "book-open"),
     (Tab::Shows, "Shows", "tv"),
     (Tab::Library, "Library", "library"),
 ];
+const NOVELS: Place = (Tab::Novels, "Novels", "book");
+const CALENDAR: Place = (Tab::Calendar, "Calendar", "calendar");
 const ACTIVITY: Place = (Tab::Activity, "Activity", "history");
+const DOWNLOADS: Place = (Tab::Downloads, "Downloads", "download");
 const EXTENSIONS: Place = (Tab::Extensions, "Extensions", "puzzle");
 const SETTINGS: Place = (Tab::Settings, "Settings", "settings");
 
@@ -144,8 +152,10 @@ pub fn swap(route: Route, window: &Window, cx: &mut App) {
 }
 
 enum Page {
+    Welcome(Entity<Welcome>),
     Title(Entity<TitlePage>),
     Reader(Entity<Reader>),
+    Novel(Entity<Novel>),
     #[cfg(not(target_os = "android"))]
     Player(Entity<Player>),
 }
@@ -155,10 +165,13 @@ pub struct Root {
     tab: Tab,
     home: Entity<Home>,
     comics: Entity<Home>,
+    novels: Entity<Home>,
     shows: Entity<Home>,
     browse: Entity<Browse>,
     library: Entity<Library>,
+    calendar: Entity<Calendar>,
     activity: Entity<Activity>,
+    downloads: Entity<Downloads>,
     extensions: Entity<Extensions>,
     settings: Entity<Settings>,
     overlay: Entity<Overlay>,
@@ -187,10 +200,13 @@ impl Root {
             tab: Tab::Home,
             home: cx.new(|_| Home::new(None)),
             comics: cx.new(|_| Home::new(Some(Kind::Manga))),
+            novels: cx.new(|_| Home::new(Some(Kind::Novel))),
             shows: cx.new(|_| Home::new(Some(Kind::Anime))),
             browse: cx.new(|cx| Browse::new(window, cx)),
             library: cx.new(Library::new),
+            calendar: cx.new(|_| Calendar::new()),
             activity: cx.new(|_| Activity::new()),
+            downloads: cx.new(|_| Downloads::new()),
             extensions: cx.new(|cx| Extensions::new(window, cx)),
             settings: cx.new(Settings::new),
             overlay,
@@ -199,14 +215,23 @@ impl Root {
             seed: VERMILION,
             _subscriptions: [focus_lost, returned],
         };
-        if let Ok(screen) = std::env::var("KOMADO_OPEN") {
-            match first_screen(&screen, cx) {
+        root.refresh(cx);
+        match std::env::var("KOMADO_OPEN").as_deref() {
+            Ok("welcome") => root.welcome(cx),
+            Ok(screen) => match first_screen(screen, cx) {
                 Some(route) => go(route, window, cx),
                 None => log::warn!("KOMADO_OPEN names no screen: {screen}"),
-            }
+            },
+            Err(_) if pages::welcome::is_new(&Core::get(cx)) => root.welcome(cx),
+            Err(_) => {}
         }
-        root.refresh(cx);
         root
+    }
+
+    /// The first screen of someone new, over Home.
+    fn welcome(&mut self, cx: &mut Context<Self>) {
+        let home = self.home.clone();
+        self.stack.push(Page::Welcome(cx.new(|cx| Welcome::new(home, cx))));
     }
 
     fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
@@ -225,6 +250,7 @@ impl Root {
             }
             Route::Entry { work, entries, ix } => match work.kind {
                 Kind::Manga => self.stack.push(Page::Reader(cx.new(|cx| Reader::new(work, entries, ix, window, cx)))),
+                Kind::Novel => self.stack.push(Page::Novel(cx.new(|cx| Novel::new(work, entries, ix, cx)))),
                 #[cfg(not(target_os = "android"))]
                 Kind::Anime => {
                     let player = cx.new(|cx| Player::new(work, entries, ix, window, cx));
@@ -261,10 +287,14 @@ impl Root {
             Some(Page::Title(page)) => page.update(cx, |page, cx| page.refresh(cx)),
             Some(_) => {}
             None => match self.tab {
-                Tab::Home | Tab::Comics | Tab::Shows => self.front().update(cx, |page, cx| page.refresh(cx)),
+                Tab::Home | Tab::Comics | Tab::Novels | Tab::Shows => {
+                    self.front().update(cx, |page, cx| page.refresh(cx))
+                }
                 Tab::Browse => self.browse.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Library => self.library.update(cx, |page, cx| page.refresh(cx)),
+                Tab::Calendar => self.calendar.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Activity => self.activity.update(cx, |page, cx| page.refresh(cx)),
+                Tab::Downloads => self.downloads.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Extensions => self.extensions.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Settings => {}
             },
@@ -274,6 +304,7 @@ impl Root {
     fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = match self.stack.last() {
             Some(Page::Reader(page)) => page.read(cx).focus.clone(),
+            Some(Page::Novel(page)) => page.read(cx).focus.clone(),
             #[cfg(not(target_os = "android"))]
             Some(Page::Player(page)) => page.read(cx).focus.clone(),
             _ => self.focus.clone(),
@@ -285,6 +316,7 @@ impl Root {
     fn front(&self) -> Entity<Home> {
         match self.tab {
             Tab::Comics => self.comics.clone(),
+            Tab::Novels => self.novels.clone(),
             Tab::Shows => self.shows.clone(),
             _ => self.home.clone(),
         }
@@ -295,23 +327,29 @@ impl Root {
         match self.stack.last() {
             Some(Page::Title(page)) => page.read(cx).seed(),
             Some(_) => None,
-            None if matches!(self.tab, Tab::Home | Tab::Comics | Tab::Shows) => self.front().read(cx).seed(),
+            None if matches!(self.tab, Tab::Home | Tab::Comics | Tab::Novels | Tab::Shows) => {
+                self.front().read(cx).seed()
+            }
             None => None,
         }
     }
 
     fn page(&self) -> (AnyElement, bool) {
         match self.stack.last() {
+            Some(Page::Welcome(page)) => (page.clone().into_any_element(), true),
             Some(Page::Title(page)) => (page.clone().into_any_element(), false),
             Some(Page::Reader(page)) => (page.clone().into_any_element(), true),
+            Some(Page::Novel(page)) => (page.clone().into_any_element(), true),
             #[cfg(not(target_os = "android"))]
             Some(Page::Player(page)) => (page.clone().into_any_element(), true),
             None => {
                 let page = match self.tab {
-                    Tab::Home | Tab::Comics | Tab::Shows => self.front().into_any_element(),
+                    Tab::Home | Tab::Comics | Tab::Novels | Tab::Shows => self.front().into_any_element(),
                     Tab::Browse => self.browse.clone().into_any_element(),
                     Tab::Library => self.library.clone().into_any_element(),
+                    Tab::Calendar => self.calendar.clone().into_any_element(),
                     Tab::Activity => self.activity.clone().into_any_element(),
+                    Tab::Downloads => self.downloads.clone().into_any_element(),
                     Tab::Extensions => self.extensions.clone().into_any_element(),
                     Tab::Settings => self.settings.clone().into_any_element(),
                 };
@@ -407,8 +445,10 @@ impl Root {
                     ),
             )
             .child(search)
-            .children(TABS.map(|place| self.place(place, cx)))
+            .children(TABS[..2].iter().chain([&NOVELS]).chain(&TABS[2..]).map(|place| self.place(*place, cx)))
+            .child(self.place(CALENDAR, cx))
             .child(self.place(ACTIVITY, cx))
+            .child(self.place(DOWNLOADS, cx))
             .child(div().h(px(1.)).mx(px(8.)).my(px(12.)).bg(colors.line))
             .child(self.place(EXTENSIONS, cx))
             .child(div().flex_1())
@@ -431,9 +471,11 @@ impl Root {
                 .bg(colors.surface)
                 .border_1()
                 .border_color(colors.line)
-                .shadow(vec![BoxShadow::new(px(0.), px(8.), black().opacity(0.5)).blur_radius(px(28.))])
+                .shadow(vec![BoxShadow::new(px(0.), px(8.), colors.shadow).blur_radius(px(28.))])
         };
-        let tabs = TABS.iter().enumerate().map(|(ix, &(tab, label, name))| {
+        let tabs = TABS.iter().enumerate().map(|(ix, place)| {
+            // Novels are in the place of the comics while one is there.
+            let (tab, label, name) = if place.0 == Tab::Comics && self.tab == Tab::Novels { NOVELS } else { *place };
             let on = self.tab == tab;
             let accent = colors.accent;
             pressable(div().id(label), label, cx)
@@ -510,10 +552,13 @@ fn first_screen(name: &str, cx: &App) -> Option<Route> {
     Some(Route::Tab(match name {
         "home" => Tab::Home,
         "comics" => Tab::Comics,
+        "novels" => Tab::Novels,
         "shows" => Tab::Shows,
         "browse" => Tab::Browse,
         "library" => Tab::Library,
+        "calendar" => Tab::Calendar,
         "activity" => Tab::Activity,
+        "downloads" => Tab::Downloads,
         "extensions" => Tab::Extensions,
         "settings" => Tab::Settings,
         _ => {
@@ -536,9 +581,16 @@ impl Render for Root {
             self.seed = seed;
         }
         let still = cx.reduce_motion();
-        if cx.global_mut::<Theme>().step(self.seed, still) {
+        // The controls of a video are over its picture.
+        #[cfg(not(target_os = "android"))]
+        let dark = matches!(self.stack.last(), Some(Page::Player(_)));
+        #[cfg(target_os = "android")]
+        let dark = false;
+        if cx.global_mut::<Theme>().step(self.seed, dark, still) {
             window.request_animation_frame();
         }
+        #[cfg(target_os = "android")]
+        crate::android::system_bars(crate::theme::is_light(cx));
         let colors = palette(cx);
         let (page, immersive) = self.page();
         let narrow = compact(window);
@@ -557,6 +609,10 @@ impl Render for Root {
                 }
             }))
             .on_action(|_: &Search, window, cx| search(window, cx))
+            .on_action(cx.listener(|root, _: &ShowKeys, window, cx| {
+                root.go(Route::Tab(Tab::Settings), window, cx);
+                root.settings.update(cx, |page, cx| page.show_keys(cx));
+            }))
             .on_action(cx.listener(|_, _: &NextControl, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &PreviousControl, window, cx| window.focus_prev(cx)))
             .relative()

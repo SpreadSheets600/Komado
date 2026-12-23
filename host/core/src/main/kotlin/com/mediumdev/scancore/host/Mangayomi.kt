@@ -49,7 +49,6 @@ import org.jsoup.nodes.Element
 import org.jsoup.nodes.TextNode
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
-import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -59,12 +58,13 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 // Mangayomi's extensions: one JavaScript file each, with a class that gives
-// what a Mihon or Aniyomi source does. The app saves the script below a line
-// with the extension's entry in its repository's index ("//{…}").
-object Mangayomi {
-    fun load(file: File): LoadedExtension {
-        val (entry, code) = file.readText().split('\n', limit = 2)
-        val script = MangayomiScript(Json.parseToJsonElement(entry.removePrefix("//")) as JsonObject, code)
+// what a Mihon or Aniyomi source does.
+internal object Mangayomi {
+    fun load(
+        entry: JsonObject,
+        code: String,
+    ): LoadedExtension {
+        val script = MangayomiScript(entry, code)
         return if (script.anime) {
             LoadedExtension(anime = listOf(MangayomiAnime(script)))
         } else {
@@ -88,13 +88,26 @@ private class MangayomiScript(
         runCatching { runBlocking { call("getHeaders", baseUrl) }.strings() }.getOrDefault(emptyMap())
     }
 
+    private val saved by lazy { sourcePreferences("source_$id") }
+
+    val latest by lazy { runCatching { runBlocking { call("__latest") } }.getOrNull() == JsonPrimitive(true) }
+
+    suspend fun filters() = call("__sheet") as JsonArray
+
+    suspend fun preferences() = call("__settings") as JsonArray
+
+    fun save(
+        key: String,
+        value: JsonElement,
+    ) = saved.edit().putString("setting.$key", value.toString()).apply()
+
     // As in Mangayomi, every call starts the script anew.
     suspend fun call(
         method: String,
         vararg arguments: Any,
     ): JsonElement {
         val passed = arguments.joinToString { if (it is String) JsonPrimitive(it).toString() else it.toString() }
-        val page = ScriptPage(sourcePreferences("source_$id"))
+        val page = ScriptPage(saved)
         var failure: IOException? = null
         val engine = QuickJs.create(Dispatchers.IO)
         try {
@@ -298,12 +311,14 @@ private object ScriptCipher {
 
 private class MangayomiManga(
     private val script: MangayomiScript,
-) : HttpSource() {
+) : HttpSource(),
+    ScriptSource,
+    TextSource {
     override val id = script.id
     override val name = script.name
     override val lang = script.lang
     override val baseUrl = script.baseUrl
-    override val supportsLatest = false
+    override val supportsLatest get() = script.latest
 
     override fun headersBuilder() = super.headersBuilder().apply { script.headers.forEach { (name, value) -> set(name, value) } }
 
@@ -313,7 +328,30 @@ private class MangayomiManga(
         page: Int,
         query: String,
         filters: FilterList,
-    ) = found(script.call("__search", query, page))
+    ) = search(page, query, JsonArray(emptyList()))
+
+    override suspend fun getLatestUpdates(page: Int) = found(script.call("getLatestUpdates", page))
+
+    override suspend fun search(
+        page: Int,
+        query: String,
+        filters: JsonArray,
+    ) = found(script.call("__search", query, page, filters))
+
+    override suspend fun filters() = script.filters()
+
+    override suspend fun preferences() = script.preferences()
+
+    override fun setPreference(
+        key: String,
+        value: JsonElement,
+    ) = script.save(key, value)
+
+    // A novel's chapter.
+    override suspend fun text(chapter: SChapter): JsonArray {
+        val html = (script.call("getHtmlContent", chapter.name, chapter.url) as? JsonPrimitive)?.contentOrNull.orEmpty()
+        return ChapterText.blocks(html, baseUrl)
+    }
 
     private fun found(answer: JsonElement) = MangasPage(answer.rows("list").map(::manga), answer.text("hasNextPage") == "true")
 
@@ -371,12 +409,13 @@ private class MangayomiManga(
 
 private class MangayomiAnime(
     private val script: MangayomiScript,
-) : AnimeHttpSource() {
+) : AnimeHttpSource(),
+    ScriptSource {
     override val id = script.id
     override val name = script.name
     override val lang = script.lang
     override val baseUrl = script.baseUrl
-    override val supportsLatest = false
+    override val supportsLatest get() = script.latest
 
     override fun headersBuilder() = super.headersBuilder().apply { script.headers.forEach { (name, value) -> set(name, value) } }
 
@@ -386,7 +425,24 @@ private class MangayomiAnime(
         page: Int,
         query: String,
         filters: AnimeFilterList,
-    ) = found(script.call("__search", query, page))
+    ) = search(page, query, JsonArray(emptyList()))
+
+    override suspend fun getLatestUpdates(page: Int) = found(script.call("getLatestUpdates", page))
+
+    override suspend fun search(
+        page: Int,
+        query: String,
+        filters: JsonArray,
+    ) = found(script.call("__search", query, page, filters))
+
+    override suspend fun filters() = script.filters()
+
+    override suspend fun preferences() = script.preferences()
+
+    override fun setPreference(
+        key: String,
+        value: JsonElement,
+    ) = script.save(key, value)
 
     private fun found(answer: JsonElement) = AnimesPage(answer.rows("list").map(::anime), answer.text("hasNextPage") == "true")
 
@@ -447,9 +503,9 @@ private class MangayomiAnime(
 
 private fun JsonElement.field(key: String) = (this as? JsonObject)?.get(key)
 
-private fun JsonElement.text(key: String) = (field(key) as? JsonPrimitive)?.contentOrNull
+internal fun JsonElement.text(key: String) = (field(key) as? JsonPrimitive)?.contentOrNull
 
-private fun JsonElement.rows(key: String): List<JsonElement> = (field(key) as? JsonArray).orEmpty()
+internal fun JsonElement.rows(key: String): List<JsonElement> = (field(key) as? JsonArray).orEmpty()
 
 private fun JsonElement.strings() = (this as? JsonObject).orEmpty().mapValues { (_, value) -> (value as? JsonPrimitive)?.content.orEmpty() }
 
