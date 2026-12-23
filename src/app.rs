@@ -550,6 +550,7 @@ impl Root {
                 // Windows presses its own.
                 .when(cfg!(not(target_os = "windows")), |el| el.on_click(move |_, window, _| act(window)))
         };
+        let hides = immersive && !matches!(self.stack.last(), Some(Page::Welcome(_)));
         let grow = if window.is_maximized() { "Restore" } else { "Maximise" };
         div()
             .id("titlebar")
@@ -560,7 +561,7 @@ impl Root {
             .h(TITLEBAR)
             .flex()
             // Over a page or a video they wait for the pointer.
-            .when(immersive, |el| el.opacity(0.).hover(|s| s.opacity(1.)))
+            .when(hides, |el| el.opacity(0.).hover(|s| s.opacity(1.)))
             .child(scrim(180., colors.bg, 0.8))
             .child(handle(div().relative().flex_1().h_full()))
             .child(control("Minimise", "minus", WindowControlArea::Min, |window| window.minimize_window()))
