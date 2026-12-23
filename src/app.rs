@@ -674,7 +674,8 @@ impl Root {
                     .flex()
                     .justify_center()
                     .gap(px(8.))
-                    .child(float(div().flex().p(px(4.)).children(tabs)))
+                    // What it stands on first: elements are drawn in this order.
+                    .child(float(div().flex().p(px(4.))).children(tabs))
                     .child(
                         float(div().w(HEIGHT).p(px(4.))).child(
                             search
