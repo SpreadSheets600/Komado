@@ -521,8 +521,12 @@ impl Home {
         if self.recent.is_empty() {
             return div().into_any_element();
         }
-        let width = if compact(window) { px(248.) } else { px(300.) };
         let recent = self.recent.clone();
+        // A few share the row, many go past its end.
+        let (left, right) = gutters(window);
+        let least = if compact(window) { px(248.) } else { px(300.) };
+        let gaps = px(16.) * (recent.len() - 1) as f32;
+        let width = ((page_width(window) - left - right - gaps) / recent.len() as f32).clamp(least, px(460.));
         let items = recent
             .iter()
             .enumerate()

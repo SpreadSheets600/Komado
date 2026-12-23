@@ -528,6 +528,15 @@ impl Render for Settings {
                     .children(parts)
                     .child(div().flex_none().w(right - px(8.))),
             )
-            .child(div().pl(left).pr(right).child(div().flex().flex_col().gap(px(12.)).max_w(COLUMN).children(shown)))
+            .child(div().pl(left).pr(right).child(if two_abreast(window) {
+                let (mut first, mut second) = (Vec::new(), Vec::new());
+                for (ix, one) in shown.into_iter().enumerate() {
+                    if ix % 2 == 0 { first.push(one) } else { second.push(one) }
+                }
+                let side = |shown| div().flex_1().min_w_0().flex().flex_col().gap(px(12.)).children(shown);
+                div().flex().items_start().gap(px(12.)).max_w(COLUMN).child(side(first)).child(side(second))
+            } else {
+                div().flex().flex_col().gap(px(12.)).children(shown)
+            }))
     }
 }
