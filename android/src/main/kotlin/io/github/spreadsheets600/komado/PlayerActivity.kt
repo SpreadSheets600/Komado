@@ -52,6 +52,7 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.DefaultTimeBar
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
@@ -91,6 +92,16 @@ class PlayerActivity : Activity() {
     /** How much later subtitles come than the file says. The playing thread reads it. */
     @Volatile private var subtitleDelay = 0L
     private var goesOn = true
+
+    /** The next episode waits for a moment, and for someone who may have fallen asleep. */
+    private var waits = true
+    private var counting = 0
+    private var alone = 0
+
+    /** The names of the tracks chosen before, "off", or nothing. */
+    private var wanted = mutableMapOf<Int, String>()
+    private var language = "en"
+    private val looked = mutableSetOf<Int>()
     private var skips = "button"
     private var parts = listOf<Part>()
     private var servers = Choice()
@@ -108,6 +119,7 @@ class PlayerActivity : Activity() {
     private var ticks = 0
     private val tick = object : Runnable {
         override fun run() {
+            if (counting > 0 && --counting == 0) event("next", "", 0.0, 0.0)
             showSkip()
             showTime()
             if (ticks++ % 10 == 0 && player.isPlaying) report("at")
@@ -133,6 +145,11 @@ class PlayerActivity : Activity() {
         subtitleSize = about.optDouble("subtitleSize", 1.0).toFloat()
         goesOn = about.optBoolean("goesOn", true)
         skips = about.optString("skips", "button")
+        subtitleDelay = (about.optDouble("subtitleDelay", 0.0) * 1000).toLong()
+        waits = about.optBoolean("waits", true)
+        language = about.optString("language", "en")
+        wanted[C.TRACK_TYPE_TEXT] = about.optString("subtitles")
+        wanted[C.TRACK_TYPE_AUDIO] = about.optString("audio")
 
         view = findViewById(R.id.player)
         controls = findViewById(R.id.controls)
@@ -162,6 +179,7 @@ class PlayerActivity : Activity() {
         player.addListener(listener)
         view.player = player
         view.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleSize)
+        view.subtitleView?.setStyle(subtitleStyle(about.optString("subtitleColor"), about.optString("subtitleEdge")))
 
         press(R.id.back) { finish() }
         press(R.id.play) { togglePlaying() }
@@ -198,6 +216,19 @@ class PlayerActivity : Activity() {
         show(true)
     }
 
+    private fun subtitleStyle(color: String, edge: String): CaptionStyleCompat {
+        val letters = when (color) {
+            "yellow" -> 0xFFFFE14D
+            "blue" -> 0xFF9BD8FF
+            "grey" -> 0xFFC8C8C8
+            else -> 0xFFFFFFFF
+        }
+        val behind = if (edge == "box") 0xB0000000 else 0
+        val outline = if (edge == "box") CaptionStyleCompat.EDGE_TYPE_NONE else CaptionStyleCompat.EDGE_TYPE_OUTLINE
+        val face = if (edge == "thick") Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        return CaptionStyleCompat(letters.toInt(), behind.toInt(), Color.TRANSPARENT, outline, Color.BLACK, face)
+    }
+
     /** Media3's own, with subtitles that can come sooner or later. */
     private fun renderers() = object : DefaultRenderersFactory(this) {
         override fun buildTextRenderers(
@@ -220,7 +251,7 @@ class PlayerActivity : Activity() {
             if (state != Player.STATE_ENDED) return
             report("at")
             when {
-                hasNext && goesOn -> event("next", "", 0.0, 0.0)
+                hasNext && goesOn && ++alone < 4 -> if (waits) counting = 10 else event("next", "", 0.0, 0.0)
                 hasNext -> show(true)
                 else -> finish()
             }
@@ -237,6 +268,7 @@ class PlayerActivity : Activity() {
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            pickTracks(tracks)
             if (sheet.visibility == View.VISIBLE) fillSheet()
         }
     }
@@ -257,6 +289,8 @@ class PlayerActivity : Activity() {
                 findViewById<View>(R.id.previous).visibility = if (hasPrevious) View.VISIBLE else View.INVISIBLE
                 findViewById<View>(R.id.next).visibility = if (hasNext) View.VISIBLE else View.INVISIBLE
                 parts = emptyList()
+                counting = 0
+                looked.clear()
                 servers = Choice()
                 videos = Choice()
                 message.visibility = View.GONE
@@ -381,11 +415,13 @@ class PlayerActivity : Activity() {
     }
 
     private fun togglePlaying() {
+        counting = 0
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
         if (player.isPlaying) player.pause() else player.play()
     }
 
     private fun jump(seconds: Int) {
+        counting = 0
         val end = if (player.duration == C.TIME_UNSET) Long.MAX_VALUE else player.duration
         player.seekTo((player.currentPosition + seconds * 1000L).coerceIn(0, end))
         showTime()
@@ -429,6 +465,7 @@ class PlayerActivity : Activity() {
         val part = parts.firstOrNull { at >= it.start && at < it.end - 1000 }
         val left = player.duration - at
         when {
+            counting > 0 -> offer("Next episode in ${(counting + 1) / 2}") { event("next", "", 0.0, 0.0) }
             part != null && skips == "auto" && !part.skipped -> {
                 part.skipped = true
                 player.seekTo(part.end)
@@ -539,6 +576,7 @@ class PlayerActivity : Activity() {
             },
         )
         touch.setOnTouchListener { it, event ->
+            alone = 0
             pinch.onTouchEvent(event)
             taps.onTouchEvent(event)
             if (event.actionMasked == MotionEvent.ACTION_UP) {
@@ -626,13 +664,14 @@ class PlayerActivity : Activity() {
         group("Subtitle size", listOf("Small", "Normal", "Large", "Huge"), sizes.indexOf(subtitleSize)) {
             subtitleSize = sizes[it]
             view.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleSize)
-            event("setting", "player.subtitle-size", subtitleSize.toDouble(), 0.0)
+            event("choice", "subtitle-size=$subtitleSize", 0.0, 0.0)
             fillSheet()
         }
         if (player.currentTracks.containsType(C.TRACK_TYPE_TEXT)) {
             val now = if (subtitleDelay == 0L) "In time" else "%+.1f s".format(subtitleDelay / 1000f)
             group("Subtitle timing", listOf("Sooner", now, "Later"), 1) {
                 subtitleDelay = if (it == 1) 0 else subtitleDelay + (it - 1) * 500
+                event("choice", "delay=${subtitleDelay / 1000f}", 0.0, 0.0)
                 fillSheet()
             }
         }
@@ -640,29 +679,60 @@ class PlayerActivity : Activity() {
         group("Speed", speeds.map { "${it.toString().removeSuffix(".0")}×" }, speeds.indexOf(speed)) {
             speed = speeds[it]
             player.setPlaybackSpeed(speed)
-            event("setting", "player.speed", speed.toDouble(), 0.0)
+            event("choice", "speed=$speed", 0.0, 0.0)
             fillSheet()
         }
     }
 
-    private fun tracks(title: String, type: Int, canBeOff: Boolean) {
-        val groups = player.currentTracks.groups.filter { it.type == type }
-        val all = groups.flatMap { group -> (0 until group.length).filter(group::isTrackSupported).map { group to it } }
-        if (all.size + (if (canBeOff && all.isNotEmpty()) 1 else 0) < 2) return
-        val names = all.mapIndexed { at, (group, track) ->
-            val format = group.getTrackFormat(track)
-            format.label ?: format.language?.let { java.util.Locale.forLanguageTag(it).displayLanguage } ?: "${title.removeSuffix("s")} ${at + 1}"
+    private fun all(tracks: Tracks, type: Int) = tracks.groups.filter { it.type == type }
+        .flatMap { group -> (0 until group.length).filter(group::isTrackSupported).map { group to it } }
+
+    private fun name(track: Pair<Tracks.Group, Int>, or: String): String {
+        val format = track.first.getTrackFormat(track.second)
+        return format.label ?: format.language?.let { java.util.Locale.forLanguageTag(it).displayLanguage } ?: or
+    }
+
+    /** Subtitles and sound as they were chosen before, once for each episode. */
+    private fun pickTracks(tracks: Tracks) {
+        for (type in listOf(C.TRACK_TYPE_TEXT, C.TRACK_TYPE_AUDIO)) {
+            val all = all(tracks, type)
+            if (all.isEmpty() || !looked.add(type)) continue
+            val names = all.map { name(it, "") }
+            fun like(wanted: String): Int {
+                val same = names.indexOfFirst { it.equals(wanted, ignoreCase = true) }
+                return if (same >= 0) same else names.indexOfFirst { it.take(2).equals(wanted.take(2), ignoreCase = true) }
+            }
+            val before = wanted[type].orEmpty()
+            val at = if (before.isEmpty() || before == "off") -1 else like(before)
+            when {
+                before == "off" -> choose(type, null)
+                at >= 0 -> choose(type, all[at])
+                type == C.TRACK_TYPE_TEXT && all.none { it.first.isTrackSelected(it.second) } ->
+                    choose(type, all[like(language).coerceAtLeast(0)])
+            }
         }
+    }
+
+    private fun choose(type: Int, track: Pair<Tracks.Group, Int>?) {
+        val choice = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(type)
+            .setTrackTypeDisabled(type, track == null)
+        track?.let { (group, at) -> choice.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, at)) }
+        player.trackSelectionParameters = choice.build()
+    }
+
+    private fun tracks(title: String, type: Int, canBeOff: Boolean) {
+        val all = all(player.currentTracks, type)
+        if (all.size + (if (canBeOff && all.isNotEmpty()) 1 else 0) < 2) return
+        val names = all.mapIndexed { at, track -> name(track, "${title.removeSuffix("s")} ${at + 1}") }
         val on = all.indexOfFirst { (group, track) -> group.isTrackSelected(track) }
         val off = if (canBeOff) 1 else 0
         group(title, (if (canBeOff) listOf("Off") else emptyList()) + names, on + off) { picked ->
-            val choice = player.trackSelectionParameters.buildUpon()
-                .clearOverridesOfType(type)
-                .setTrackTypeDisabled(type, canBeOff && picked == 0)
-            all.getOrNull(picked - off)?.let { (group, track) ->
-                choice.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, track))
-            }
-            player.trackSelectionParameters = choice.build()
+            val track = all.getOrNull(picked - off)
+            val chosen = if (track == null) "off" else names[picked - off]
+            wanted[type] = chosen
+            choose(type, track)
+            event("choice", "${if (type == C.TRACK_TYPE_TEXT) "sub" else "audio"}=$chosen", 0.0, 0.0)
         }
     }
 

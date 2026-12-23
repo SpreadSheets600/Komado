@@ -162,6 +162,29 @@ pub fn preferred(core: &Core, videos: &[Video]) -> usize {
     choose(videos, quality, Voice::wanted(core))
 }
 
+/// How a title is played: the way chosen for it, or else for the one before.
+pub fn choice(core: &Core, work: &Work, name: &str) -> Option<String> {
+    let own = core.store.setting(&format!("player.{name}:{}", work.key));
+    // A delay is about the files of one title.
+    own.or_else(|| core.store.setting(&format!("player.{name}")).filter(|_| name != "delay"))
+}
+
+pub fn keep_choice(core: &Core, work: &Work, name: &str, value: &str) {
+    for key in [format!("player.{name}:{}", work.key), format!("player.{name}")] {
+        if let Err(error) = core.store.set_setting(&key, value) {
+            log::error!("saving {key}: {error}");
+        }
+    }
+}
+
+/// The track named like the one chosen before: by its whole name, or in the same language.
+pub fn like(names: &[String], wanted: &str) -> Option<usize> {
+    // "en", "eng", "en-US" and "English (US)" begin alike. So do most others.
+    let language = |name: &str| name.chars().take(2).collect::<String>().to_lowercase();
+    let same = names.iter().position(|name| name.eq_ignore_ascii_case(wanted));
+    same.or_else(|| names.iter().position(|name| language(name) == language(wanted)))
+}
+
 /// Which language an episode is wanted in, as far as names give it away.
 #[derive(Clone, Copy, PartialEq)]
 enum Voice {
@@ -310,6 +333,14 @@ mod tests {
         assert_eq!(choose(&all, Some(720), Voice::Dubbed), 3);
         assert_eq!(choose(&all, Some(360), Voice::Any), 3);
         assert_eq!(choose(&all, None, Voice::Dubbed), 0);
+    }
+
+    #[test]
+    fn finds_the_track_chosen_before() {
+        let names = ["Deutsch", "English (Signs)", "English"].map(String::from);
+        assert_eq!(like(&names, "english"), Some(2));
+        assert_eq!(like(&names, "eng"), Some(1));
+        assert_eq!(like(&names, "Français"), None);
     }
 
     #[test]

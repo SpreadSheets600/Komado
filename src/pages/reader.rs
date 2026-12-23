@@ -1458,12 +1458,7 @@ fn save(key: &ArtKey, name: &str, cx: &mut App) {
             }
             #[cfg(not(target_os = "android"))]
             {
-                let folders = directories::UserDirs::new();
-                let folder = folders.as_ref().and_then(|dirs| dirs.picture_dir().or(dirs.download_dir()));
-                let folder = folder
-                    .map(|folder| folder.join("Komado"))
-                    .ok_or_else(|| anyhow::anyhow!("This computer has no folder for pictures."))?;
-                std::fs::create_dir_all(&folder)?;
+                let folder = crate::pages::pictures()?;
                 std::fs::copy(from, folder.join(name))?;
                 Ok(format!("Saved to {}.", folder.display()))
             }

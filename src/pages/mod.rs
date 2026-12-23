@@ -18,6 +18,18 @@ pub mod welcome;
 
 use gpui::{App, AppContext, Task};
 
+/// Where pictures saved from a page or a video go.
+#[cfg(not(target_os = "android"))]
+pub fn pictures() -> anyhow::Result<std::path::PathBuf> {
+    let folders = directories::UserDirs::new();
+    let folder = folders.as_ref().and_then(|dirs| dirs.picture_dir().or(dirs.download_dir()));
+    let folder = folder
+        .map(|folder| folder.join("Komado"))
+        .ok_or_else(|| anyhow::anyhow!("This computer has no folder for pictures."))?;
+    std::fs::create_dir_all(&folder)?;
+    Ok(folder)
+}
+
 /// Keeps the screen on for as long as the task is held.
 pub fn stay_awake(reason: &str, cx: &App) -> Task<()> {
     #[cfg(target_os = "android")]
