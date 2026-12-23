@@ -118,7 +118,7 @@ impl Library {
                 work_card(saved.work.key.clone(), &saved.work, badge, width, window, cx)
             })
             .collect();
-        div().flex().gap(gap).pl(left).pr(right).pb(px(26.)).children(cards).into_any_element()
+        div().flex().gap(gap).pl(left).pr(right).pb(px(24.)).children(cards).into_any_element()
     }
 
     fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -194,7 +194,7 @@ impl Library {
             .pb(px(24.))
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(px(16.))
             .child(title)
             .child(
                 div()
@@ -234,7 +234,7 @@ impl Library {
         }
         let text = "Add a series from its page to keep it here, with the episodes and chapters you are on.";
         div().pt(px(if compact(window) { 10. } else { 20. })).child(
-            notice(Pose::Read, "Nothing saved yet", text, cx).child(
+            notice(Pose::Wait, "Nothing saved yet", text, cx).child(
                 button("find", "Find something", Some("search"), Tone::Primary, cx)
                     .on_click(|_, window, cx| go(Route::Tab(Tab::Browse), window, cx)),
             ),

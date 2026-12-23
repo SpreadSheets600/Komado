@@ -111,7 +111,7 @@ impl Activity {
             }
             Row::Bottom => self.bottom(cx).pb(safe_bottom(window)),
         };
-        div().pl(left).pr(right).child(row.w_full().max_w(px(860.))).into_any_element()
+        div().pl(left).pr(right).child(row.w_full().max_w(COLUMN)).into_any_element()
     }
 
     fn top(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -173,7 +173,7 @@ impl Activity {
             ),
             Part::History => {
                 let text = "What you read and watch shows up here, so you can go back to it.";
-                div().pt(px(20.)).child(notice(Pose::Read, "No history", text, cx))
+                div().pt(px(20.)).child(notice(Pose::Wait, "No history", text, cx))
             }
         }
     }
@@ -194,27 +194,21 @@ fn line(
     pressable(div().id(("line", ix)), format!("{}, {about}", work.title), cx)
         .flex()
         .items_center()
-        .gap(px(14.))
+        .gap(px(16.))
         .mx(px(-10.))
         .p(px(8.))
         .rounded(PANEL)
         .hover(|s| s.bg(colors.raised))
         .active(|s| s.opacity(0.8))
         .when(faded, |el| el.opacity(0.55))
-        .child(div().flex_none().w(px(46.)).h(px(66.)).child(picture(
-            cover.as_ref(),
-            px(8.),
-            colors.raised,
-            window,
-            cx,
-        )))
+        .child(div().flex_none().w(px(46.)).h(px(66.)).child(picture(cover.as_ref(), SMALL, colors.raised, window, cx)))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .gap(px(3.))
+                .gap(px(4.))
                 .child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).truncate().child(work.title.clone()))
                 .child(div().text_size(px(14.)).truncate().text_color(colors.muted).child(about)),
         )

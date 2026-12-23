@@ -398,11 +398,11 @@ impl Root {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(13.))
+            .gap(px(12.))
             .h(px(42.))
             .px(px(10.))
             .overflow_hidden()
-            .rounded(px(12.))
+            .rounded_full()
             .text_size(px(14.))
             .whitespace_nowrap()
             .font_weight(if on { FontWeight::BOLD } else { FontWeight::MEDIUM })
@@ -427,7 +427,7 @@ impl Root {
             .h(px(42.))
             .px(px(10.))
             .overflow_hidden()
-            .rounded(px(12.))
+            .rounded_full()
             .bg(colors.raised)
             .hover(|s| s.bg(colors.line))
             .text_size(px(14.))
@@ -436,8 +436,8 @@ impl Root {
             .child(div().flex_1().child("Search"))
             .child(
                 div()
-                    .px(px(7.))
-                    .rounded(px(6.))
+                    .px(px(8.))
+                    .rounded_full()
                     .bg(colors.line)
                     .text_size(px(12.))
                     .line_height(px(20.))
@@ -465,15 +465,11 @@ impl Root {
             top += GROUP;
         }
         let mark = at.map(|at| {
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .h(px(42.))
-                .rounded(px(12.))
-                .bg(colors.accent.opacity(0.13))
-                .child(div().absolute().left_0().top(px(12.)).w(px(3.)).h(px(18.)).rounded_full().bg(colors.accent))
-                .with_spring("mark", SpringAnimation::new(SNAPPY).to(at), |el, at| el.top(px(at)))
+            div().absolute().left_0().right_0().h(px(42.)).rounded_full().bg(colors.accent.opacity(0.16)).with_spring(
+                "mark",
+                SpringAnimation::new(SNAPPY).to(at),
+                |el, at| el.top(px(at)),
+            )
         });
         let places = div().relative().flex().flex_col().gap(px(GROUP)).children(mark).children(groups.map(|group| {
             div()
@@ -495,7 +491,7 @@ impl Root {
             .child(
                 div()
                     .flex_1()
-                    .pl(px(11.))
+                    .pl(px(12.))
                     .font_family(DISPLAY)
                     .text_size(px(18.))
                     .whitespace_nowrap()
@@ -510,7 +506,7 @@ impl Root {
             .h_full()
             .pt(safe.top + px(4.))
             .px(px(12.))
-            .pb(px(14.))
+            .pb(px(16.))
             .flex()
             .flex_col()
             .overflow_x_hidden()
@@ -623,7 +619,7 @@ impl Root {
             .bottom_0()
             // Pages scroll underneath, and a press here is not for them.
             .block_mouse_except_scroll()
-            .pt(px(34.))
+            .pt(px(32.))
             .pb(safe.bottom.max(px(6.)) + px(8.))
             .child(scrim(0., colors.bg, 0.94))
             .child(
@@ -631,10 +627,10 @@ impl Root {
                     .relative()
                     .flex()
                     .justify_center()
-                    .gap(px(9.))
-                    .child(float(div().flex().p(px(5.)).children(tabs)))
+                    .gap(px(8.))
+                    .child(float(div().flex().p(px(4.)).children(tabs)))
                     .child(
-                        float(div().relative().w(HEIGHT).p(px(5.))).child(
+                        float(div().relative().w(HEIGHT).p(px(4.))).child(
                             pressable(div().id("search"), "Search", cx)
                                 .aria_selected(searching)
                                 .flex()
@@ -740,9 +736,9 @@ impl Render for Tip {
         let colors = palette(cx);
         div()
             .ml(px(10.))
-            .px(px(11.))
+            .px(px(12.))
             .py(px(6.))
-            .rounded(px(9.))
+            .rounded_full()
             .bg(colors.raised)
             .border_1()
             .border_color(colors.line)

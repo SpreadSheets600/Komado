@@ -148,7 +148,7 @@ pub fn look(cx: &App) -> Div {
             .flex_1()
             .min_w_0()
             .max_w(px(200.))
-            .gap(px(9.))
+            .gap(px(8.))
             .rounded(px(18.))
             .p(px(4.))
             .active(|s| s.opacity(0.8))
@@ -171,7 +171,7 @@ pub fn look(cx: &App) -> Div {
             .size(px(38.))
             .flex_none()
             .rounded_full()
-            .p(px(3.))
+            .p(px(4.))
             .active(|s| s.opacity(0.7))
             .child(
                 div()
@@ -192,7 +192,7 @@ pub fn look(cx: &App) -> Div {
                 .flex()
                 .flex_wrap()
                 .items_center()
-                .gap(px(7.))
+                .gap(px(8.))
                 .pt(px(12.))
                 .child(
                     chip("artwork", "From the artwork", accent.is_empty(), cx)
@@ -215,14 +215,14 @@ fn sketch(base: Base, on: bool, cx: &App) -> Div {
         .border_2()
         .border_color(if on { palette(cx).accent } else { palette(cx).line })
         .bg(own.bg)
-        .p(px(11.))
+        .p(px(12.))
         .flex()
         .flex_col()
         .justify_end()
-        .gap(px(7.))
+        .gap(px(8.))
         .child(div().w(relative(0.62)).h(px(9.)).rounded_full().bg(own.text))
         .child(div().w(relative(0.4)).h(px(6.)).rounded_full().bg(own.muted))
-        .child(div().flex().gap(px(6.)).pt(px(3.)).children(covers))
+        .child(div().flex().gap(px(6.)).pt(px(4.)).children(covers))
 }
 
 /// What the keyboard does where.
@@ -267,23 +267,23 @@ fn keys(cx: &App) -> Div {
             ],
         ),
     ];
-    panel(cx).flex().flex_col().gap(px(18.)).child(heading("Keyboard", cx).text_size(px(17.))).children(places.map(
+    panel(cx).flex().flex_col().gap(px(16.)).child(heading("Keyboard", cx).text_size(px(17.))).children(places.map(
         |(place, keys)| {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(7.))
+                .gap(px(8.))
                 .child(div().text_size(px(13.)).text_color(colors.muted).child(place.to_owned()))
                 .children(keys.iter().map(|(key, does)| {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(14.))
+                        .gap(px(16.))
                         .text_size(px(14.))
                         .child(
                             div().w(px(130.)).flex_none().flex().child(
                                 div()
-                                    .px(px(9.))
+                                    .px(px(8.))
                                     .rounded(px(7.))
                                     .bg(colors.raised)
                                     .font_weight(FontWeight::SEMIBOLD)
@@ -528,6 +528,6 @@ impl Render for Settings {
                     .children(parts)
                     .child(div().flex_none().w(right - px(8.))),
             )
-            .child(div().pl(left).pr(right).child(div().flex().flex_col().gap(px(12.)).max_w(px(760.)).children(shown)))
+            .child(div().pl(left).pr(right).child(div().flex().flex_col().gap(px(12.)).max_w(COLUMN).children(shown)))
     }
 }

@@ -741,8 +741,8 @@ impl TitlePage {
                 div()
                     .id("matches")
                     .flex()
-                    .gap(px(14.))
-                    .p(px(3.))
+                    .gap(px(16.))
+                    .p(px(4.))
                     .overflow_x_scroll()
                     .restrict_scroll_to_axis()
                     .children(found)
@@ -788,7 +788,7 @@ impl TitlePage {
                 .child(div().size(size).child(picture(key.as_ref(), size / 2., colors.raised, window, cx)))
                 .child(
                     div()
-                        .pt(px(9.))
+                        .pt(px(8.))
                         .w_full()
                         .text_center()
                         .text_size(px(13.))
@@ -854,11 +854,11 @@ impl TitlePage {
                     .map(|el| {
                         if narrow {
                             el.flex_col()
-                                .gap(px(22.))
+                                .gap(px(24.))
                                 .pt(safe_top(window) + px(58.))
                                 .child(div().flex().justify_center().child(cover))
                         } else {
-                            el.items_start().gap(px(36.)).pt(px(112.)).child(cover)
+                            el.items_start().gap(px(40.)).pt(safe_top(window) + px(72.)).child(cover)
                         }
                     })
                     .child(info),
@@ -866,8 +866,8 @@ impl TitlePage {
             .child(
                 icon_button("back", "arrow-left", "Back", cx)
                     .absolute()
-                    .top(safe_top(window) + px(if narrow { 10. } else { 24. }))
-                    .left(left - px(4.))
+                    .top(safe_top(window) + px(12.))
+                    .left(left)
                     .bg(colors.bg.opacity(0.7))
                     .on_click(|_, window, cx| back(window, cx)),
             )
@@ -943,10 +943,10 @@ impl TitlePage {
             .flex_col()
             .min_w_0()
             .when(!narrow, |el| el.flex_1().pt(px(10.)))
-            .gap(px(13.))
+            .gap(px(12.))
             .child(label(above, cx))
             .child(series_title(&self.work.title, if narrow { [28., 23., 19.] } else { [44., 34., 25.] }, cx))
-            .when(!facts.is_empty(), |el| el.child(div().flex().flex_wrap().gap(px(7.)).children(facts)))
+            .when(!facts.is_empty(), |el| el.child(div().flex().flex_wrap().gap(px(8.)).children(facts)))
             .children(
                 self.work.credit.clone().map(|name| div().text_size(px(14.)).text_color(colors.muted).child(name)),
             )
@@ -954,8 +954,8 @@ impl TitlePage {
                 div()
                     .flex()
                     .flex_wrap()
-                    .gap(px(10.))
-                    .py(px(3.))
+                    .gap(px(12.))
+                    .py(px(4.))
                     .children(start)
                     .child(save)
                     .child(lists)
@@ -996,9 +996,9 @@ impl TitlePage {
                 cx.notify();
             }),
         );
-        let row = div().flex().flex_wrap().items_center().gap(px(10.));
+        let row = div().flex().flex_wrap().items_center().gap(px(12.));
         let row = if related { row.child(parts) } else { row.child(heading(entries, cx).pr(px(8.))) };
-        let page = div().w_full().pl(left).pr(right).pt(px(34.)).pb(px(12.)).flex().flex_col().gap(px(16.));
+        let page = div().w_full().pl(left).pr(right).pt(px(32.)).pb(px(12.)).flex().flex_col().gap(px(16.));
         if self.part == Part::Related {
             return page.child(row);
         }
@@ -1062,7 +1062,7 @@ impl TitlePage {
             Stage::Ready => return None,
             Stage::NoSources => (
                 notice(
-                    Pose::Read,
+                    Pose::Wait,
                     format!("No sources for {} yet", kind.shelf().to_lowercase()),
                     format!("Add the link of an extension repository, install from it, and its {unit}s show up here."),
                     cx,
@@ -1079,7 +1079,7 @@ impl TitlePage {
             Stage::Failed(error) => {
                 let error = error.clone();
                 let pass = check_button(&error, cx, |page, cx| page.connect(cx));
-                let both = div().flex().flex_wrap().justify_center().gap(px(10.)).children(pass).child(again(cx));
+                let both = div().flex().flex_wrap().justify_center().gap(px(12.)).children(pass).child(again(cx));
                 return Some(notice(Pose::Worry, "That did not load", error, cx).child(both).into_any_element());
             }
         };
@@ -1165,7 +1165,7 @@ impl TitlePage {
                     .gap(px(if narrow { 10. } else { 20. }))
                     .max_w(px(1000.))
                     .px(px(8.))
-                    .py(px(7.))
+                    .py(px(8.))
                     .rounded(PANEL)
                     .hover(|s| s.bg(colors.raised))
                     .child(lead)
@@ -1175,7 +1175,7 @@ impl TitlePage {
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .gap(px(3.))
+                            .gap(px(4.))
                             .child(
                                 div()
                                     .text_size(px(16.))
@@ -1198,7 +1198,7 @@ impl TitlePage {
                             .children(
                                 started
                                     .filter(|_| self.work.kind != Kind::Anime)
-                                    .map(|fraction| div().pt(px(5.)).max_w(px(220.)).child(bar(fraction, &colors))),
+                                    .map(|fraction| div().pt(px(4.)).max_w(px(220.)).child(bar(fraction, &colors))),
                             ),
                     )
                     .child(self.download_button(ix, cx))

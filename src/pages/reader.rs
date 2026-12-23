@@ -664,7 +664,7 @@ impl Reader {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(18.))
+                    .gap(px(16.))
                     .child(heading(format!("End of {}", self.entry().label(self.work.kind).to_lowercase()), cx))
                     .child(chapter_end(&self.work, &self.entries, self.ix, cx).on_click(cx.listener(
                         |reader, _, window, cx| {
@@ -979,7 +979,7 @@ pub fn bottom_bar(row: Div, window: &Window, cx: &App) -> Div {
         .left_0()
         .right_0()
         .occlude()
-        .pt(px(34.))
+        .pt(px(32.))
         .pb(window.insets().safe_area.bottom + px(14.))
         .px(bar_side(window))
         .bg(shade(0., cx))

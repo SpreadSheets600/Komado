@@ -1,5 +1,5 @@
-//! Koma, the girl with the headphones: she runs while something loads, sleeps where there is
-//! nothing, and worries when something went wrong. `assets/mascot/draw.py` draws her.
+//! The cat at the keyboard: it plays while something loads, sleeps where there is nothing, and
+//! looks up when something went wrong. `assets/mascot/draw.py` draws it.
 
 use gpui::{prelude::*, *};
 use image::{Delay, Frame, ImageFormat, imageops::crop_imm};
@@ -7,8 +7,8 @@ use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy)]
 pub enum Pose {
-    Run,
-    Read,
+    Play,
+    Wait,
     Sleep,
     Worry,
 }
@@ -16,10 +16,10 @@ pub enum Pose {
 /// The strip of a pose's frames, and how long each is shown, in milliseconds.
 fn strip(pose: Pose) -> (&'static [u8], u32) {
     match pose {
-        Pose::Run => (include_bytes!("../assets/mascot/run.png"), 55),
-        Pose::Read => (include_bytes!("../assets/mascot/read.png"), 260),
-        Pose::Sleep => (include_bytes!("../assets/mascot/sleep.png"), 190),
-        Pose::Worry => (include_bytes!("../assets/mascot/worry.png"), 110),
+        Pose::Play => (include_bytes!("../assets/mascot/play.png"), 70),
+        Pose::Wait => (include_bytes!("../assets/mascot/wait.png"), 200),
+        Pose::Sleep => (include_bytes!("../assets/mascot/sleep.png"), 200),
+        Pose::Worry => (include_bytes!("../assets/mascot/worry.png"), 100),
     }
 }
 
@@ -42,8 +42,8 @@ fn frames(pose: Pose) -> Arc<RenderImage> {
     FRAMES[pose as usize].get_or_init(read).clone()
 }
 
-pub fn koma(pose: Pose, size: f32) -> impl IntoElement {
-    img(frames(pose)).id("koma").size(px(size)).flex_none()
+pub fn cat(pose: Pose, size: f32) -> impl IntoElement {
+    img(frames(pose)).id("cat").size(px(size)).flex_none()
 }
 
 #[cfg(test)]
@@ -52,7 +52,7 @@ mod tests {
 
     #[test]
     fn every_pose_moves() {
-        for pose in [Pose::Run, Pose::Read, Pose::Sleep, Pose::Worry] {
+        for pose in [Pose::Play, Pose::Wait, Pose::Sleep, Pose::Worry] {
             assert!(frames(pose).frame_count() >= 12);
         }
     }

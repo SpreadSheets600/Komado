@@ -1,7 +1,7 @@
 //! The parts every screen is built from.
 
 use crate::art::{Art, ArtKey, Fit, Loaded, art};
-use crate::mascot::{Pose, koma};
+use crate::mascot::{Pose, cat};
 use crate::model::Work;
 use crate::theme::{DISPLAY, Palette, palette, palette_of, parse_hex};
 use gpui::{prelude::*, *};
@@ -15,10 +15,15 @@ use std::{
     time::Duration,
 };
 
-/// Corners of covers and pictures.
-pub const RADIUS: Pixels = px(10.);
-/// Corners of panels holding other things.
-pub const PANEL: Pixels = px(16.);
+/// Corners grow with what they are on: small pictures in a row, covers, and panels holding other
+/// things. Whatever is pressed or typed in is round at its ends instead.
+pub const SMALL: Pixels = px(8.);
+pub const RADIUS: Pixels = px(12.);
+pub const PANEL: Pixels = px(20.);
+/// Buttons and fields beside each other are all as high, and as high as a finger needs.
+pub const CONTROL: Pixels = px(44.);
+/// Lines get hard to follow beyond this.
+pub const COLUMN: Pixels = px(860.);
 /// The navigation beside the page in wide windows, and what is left of it when it is folded.
 pub const SIDEBAR: Pixels = px(228.);
 pub const RAIL: Pixels = px(66.);
@@ -57,7 +62,7 @@ pub fn has_titlebar(window: &Window) -> bool {
 /// Space on the left and right of a page.
 pub fn gutters(window: &Window) -> (Pixels, Pixels) {
     let safe = window.insets().safe_area;
-    if compact(window) { (px(18.) + safe.left, px(18.) + safe.right) } else { (px(36.), px(36.) + safe.right) }
+    if compact(window) { (px(16.) + safe.left, px(16.) + safe.right) } else { (px(36.), px(36.) + safe.right) }
 }
 
 pub fn safe_top(window: &Window) -> Pixels {
@@ -119,8 +124,8 @@ pub fn button(
         .items_center()
         .justify_center()
         .gap(px(8.))
-        .h(px(44.))
-        .px(px(18.))
+        .h(CONTROL)
+        .px(px(16.))
         .rounded_full()
         .bg(bg)
         .when(tone == Tone::Primary, |el| {
@@ -164,9 +169,9 @@ pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, 
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(7.))
-        .h(px(38.))
-        .px(px(14.))
+        .gap(px(8.))
+        .h(px(36.))
+        .px(px(16.))
         .rounded_full()
         .text_size(px(14.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -184,7 +189,7 @@ pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, 
 /// A small way out of a section, such as "See all".
 pub fn outlined(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Stateful<Div> {
     let colors = palette(cx);
-    chip(id, label, false, cx).h(px(34.)).bg(colors.bg).border_1().border_color(colors.line).text_size(px(13.))
+    chip(id, label, false, cx).bg(colors.bg).border_1().border_color(colors.line).text_size(px(13.))
 }
 
 /// One choice out of a few, in a single pill.
@@ -209,7 +214,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
             .items_center()
             .justify_center()
             .h(px(36.))
-            .px(px(18.))
+            .px(px(16.))
             .rounded_full()
             .text_size(px(14.))
             .font_weight(FontWeight::SEMIBOLD)
@@ -231,7 +236,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         .flex()
         .flex_none()
         .items_center()
-        .p(px(3.))
+        .p(px(4.))
         .rounded_full()
         .bg(colors.raised)
         .border_1()
@@ -247,9 +252,9 @@ pub fn fact(text: &str, cx: &App) -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(5.))
+        .gap(px(4.))
         .h(px(28.))
-        .px(px(11.))
+        .px(px(12.))
         .rounded_full()
         .border_1()
         .border_color(colors.text.opacity(0.07))
@@ -336,7 +341,7 @@ pub fn halftone(color: Hsla, step: f32, way: Dots) -> impl IntoElement {
 pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
     let colors = palette(cx);
     div().flex().child(
-        div().relative().h(px(24.)).px(px(14.)).flex().items_center().child(leaning(colors.accent, None)).child(
+        div().relative().h(px(24.)).px(px(16.)).flex().items_center().child(leaning(colors.accent, None)).child(
             div()
                 .relative()
                 .font_family(DISPLAY)
@@ -353,7 +358,7 @@ pub fn heading(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(10.))
+        .gap(px(12.))
         .font_family(DISPLAY)
         .text_size(px(18.))
         .line_height(px(26.))
@@ -539,16 +544,14 @@ pub fn choices<T: Copy + PartialEq + 'static>(
     let on_pick = Rc::new(on_pick);
     let chips = choices.iter().enumerate().map(|(ix, (value, label))| {
         let (value, on_pick) = (*value, on_pick.clone());
-        chip((title, ix), *label, value == now, cx)
-            .h(px(34.))
-            .on_click(move |_, window, cx| on_pick(&value, window, cx))
+        chip((title, ix), *label, value == now, cx).on_click(move |_, window, cx| on_pick(&value, window, cx))
     });
     div()
         .flex()
         .flex_col()
-        .gap(px(9.))
+        .gap(px(8.))
         .child(div().text_size(px(13.)).text_color(palette(cx).muted).child(title))
-        .child(div().flex().flex_wrap().gap(px(7.)).children(chips))
+        .child(div().flex().flex_wrap().gap(px(8.)).children(chips))
 }
 
 /// The settings of a reader, over its bottom bar.
@@ -568,7 +571,7 @@ pub fn popover(id: &'static str, window: &Window, cx: &App) -> Stateful<Div> {
         .overflow_y_scroll()
         .occlude()
         .p(px(20.))
-        .rounded(px(22.))
+        .rounded(PANEL)
         .bg(colors.surface)
         .border_1()
         .border_color(colors.line)
@@ -668,7 +671,7 @@ pub fn card(
             el.top(px(-7. * t))
                 .shadow(vec![
                     BoxShadow::new(px(0.), px(0.), own.accent.opacity(t.min(1.))).spread_radius(px(2.)),
-                    BoxShadow::new(px(0.), px(14. * t), own.accent.opacity(0.35 * t.min(1.))).blur_radius(px(26.)),
+                    BoxShadow::new(px(0.), px(8. * t), own.accent.opacity(0.35 * t.min(1.))).blur_radius(px(18.)),
                 ])
                 .when(t > 0.01, |el| {
                     el.child(scrim(0., own.bg, 0.75 * t.min(1.)).top(relative(0.55)).rounded_b(RADIUS))
@@ -729,16 +732,21 @@ pub fn shelf(
     cx: &mut App,
 ) -> Div {
     let id = id.into();
+    let colors = palette(cx);
     let (left, right) = gutters(window);
-    let gap = if compact(window) { px(14.) } else { px(18.) };
+    let gap = if compact(window) { px(12.) } else { px(16.) };
     let arrows = (!compact(window) && handle.max_offset().x > px(1.)).then(|| {
         let step = page_width(window) * 0.7;
         let arrow = |ix: usize, name: &'static str, label: &'static str, by: Pixels| {
             let handle = handle.clone();
             icon_button((id.clone(), ix), name, label, cx)
+                .size(px(36.))
+                .bg(colors.bg)
+                .border_1()
+                .border_color(colors.line)
                 .on_click(move |_, window, _| glide(handle.clone(), handle.offset().x + by, window))
         };
-        div().flex().child(arrow(0, "chevron-left", "Scroll back", step)).child(arrow(
+        div().flex().gap(px(8.)).child(arrow(0, "chevron-left", "Scroll back", step)).child(arrow(
             1,
             "chevron-right",
             "Scroll forward",
@@ -749,7 +757,7 @@ pub fn shelf(
         .flex()
         .flex_col()
         .w_full()
-        .pt(px(28.))
+        .pt(px(32.))
         .child(
             div()
                 .flex()
@@ -759,7 +767,7 @@ pub fn shelf(
                 .pl(left)
                 .pr(right)
                 .child(heading(title, cx))
-                .child(div().flex().items_center().gap(px(6.)).children(more).children(arrows)),
+                .child(div().flex().items_center().gap(px(8.)).children(more).children(arrows)),
         )
         .child(
             div()
@@ -792,13 +800,13 @@ fn glide(handle: ScrollHandle, to: Pixels, window: &mut Window) {
 /// Columns that fit across a page, and how wide each is.
 pub fn columns(window: &Window) -> (usize, Pixels, Pixels) {
     let (left, right) = gutters(window);
-    let (least, gap) = if compact(window) { (px(104.), px(14.)) } else { (px(150.), px(18.)) };
+    let (least, gap) = if compact(window) { (px(104.), px(12.)) } else { (px(150.), px(16.)) };
     let room = page_width(window) - left - right;
     let count = (((room + gap) / (least + gap)).floor() as usize).max(1);
     (count, (room - gap * (count - 1) as f32) / count as f32, gap)
 }
 
-/// What a page says when it has nothing to show, and what Koma makes of it.
+/// What a page says when it has nothing to show, and what the cat makes of it.
 pub fn notice(pose: Pose, title: impl Into<SharedString>, body: impl Into<SharedString>, cx: &App) -> Div {
     let colors = palette(cx);
     div()
@@ -808,7 +816,7 @@ pub fn notice(pose: Pose, title: impl Into<SharedString>, body: impl Into<Shared
         .items_center()
         .gap(px(6.))
         .py(px(20.))
-        .child(koma(pose, 168.))
+        .child(cat(pose, 168.))
         .child(div().pt(px(8.)).font_family(DISPLAY).text_size(px(20.)).text_center().child(title.into()))
         .child(
             div()
@@ -822,54 +830,23 @@ pub fn notice(pose: Pose, title: impl Into<SharedString>, body: impl Into<Shared
         )
 }
 
-/// Koma running through the wind, in the middle of where something will be.
+/// The cat plays in the middle of where something will be, and the bars go with the music.
 pub fn loading(id: impl Into<ElementId>, cx: &App) -> Div {
-    const ROOM: f32 = 210.;
-    // How high, how long, how often it passes and when.
-    const WIND: [(f32, f32, f32, f32); 5] =
-        [(34., 34., 1., 0.1), (62., 22., 2., 0.55), (92., 44., 1., 0.7), (118., 26., 2., 0.2), (22., 20., 1., 0.45)];
-    let colors = palette(cx);
-    let streak = |y: f32, long: f32, thick: f32, color: Hsla, at: f32| {
-        // Nothing appears or ends at once at the edges.
-        let fade = (at.min(1. - at) * 5.).min(1.);
-        div()
-            .absolute()
-            .top(px(y))
-            .left(px(ROOM - at * ROOM))
-            .w(px(long))
-            .h(px(thick))
-            .rounded_full()
-            .bg(color.opacity(color.a * fade))
-    };
-    let wind = div().absolute().inset_0().with_animation(
+    const HIGH: f32 = 14.;
+    let accent = palette(cx).accent;
+    let bars = div().flex().items_end().gap(px(3.)).h(px(HIGH)).with_animation(
         id,
-        Animation::new(Duration::from_millis(1300)).repeat(),
+        Animation::new(Duration::from_millis(1680)).repeat(),
         move |el, t| {
-            el.children(WIND.map(|(y, long, often, from)| {
-                streak(y, long, 2.5, colors.text.opacity(0.22), (t * often + from).fract())
+            el.children([(2., 0.), (3., 0.3), (4., 0.6), (3., 0.8)].map(|(often, from)| {
+                let up = ((t * often + from) * std::f32::consts::TAU).sin() * 0.5 + 0.5;
+                div().w(px(3.)).h(px(HIGH * (0.25 + 0.75 * up))).rounded_full().bg(accent)
             }))
-            .children(
-                (0..6).map(|ix| streak(140., 20., 4., colors.accent.opacity(0.75), (t * 2. + ix as f32 / 6.).fract())),
-            )
         },
     );
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(6.))
-        .py(px(20.))
-        .child(
-            div()
-                .relative()
-                .w(px(ROOM + 20.))
-                .h(px(148.))
-                .child(wind)
-                .child(div().absolute().top_0().left(px(ROOM / 2. - 62.)).child(koma(Pose::Run, 148.))),
-        )
-        .child(div().font_family(DISPLAY).text_size(px(22.)).line_height(px(26.)).child("読み込み中"))
-        .child(div().text_size(px(13.)).text_color(colors.muted).child("Loading"))
+    div().w_full().flex().flex_col().items_center().gap(px(4.)).py(px(20.)).child(cat(Pose::Play, 184.)).child(
+        div().flex().items_center().gap(px(10.)).font_family(DISPLAY).text_size(px(16.)).child("Loading").child(bars),
+    )
 }
 
 /// For something that takes a moment inside a row.

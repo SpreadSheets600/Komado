@@ -322,7 +322,7 @@ impl Browse {
             let cards =
                 works.iter().enumerate().map(|(at, work)| work_card(at, work, None, width, window, cx)).collect();
             let id = format!("{name}-{ix}");
-            return shelf(id, name, None, &handle, cards, window, cx).pt_0().pb(px(14.)).into_any_element();
+            return shelf(id, name, None, &handle, cards, window, cx).pt_0().pb(px(16.)).into_any_element();
         }
         let (count, width, gap) = columns(window);
         let start = (ix - 1) * count;
@@ -332,7 +332,7 @@ impl Browse {
         let works = &self.found[start..(start + count).min(self.found.len())];
         let cards: Vec<_> =
             works.iter().enumerate().map(|(at, work)| work_card(start + at, work, None, width, window, cx)).collect();
-        div().flex().gap(gap).pl(left).pr(right).pb(px(26.)).children(cards).into_any_element()
+        div().flex().gap(gap).pl(left).pr(right).pb(px(24.)).children(cards).into_any_element()
     }
 
     fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -377,7 +377,7 @@ impl Browse {
             .pb(px(24.))
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(px(16.))
             .child(
                 div()
                     .flex()
@@ -426,7 +426,7 @@ impl Browse {
             let without = (!self.without.is_empty()).then(|| format!("Nothing in {}.", self.without.join(", ")));
             return page.text_size(px(14.)).text_color(palette(cx).muted).children(without);
         };
-        page.child(notice(Pose::Read, "Search all sources", text, cx))
+        page.child(notice(Pose::Wait, "Search all sources", text, cx))
     }
 
     fn footer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -441,7 +441,7 @@ impl Browse {
                 .on_click(cx.listener(|browse, _, _, cx| browse.load(cx)));
             let error = error.clone();
             let pass = check_button(&error, cx, |browse: &mut Self, cx| browse.load(cx));
-            let both = div().flex().flex_wrap().justify_center().gap(px(10.)).children(pass).child(retry);
+            let both = div().flex().flex_wrap().justify_center().gap(px(12.)).children(pass).child(retry);
             page.child(notice(Pose::Worry, "That did not load", error, cx).child(both))
         } else if self.loading {
             page.child(loading("browse-loading", cx))
@@ -473,14 +473,14 @@ pub fn field(symbol: &'static str, field: &Entity<TextField>, cx: &App) -> Div {
     div()
         .flex()
         .items_center()
-        .gap(px(11.))
-        .h(px(50.))
-        .px(px(17.))
+        .gap(px(12.))
+        .h(CONTROL)
+        .px(px(16.))
         .rounded_full()
         .bg(colors.raised)
         .border_1()
         .border_color(colors.line)
-        .text_size(px(16.))
+        .text_size(px(15.))
         .child(icon(symbol, 18., colors.muted))
         .child(div().flex_1().min_w_0().child(field.clone()))
 }

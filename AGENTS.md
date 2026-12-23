@@ -28,7 +28,7 @@ those images after any UI change.
 | `src/theme.rs` | Every colour, derived from one accent and how light the app is. No other file names a colour |
 | `src/ui.rs` | Shared components (buttons, segmented controls, cards, shelves) |
 | `src/pages/` | One file per screen. `home.rs` is Home, Manga and Anime; `welcome.rs` is what someone new sees |
-| `src/mascot.rs` | Koma, who runs while something loads. Drawn by `assets/mascot/draw.py` |
+| `src/mascot.rs` | The cat that plays while something loads. Drawn by `assets/mascot/draw.py` |
 | `src/art.rs` | Images: disk cache, decoding, memory budget |
 | `src/anilist.rs` | Discovery (AniList GraphQL), and the limit on what is asked of AniList |
 | `src/anilist_sync.rs` | The library and someone's AniList list, kept alike |

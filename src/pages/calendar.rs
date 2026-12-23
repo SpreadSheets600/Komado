@@ -154,8 +154,8 @@ impl Calendar {
         div()
             .flex()
             .flex_col()
-            .gap(px(18.))
-            .pb(px(14.))
+            .gap(px(16.))
+            .pb(px(16.))
             .child(page_title("Calendar", Some("When episodes air, in your time."), window, cx).pl(left))
             .child(
                 div()
@@ -184,7 +184,7 @@ impl Calendar {
             }
             None => self.bottom(shown.is_empty(), cx).pb(safe_bottom(window)),
         };
-        div().w_full().pl(left).pr(right).child(row.max_w(px(860.))).into_any_element()
+        div().w_full().pl(left).pr(right).child(row.max_w(COLUMN)).into_any_element()
     }
 
     fn airing(&self, ix: usize, airing: Airing, first: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -202,14 +202,14 @@ impl Calendar {
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap(px(14.))
+            .gap(px(16.))
             .p(px(8.))
             .rounded(PANEL)
             .hover(|s| s.bg(colors.raised))
             .active(|s| s.opacity(0.8))
             .child(div().flex_none().w(px(54.)).h(px(78.)).child(picture(
                 cover.as_ref(),
-                px(8.),
+                SMALL,
                 colors.raised,
                 window,
                 cx,
@@ -220,7 +220,7 @@ impl Calendar {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(3.))
+                    .gap(px(4.))
                     .child(
                         div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).truncate().child(work.title.clone()),
                     )

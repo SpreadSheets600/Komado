@@ -1,7 +1,7 @@
 use crate::app::{Route, Tab, go};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
-use crate::mascot::{Pose, koma};
+use crate::mascot::{Pose, cat};
 use crate::pages::{
     home::Home,
     keeping::bring_in,
@@ -72,7 +72,7 @@ impl Render for Welcome {
         let actions = div()
             .flex()
             .flex_wrap()
-            .gap(px(10.))
+            .gap(px(12.))
             .pt(px(6.))
             .child(
                 button("start", "Start", Some("arrow-right"), Tone::Primary, cx)
@@ -110,7 +110,7 @@ impl Render for Welcome {
                         .px(px(if narrow { 18. } else { 48. }))
                         .pt(safe.top + px(if narrow { 60. } else { 44. }))
                         .pb(safe.bottom + px(32.))
-                        .child(koma(Pose::Read, if narrow { 150. } else { 190. }))
+                        .child(cat(Pose::Wait, if narrow { 150. } else { 190. }))
                         .child(
                             div()
                                 .font_family(DISPLAY)

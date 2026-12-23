@@ -384,7 +384,7 @@ impl Home {
             .flex_1()
             .min_w_0()
             .max_w(px(620.))
-            .gap(px(13.))
+            .gap(px(12.))
             .child(rising(0, label(format!("No. {rank} trending"), cx).into_any_element()))
             .child(rising(
                 1,
@@ -424,7 +424,7 @@ impl Home {
             })
             .child(rising(
                 4,
-                div().flex().flex_wrap().gap(px(10.)).pt(px(4.)).child(start).child(save).into_any_element(),
+                div().flex().flex_wrap().gap(px(12.)).pt(px(4.)).child(start).child(save).into_any_element(),
             ));
         frame
             .id("hero")
@@ -679,7 +679,7 @@ fn resume_card(
                         .text_color(own.text.opacity(0.8))
                         .child(format!("{} · {left}", progress.label)),
                 )
-                .child(div().pt(px(5.)).child(bar(progress.fraction(), &own))),
+                .child(div().pt(px(4.)).child(bar(progress.fraction(), &own))),
         )
         .on_click(move |_, window, cx| go(Route::Title { work: target.clone(), resume: true }, window, cx))
         .on_aux_click(move |event, window, cx| work_menu(held.clone(), event.position(), window, cx))

@@ -308,7 +308,7 @@ impl Extensions {
         let row = match self.rows[ix].clone() {
             Row::Top => self.top(window, cx),
             Row::Tester => self.tester(window, cx).mt(px(16.)),
-            Row::Heading(text) => heading(text, cx).pt(px(26.)).pb(px(12.)),
+            Row::Heading(text) => heading(text, cx).pt(px(24.)).pb(px(12.)),
             Row::Installed(extension, newer) => self.installed(*extension, newer, window, cx).mb(px(8.)),
             Row::Available(package) => self.available(package, window, cx).mb(px(8.)),
             Row::Nothing => {
@@ -319,11 +319,11 @@ impl Extensions {
                 } else {
                     (format!("No {kind} extension by that name"), "Check the spelling, or add another repository.")
                 };
-                notice(Pose::Sleep, title, text, cx).pt(px(36.))
+                notice(Pose::Sleep, title, text, cx).pt(px(40.))
             }
             Row::Bottom => div().h(safe_bottom(window)),
         };
-        div().pl(left).pr(right).child(row.w_full().max_w(px(860.))).into_any_element()
+        div().pl(left).pr(right).child(row.w_full().max_w(COLUMN)).into_any_element()
     }
 
     fn top(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -334,7 +334,6 @@ impl Extensions {
         }
         let reading = self.busy.contains(self.address.read(cx).text().trim());
         let add = button("add", if reading { "Reading…" } else { "Add" }, Some("plus"), Tone::Primary, cx)
-            .h(px(50.))
             .on_click(cx.listener(|page, _, _, cx| page.add_repo(cx)));
         let repos: Vec<_> = self
             .repos
@@ -389,7 +388,7 @@ impl Extensions {
             .child(
                 div()
                     .flex()
-                    .gap(px(10.))
+                    .gap(px(12.))
                     .child(div().flex_1().min_w_0().child(field("puzzle", &self.address, cx)))
                     .child(add),
             )
@@ -407,7 +406,7 @@ impl Extensions {
             .child(
                 div()
                     .flex()
-                    .gap(px(10.))
+                    .gap(px(12.))
                     .when(narrow, |el| el.flex_col())
                     .child(kinds)
                     .child(div().when(!narrow, |el| el.flex_1()).child(field("search", &self.filter, cx))),
@@ -427,16 +426,14 @@ impl Extensions {
         let files = if self.kind == Kind::Anime { "video" } else { "pages" };
         let about = format!("Looks a title up in each extension, then opens its cover, {unit}s and {files}.");
         let test = button("test", "Test all", Some("flask-conical"), Tone::Primary, cx)
-            .h(px(50.))
             .on_click(cx.listener(|page, _, _, cx| page.test(None, false, cx)));
         let random = button("random", "Random", Some("shuffle"), Tone::Quiet, cx)
             .aria_label("Test all with a random title")
-            .h(px(50.))
             .on_click(cx.listener(|page, _, _, cx| page.test(None, true, cx)));
         panel(cx)
             .flex()
             .flex_col()
-            .gap(px(14.))
+            .gap(px(16.))
             .child(
                 div()
                     .flex()
@@ -448,7 +445,7 @@ impl Extensions {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(3.))
+                            .gap(px(4.))
                             .child(heading("Do they work?", cx))
                             .child(div().text_size(px(14.)).text_color(colors.muted).child(about)),
                     )
@@ -457,10 +454,10 @@ impl Extensions {
             .child(
                 div()
                     .flex()
-                    .gap(px(10.))
+                    .gap(px(12.))
                     .when(narrow, |el| el.flex_col())
                     .child(div().when(!narrow, |el| el.flex_1()).min_w_0().child(field("search", &self.wanted, cx)))
-                    .child(div().flex().gap(px(10.)).child(test).child(random)),
+                    .child(div().flex().gap(px(12.)).child(test).child(random)),
             )
     }
 
@@ -489,7 +486,7 @@ impl Extensions {
                     });
                     div()
                         .flex()
-                        .gap(px(9.))
+                        .gap(px(8.))
                         .min_w_0()
                         .when(!narrow, |el| el.flex_1())
                         .child(div().flex_none().size(px(20.)).child(sign))
@@ -502,7 +499,7 @@ impl Extensions {
                                 .child(
                                     div()
                                         .flex()
-                                        .gap(px(7.))
+                                        .gap(px(8.))
                                         .text_color(if done.is_some() { colors.text } else { colors.muted })
                                         .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
                                         .children(time.map(|time| div().text_color(colors.muted).child(time))),
@@ -519,7 +516,7 @@ impl Extensions {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
+                    .gap(px(12.))
                     .when(trials.len() > 1, |el| {
                         el.child(div().font_weight(FontWeight::SEMIBOLD).child(trial.name.clone()))
                     })
@@ -533,7 +530,7 @@ impl Extensions {
                     .children(check.map(|check| div().flex().child(check)))
             })
             .collect();
-        let rows = div().flex().flex_col().gap(px(16.)).px(px(6.)).pt(px(14.)).pb(px(6.)).children(rows);
+        let rows = div().flex().flex_col().gap(px(16.)).px(px(6.)).pt(px(16.)).pb(px(6.)).children(rows);
         Some(rows)
     }
 
@@ -542,16 +539,16 @@ impl Extensions {
         let badge = div().size(px(44.)).flex_none();
         let badge = if package.icon.is_empty() {
             let symbol = icon("puzzle", 20., colors.muted);
-            badge.flex().items_center().justify_center().rounded(RADIUS).bg(colors.raised).child(symbol)
+            badge.flex().items_center().justify_center().rounded(SMALL).bg(colors.raised).child(symbol)
         } else {
             let art = ArtKey::url(package.icon.clone(), Fit::Thumb);
-            badge.child(picture(Some(&art), RADIUS, colors.raised, window, cx))
+            badge.child(picture(Some(&art), SMALL, colors.raised, window, cx))
         };
         let mut about = vec![package.lang.to_uppercase(), package.version.clone()];
         if package.adult {
             about.push("18+".into());
         }
-        div().flex().items_center().gap(px(13.)).child(badge).child(
+        div().flex().items_center().gap(px(12.)).child(badge).child(
             div()
                 .flex_1()
                 .min_w_0()
@@ -599,7 +596,7 @@ impl Extensions {
                         .on_click(cx.listener(move |page, _, _, cx| page.uninstall(extension.clone(), cx))),
                 )
             });
-        panel(cx).p(px(11.)).child(line).children(results)
+        panel(cx).p(px(12.)).child(line).children(results)
     }
 
     fn available(&self, package: Package, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -615,7 +612,7 @@ impl Extensions {
                         .on_click(cx.listener(move |page, _, _, cx| page.install(package.clone(), cx))),
                 )
             });
-        panel(cx).p(px(11.)).child(line)
+        panel(cx).p(px(12.)).child(line)
     }
 }
 
