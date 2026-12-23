@@ -53,6 +53,7 @@ icons![
     "panel-left",
     "pause",
     "pencil",
+    "picture-in-picture",
     "play",
     "plus",
     "puzzle",

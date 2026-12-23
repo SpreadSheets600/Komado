@@ -48,6 +48,9 @@ pub enum Fit {
     Page,
     /// The same without its empty borders.
     Trimmed,
+    /// Both of them again, with white in black.
+    Dark,
+    TrimmedDark,
 }
 
 #[derive(Clone)]
@@ -78,6 +81,10 @@ impl ArtKey {
     /// A title's cover. Those from a source are fetched the way that source does it.
     pub fn cover(work: &Work, fit: Fit) -> Option<Self> {
         let mut cover = work.cover.clone()?;
+        if cover.starts_with("file:") {
+            let path = url::Url::parse(&cover).ok()?.to_file_path().ok()?;
+            return Some(Self { origin: Origin::File(path.into()), fit });
+        }
         if !matches!(fit, Fit::Cover | Fit::Wide) {
             cover = lighter(&cover).unwrap_or(cover);
         }
@@ -158,15 +165,20 @@ pub fn file(core: &Core, key: &ArtKey) -> PathBuf {
     if let Origin::File(path) = &key.origin {
         return path.to_path_buf();
     }
+    place(core, key)
+}
+
+/// Where what is fetched or made of an image is kept.
+fn place(core: &Core, key: &ArtKey) -> PathBuf {
     let name: String = Sha256::digest(key.id().as_bytes()).iter().take(16).map(|byte| format!("{byte:02x}")).collect();
     core.art.join(name)
 }
 
 pub async fn load(core: Core, key: ArtKey) -> Result<Art> {
-    let path = file(&core, &key);
+    let (path, place) = (file(&core, &key), place(&core, &key));
     fetch(&core, &key).await?;
     blocking::unblock(move || {
-        decode(&path, key.fit).inspect_err(|_| {
+        decode(&path, &place, key.fit).inspect_err(|_| {
             // It may have come broken. A download is not ours to delete.
             if !matches!(key.origin, Origin::File(_)) {
                 std::fs::remove_file(&path).ok();
@@ -217,15 +229,19 @@ fn read(path: &Path) -> Result<DynamicImage> {
     ImageReader::open(path)?.with_guessed_format()?.decode().context("This image could not be read.")
 }
 
-fn decode(path: &Path, fit: Fit) -> Result<Art> {
-    let image = if matches!(fit, Fit::Page | Fit::Trimmed) { fitted(read(path)?, fit) } else { artwork(path, fit)? };
+fn decode(path: &Path, place: &Path, fit: Fit) -> Result<Art> {
+    let image = if matches!(fit, Fit::Page | Fit::Trimmed | Fit::Dark | Fit::TrimmedDark) {
+        fitted(read(path)?, fit)
+    } else {
+        artwork(path, place, fit)?
+    };
     let accent = accent(&image);
     Ok(render(image.into_rgba8(), accent))
 }
 
 /// Artwork comes back often and at a few sizes, so what was made of it is kept beside it.
-fn artwork(path: &Path, fit: Fit) -> Result<DynamicImage> {
-    let made = path.with_extension(format!("{fit:?}2").to_lowercase());
+fn artwork(path: &Path, place: &Path, fit: Fit) -> Result<DynamicImage> {
+    let made = place.with_extension(format!("{fit:?}2").to_lowercase());
     if let Ok(image) = read(&made) {
         return Ok(image);
     }
@@ -257,6 +273,12 @@ fn fitted(image: DynamicImage, fit: Fit) -> DynamicImage {
         Fit::Panel => panel(&image),
         Fit::Page => shrink(image, 2000),
         Fit::Trimmed => trim(shrink(image, 2000)),
+        Fit::Dark | Fit::TrimmedDark => {
+            let image = shrink(image, 2000);
+            let mut image = if fit == Fit::TrimmedDark { trim(image) } else { image };
+            image.invert();
+            image
+        }
     }
 }
 
@@ -501,11 +523,11 @@ mod tests {
         let path = folder.join("cover");
         let cover = DynamicImage::from(RgbaImage::from_pixel(840, 1200, image::Rgba([20, 60, 220, 255]))).into_rgb8();
         cover.save_with_format(&path, ImageFormat::Png).unwrap();
-        let first = decode(&path, Fit::Thumb).unwrap();
+        let first = decode(&path, &path, Fit::Thumb).unwrap();
         assert_eq!((first.width, first.height), (360, 514));
         // The second time what was made is enough.
         std::fs::remove_file(&path).unwrap();
-        let again = decode(&path, Fit::Thumb).unwrap();
+        let again = decode(&path, &path, Fit::Thumb).unwrap();
         assert_eq!((again.width, again.height), (360, 514));
         assert!((first.accent.h - again.accent.h).abs() < 0.02);
         std::fs::remove_dir_all(folder).unwrap();

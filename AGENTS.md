@@ -41,6 +41,9 @@ those images after any UI change.
 | `src/downloads.rs` | Episodes and chapters kept on the device |
 | `src/trackers.rs` | Lists on AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi |
 | `src/backup.rs` | The library as a file, and other apps' backups |
+| `src/local.rs` | Series kept as folders and files on the device, and chapters saved as CBZ |
+| `src/cbz.rs` | Reading and writing ZIP archives, as much as comics need |
+| `src/lock.rs` | The PIN that Komado can ask for |
 | `src/browser.rs` | Passing a site's check in the installed browser (desktop). `CheckActivity` on Android |
 | `src/overlay.rs` | Menus, small forms and messages over the pages |
 | `src/ahead.rs` | The next chapter or episode, got ready while this one is on screen |
@@ -51,6 +54,7 @@ those images after any UI change.
 | `host/` | The Kotlin host that runs Mihon, Aniyomi and Mangayomi extensions. From SCANCORE, see its README |
 | `android/` | The APK: manifest, icons, Media3 player. A module of the Gradle build in `host/` |
 | `vendor/gpui-mobile` | GPUI's Android backend, a pinned submodule |
+| `android/gpui-mobile.patch` | What Komado changes in it, applied by CI: the volume buttons |
 
 ## Design
 

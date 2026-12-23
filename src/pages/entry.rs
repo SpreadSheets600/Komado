@@ -2,15 +2,15 @@
 
 use crate::anilist::civil;
 use crate::anilist_sync::{self, Date, Rest};
-use crate::app::refresh;
+use crate::app::{refresh, renew};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
 use crate::input::{FieldEvent, TextField};
 use crate::model::{Entry, Kind, Work};
-use crate::overlay::{self, say};
+use crate::overlay::{self, Ask, form, say};
 use crate::pages::{browse::field, tracking::tracking_menu};
 use crate::pixel;
-use crate::store::now;
+use crate::store::{Own, now};
 use crate::theme::{DISPLAY, palette, palette_of};
 use crate::trackers::{self, Mark, Service, Status, Track};
 use crate::ui::*;
@@ -447,6 +447,30 @@ impl Editor {
     }
 }
 
+/// What someone calls a title themselves.
+fn rename(work: Work, window: &Window, cx: &mut App) {
+    let Own { title, cover, blurb } = Core::get(cx).store.own(&work.key);
+    let asks = vec![
+        Ask { text: title, ..Ask::new("Name") },
+        Ask { text: cover, ..Ask::new("Address of a cover") },
+        Ask { text: blurb, ..Ask::new("Description") },
+    ];
+    let about = "Only for you, in this app. What is left empty stays as AniList or the source has it.";
+    form("Your own name for it", about, asks, "Save", window, cx, move |texts, _, cx| {
+        let [title, cover, blurb] = texts.try_into().unwrap_or_default();
+        if !cover.is_empty() && !["https://", "http://", "file:"].iter().any(|start| cover.starts_with(start)) {
+            return say("A cover needs an address that begins with https://.", cx);
+        }
+        let store = &Core::get(cx).store;
+        // Without one of its own it needs the cover it came with, which its page asks for again.
+        let saved = store.set_own(&work.key, &Own { title, cover, blurb }).and_then(|()| store.save_work(&work));
+        if let Err(error) = saved {
+            return say(error.to_string(), cx);
+        }
+        renew(cx);
+    });
+}
+
 /// Two parts beside each other where there is room.
 fn pair(wide: bool, one: Div, other: Div) -> Div {
     let both = div().flex().gap(px(20.));
@@ -600,12 +624,17 @@ impl Render for Editor {
         });
         let sites = (!trackers::connected(&Core::get(cx), kind).is_empty()).then(|| {
             let work = self.work.clone();
-            div().flex().child(
-                chip("sites", "Which title it is on each site", false, cx)
-                    .child(icon("link", 24., colors.muted))
-                    .on_click(move |event, window, cx| tracking_menu(work.clone(), event.position(), window, cx)),
-            )
+            chip("sites", "Which title it is on each site", false, cx)
+                .child(icon("link", 24., colors.muted))
+                .on_click(move |event, window, cx| tracking_menu(work.clone(), event.position(), window, cx))
         });
+        let names = {
+            let work = self.work.clone();
+            let names =
+                chip("names", "Its name, cover and description", false, cx).child(icon("pencil", 24., colors.muted));
+            names.on_click(move |_, window, cx| rename(work.clone(), window, cx))
+        };
+        let more = div().flex().flex_wrap().gap(px(8.)).child(names).children(sites);
         let room = window.viewport_size().height * 0.92;
         div()
             .relative()
@@ -632,7 +661,7 @@ impl Render for Editor {
                     .children(rest)
                     .child(lists)
                     .children(hint)
-                    .children(sites),
+                    .child(more),
             )
             .child(self.footer(cx))
     }

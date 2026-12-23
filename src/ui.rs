@@ -387,6 +387,29 @@ pub fn panel(cx: &App) -> Div {
     div().relative().p(px(18.)).child(framed(colors.surface, colors.line, LARGE))
 }
 
+/// Stands over the foot of a page while several things are chosen on it.
+pub fn choosing_bar(text: String, acts: Div, window: &Window, cx: &App) -> Div {
+    let colors = palette(cx);
+    let narrow = compact(window);
+    let text = div().flex_1().min_w_0().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(text);
+    let bar = div()
+        .relative()
+        .occlude()
+        .flex()
+        .items_center()
+        .gap(px(if narrow { 4. } else { 24. }))
+        .pl(px(16.))
+        .pr(px(6.))
+        .h(px(58.))
+        .when(narrow, |el| el.w_full())
+        .shadow(vec![lift(&colors)])
+        .child(framed(colors.surface, colors.line, LARGE))
+        .child(text)
+        .child(acts.flex_none());
+    let bottom = safe_bottom(window) - px(if narrow { 6. } else { 16. });
+    div().absolute().left_0().right_0().bottom(bottom).flex().justify_center().px(px(12.)).child(bar)
+}
+
 /// The colour of a title's own artwork.
 pub fn tint(work: &Work) -> Option<Hsla> {
     work.color.as_deref().and_then(parse_hex)
@@ -417,6 +440,12 @@ pub fn picture(key: Option<&ArtKey>, radius: Pixels, placeholder: Hsla, window: 
         None if key.is_some() => frame.bg(placeholder).overflow_hidden().child(pixel::waiting(light)),
         _ => frame.bg(placeholder),
     }
+}
+
+/// What stands where a title has no cover.
+pub fn no_cover(work: &Work, size: f32, cx: &App) -> Option<Div> {
+    let mark = || icon(work.kind.icon(), size, palette(cx).muted.opacity(0.5));
+    work.cover.is_none().then(|| div().absolute().inset_0().flex().items_center().justify_center().child(mark()))
 }
 
 /// A picture lifted off the page.
@@ -627,6 +656,7 @@ pub fn card(
         .rounded(RADIUS)
         .bg(own.surface)
         .child(picture(key.as_ref(), RADIUS, own.raised, window, cx))
+        .children(no_cover(work, 48., cx))
         .children(badge)
         .with_spring("lift", SpringAnimation::new(SNAPPY).to(if on { 1f32 } else { 0. }), move |el, t| {
             let t = t.clamp(0., 1.2);
@@ -656,9 +686,13 @@ pub fn card(
         .flex()
         .flex_col()
         .flex_none()
-        .w(width)
+        // A ring would fill what is behind the title.
+        .w(width + px(4.))
+        .m(px(-2.))
+        .border_2()
+        .border_color(transparent_black())
         .rounded(RADIUS)
-        .focus_visible(move |s| s.shadow(vec![ring(own.accent)]))
+        .focus_visible(move |s| s.border_color(own.accent))
         .active(|s| s.opacity(0.8))
         .child(div().w(width).h(width * 1.5).child(cover))
         .child(

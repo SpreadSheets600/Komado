@@ -3,11 +3,14 @@ use crate::core::Core;
 use crate::downloads;
 use crate::extensions;
 use crate::overlay::say;
-use crate::pages::{keeping::backups, tracking::accounts};
+use crate::pages::{
+    keeping::{backups, locking, own_files, pictures, words},
+    tracking::accounts,
+};
 use crate::pixel::{STEP, block};
 use crate::theme::{ACCENTS, Base, Theme, palette, palette_in};
 use crate::ui::*;
-use crate::updates::EVERY;
+use crate::updates::{EVERY, ONLY};
 use gpui::{prelude::*, *};
 
 const LANGUAGES: &[(&str, &str)] = &[
@@ -250,6 +253,7 @@ fn keys(cx: &App) -> Div {
                 ("N, P", "Next and previous chapter"),
                 ("+ − 0", "Zoom"),
                 ("A", "Scroll by itself"),
+                ("B", "Bookmark the page"),
                 ("S", "Settings"),
                 ("F", "Whole screen"),
             ],
@@ -263,6 +267,11 @@ fn keys(cx: &App) -> Div {
                 ("↑ ↓, M", "Volume and mute"),
                 ("N, P", "Next and previous episode"),
                 ("Z, X", "Subtitles earlier and later"),
+                ("[ ]", "Slower and faster"),
+                ("0 to 9", "Jump to a tenth of it"),
+                (", .", "One picture back and on, while paused"),
+                ("S", "Save the picture"),
+                ("I", "Small window over the others"),
                 ("F", "Whole screen"),
             ],
         ),
@@ -362,6 +371,14 @@ impl Render for Settings {
                 look(cx),
                 language(cx),
                 setting(
+                    "look.start",
+                    "Open on",
+                    "The page Komado starts with.",
+                    &[("", "Home"), ("manga", "Manga"), ("anime", "Anime"), ("library", "Library")],
+                    "",
+                    cx,
+                ),
+                setting(
                     "incognito",
                     "Incognito",
                     "While it is on, nothing you open is remembered: no history and no progress.",
@@ -375,6 +392,20 @@ impl Render for Settings {
                     "Whether repositories list the ones marked as adult.",
                     &[("0", "Hide"), ("1", "Show")],
                     "0",
+                    cx,
+                ),
+                locking(cx),
+                setting(
+                    "lock.after",
+                    "Lock again",
+                    "Once a PIN is set, how long you can be away before it is asked for.",
+                    &[
+                        ("0", "At once"),
+                        ("5", "After 5 minutes"),
+                        ("60", "After an hour"),
+                        ("start", "Only when it opens"),
+                    ],
+                    "5",
                     cx,
                 ),
             ],
@@ -400,7 +431,19 @@ impl Render for Settings {
                     "rtl",
                     cx,
                 ),
-            ],
+            ]
+            .into_iter()
+            .chain(cfg!(target_os = "android").then(|| {
+                setting(
+                    "reader.volume",
+                    "Volume buttons",
+                    "What they do while you read.",
+                    &[("", "Change the volume"), ("turn", "Turn pages")],
+                    "",
+                    cx,
+                )
+            }))
+            .collect(),
             Part::Watching => vec![
                 setting(
                     "player.quality",
@@ -418,6 +461,7 @@ impl Render for Settings {
                     "",
                     cx,
                 ),
+                words(cx),
                 setting(
                     "player.skip",
                     "Openings and endings",
@@ -429,9 +473,33 @@ impl Render for Settings {
                 setting(
                     "player.next",
                     "At the end of an episode",
-                    "Whether the next one starts by itself.",
-                    &[("1", "Play the next"), ("0", "Stop")],
+                    "Whether the next one starts by itself. After a few of them Komado asks if you are still there.",
+                    &[("1", "Play the next in 5 seconds"), ("now", "At once"), ("0", "Stop")],
                     "1",
+                    cx,
+                ),
+                setting(
+                    "player.subtitle-color",
+                    "Colour of subtitles",
+                    "Those drawn by the people who made them keep their own.",
+                    &[("", "White"), ("yellow", "Yellow"), ("blue", "Light blue"), ("grey", "Grey")],
+                    "",
+                    cx,
+                ),
+                setting(
+                    "player.subtitle-edge",
+                    "Edge of subtitles",
+                    "What sets them apart from the picture.",
+                    &[("", "Outline"), ("thick", "Thick outline"), ("box", "Dark box")],
+                    "",
+                    cx,
+                ),
+                setting(
+                    "player.decoder",
+                    "Video decoding",
+                    "The graphics card is faster. Change this if the picture is broken or green.",
+                    &[("", "Graphics card"), ("cpu", "Processor")],
+                    "",
                     cx,
                 ),
             ],
@@ -443,6 +511,14 @@ impl Render for Settings {
                         "Of the titles in your library, when Komado opens. What is new is listed under Activity.",
                         EVERY,
                         "12",
+                        cx,
+                    ),
+                    setting(
+                        "updates.only",
+                        "Which titles to look at",
+                        "Those that have ended are left alone. A list can be left out too: press and hold it in the library.",
+                        ONLY,
+                        "",
                         cx,
                     ),
                     setting(
@@ -478,9 +554,19 @@ impl Render for Settings {
                         cx,
                     ),
                 ];
-                if cfg!(not(target_os = "android")) {
+                if cfg!(target_os = "android") {
+                    shown.push(setting(
+                        "downloads.wifi",
+                        "Download over",
+                        "Mobile data may cost you. With Wi-Fi only, downloads wait until there is some.",
+                        &[("0", "Any connection"), ("1", "Wi-Fi only")],
+                        "0",
+                        cx,
+                    ));
+                } else {
                     shown.push(folder(cx));
                 }
+                shown.extend([own_files(cx), pictures(cx)]);
                 shown
             }
             Part::Accounts => vec![accounts(cx), backups(cx)],

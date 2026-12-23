@@ -3,6 +3,7 @@
 use crate::anilist::Listing;
 use crate::core::Core;
 use crate::input::command;
+use crate::lock::{self, Lock};
 use crate::model::{Entry, Kind, Work};
 use crate::overlay::Overlay;
 #[cfg(not(target_os = "android"))]
@@ -19,7 +20,7 @@ use crate::ui::{
 use gpui::{prelude::*, *};
 use std::{
     sync::{Arc, atomic::Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 actions!(komado, [Back, Search, NextControl, PreviousControl, ShowKeys, FoldSidebar]);
@@ -54,6 +55,8 @@ pub enum Route {
         work: Work,
         entries: Arc<Vec<Entry>>,
         ix: usize,
+        /// Instead of the one reached before.
+        page: Option<usize>,
     },
 }
 
@@ -119,6 +122,8 @@ enum Peek {
 
 struct Nav {
     root: WeakEntity<Root>,
+    #[cfg(not(target_os = "android"))]
+    window: AnyWindowHandle,
     overlay: Entity<Overlay>,
 }
 
@@ -166,6 +171,25 @@ pub fn refresh(cx: &mut App) {
     });
 }
 
+/// The right number was given.
+pub fn unlock(window: &Window, cx: &mut App) {
+    with_root(window, cx, |root, window, cx| {
+        root.lock = None;
+        root.arrive(window, cx);
+    });
+}
+
+/// What a title is called has changed: its page asks for everything again.
+pub fn renew(cx: &mut App) {
+    cx.defer(|cx| {
+        let Some(root) = cx.global::<Nav>().root.upgrade() else { return };
+        root.update(cx, |root, cx| match root.stack.last() {
+            Some(Page::Title(page)) => page.update(cx, |page, cx| page.renew(cx)),
+            _ => root.refresh(cx),
+        });
+    });
+}
+
 pub fn go(route: Route, window: &Window, cx: &mut App) {
     with_root(window, cx, move |root, window, cx| root.go(route, window, cx));
 }
@@ -181,6 +205,76 @@ pub fn swap(route: Route, window: &Window, cx: &mut App) {
     with_root(window, cx, move |root, window, cx| {
         root.stack.pop();
         root.go(route, window, cx);
+    });
+}
+
+/// A video in a window of its own.
+#[cfg(not(target_os = "android"))]
+struct Small(Entity<Player>);
+
+#[cfg(not(target_os = "android"))]
+impl Render for Small {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = palette(cx);
+        div().size_full().bg(black()).text_color(colors.text).font_family(SANS).child(self.0.clone())
+    }
+}
+
+/// Moves the video on screen to a small window over all others, and the app back to the page before.
+#[cfg(not(target_os = "android"))]
+pub fn pop_out(window: &Window, cx: &mut App) {
+    with_root(window, cx, |root, window, cx| {
+        let Some(Page::Player(player)) = root.stack.last() else { return };
+        let player = player.clone();
+        const SIZE: Size<Pixels> = size(px(480.), px(270.));
+        let corner = window.display(cx).map_or(point(px(0.), px(0.)), |display| {
+            display.bounds().bottom_right() - point(SIZE.width + px(28.), SIZE.height + px(76.))
+        });
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(corner, SIZE))),
+            titlebar: None,
+            kind: WindowKind::PopUp,
+            // Video goes on while another window has the keyboard.
+            inactive_frame_interval: None,
+            app_id: Some("komado".into()),
+            ..Default::default()
+        };
+        if window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        player.update(cx, |player, _| player.small = true);
+        let small = cx.open_window(options, move |window, cx| {
+            window.focus(&player.read(cx).focus.clone(), cx);
+            cx.new(|_| Small(player))
+        });
+        root.pop(window, cx);
+        cx.spawn(async move |root, cx| match small.await {
+            Ok(small) => drop(root.update(cx, |root, _| root.small = Some(small.into()))),
+            Err(error) => log::error!("opening a small window: {error}"),
+        })
+        .detach();
+    });
+}
+
+/// Brings that video back. `small` is its window.
+#[cfg(not(target_os = "android"))]
+pub fn pop_in(player: Entity<Player>, small: &mut Window, cx: &mut App) {
+    small.remove_window();
+    cx.defer(move |cx| {
+        let nav = cx.global::<Nav>();
+        let (main, root) = (nav.window, nav.root.clone());
+        player.update(cx, |player, _| player.small = false);
+        let shown = main.update(cx, |_, window, cx| {
+            window.activate_window();
+            root.update(cx, |root, cx| {
+                root.small = None;
+                root.stack.push(Page::Player(player));
+                root.arrive(window, cx);
+            })
+        });
+        if let Err(error) = shown.and_then(|shown| shown) {
+            log::warn!("the app's window is gone: {error}");
+        }
     });
 }
 
@@ -215,6 +309,13 @@ pub struct Root {
     peek: Peek,
     /// Takes the sidebar off once it is out of sight.
     leaving: Task<()>,
+    /// Over everything until the right number is given.
+    lock: Option<Entity<Lock>>,
+    /// When the window was left for another.
+    left: Option<Instant>,
+    /// The small window a video was moved to.
+    #[cfg(not(target_os = "android"))]
+    small: Option<AnyWindowHandle>,
     seed: Hsla,
     _subscriptions: [Subscription; 2],
 }
@@ -222,16 +323,32 @@ pub struct Root {
 impl Root {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let overlay = cx.new(Overlay::new);
-        cx.set_global(Nav { root: cx.weak_entity(), overlay: overlay.clone() });
+        cx.set_global(Nav {
+            root: cx.weak_entity(),
+            #[cfg(not(target_os = "android"))]
+            window: window.window_handle(),
+            overlay: overlay.clone(),
+        });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let focus_lost = cx.on_focus_lost(window, |root, window, cx| root.take_focus(window, cx));
         // Coming back to the window: progress may have moved in Android's own player.
         let returned = cx.observe_window_activation(window, |root, window, cx| {
-            if window.is_window_active() {
-                root.refresh(cx);
+            if !window.is_window_active() {
+                #[cfg(target_os = "android")]
+                if crate::android::is_playing() {
+                    return;
+                }
+                root.left = Some(Instant::now());
+                return;
             }
+            let away = root.left.take().map(|left| left.elapsed()).unwrap_or_default();
+            if root.lock.is_none() && !away.is_zero() && lock::after(&Core::get(cx).store, away) {
+                root.lock = Some(cx.new(|cx| Lock::new(window, cx)));
+            }
+            root.refresh(cx);
         });
+        let locked = lock::is_set(&Core::get(cx).store).then(|| cx.new(|cx| Lock::new(window, cx)));
         let mut root = Self {
             focus,
             tab: Tab::Home,
@@ -252,6 +369,10 @@ impl Root {
             folded: Core::get(cx).flag("look.folded"),
             peek: Peek::Away,
             leaving: Task::ready(()),
+            lock: locked,
+            left: None,
+            #[cfg(not(target_os = "android"))]
+            small: None,
             seed: VERMILION,
             _subscriptions: [focus_lost, returned],
         };
@@ -264,7 +385,13 @@ impl Root {
                 None => log::warn!("KOMADO_OPEN names no screen: {screen}"),
             },
             Err(_) if pages::welcome::is_new(&Core::get(cx)) => root.welcome(cx),
-            Err(_) => {}
+            Err(_) => {
+                let start = Core::get(cx).store.setting("look.start").unwrap_or_default();
+                if let Some(Route::Tab(tab)) = first_screen(&start, cx) {
+                    root.tab = tab;
+                    root.refresh(cx);
+                }
+            }
         }
         root
     }
@@ -293,10 +420,14 @@ impl Root {
             Route::Title { work, resume } => {
                 self.stack.push(Page::Title(cx.new(|cx| TitlePage::new(work, resume, window, cx))));
             }
-            Route::Entry { work, entries, ix } => match work.kind {
-                Kind::Manga => self.stack.push(Page::Reader(cx.new(|cx| Reader::new(work, entries, ix, window, cx)))),
+            Route::Entry { work, entries, ix, page } => match work.kind {
+                Kind::Manga => self.stack.push(Page::Reader(cx.new(|cx| Reader::new(work, entries, ix, page, cx)))),
                 #[cfg(not(target_os = "android"))]
                 Kind::Anime => {
+                    // One video at a time.
+                    if let Some(small) = self.small.take() {
+                        small.update(cx, |_, window, _| window.remove_window()).ok();
+                    }
                     let player = cx.new(|cx| Player::new(work, entries, ix, window, cx));
                     self.stack.push(Page::Player(player));
                 }
@@ -372,6 +503,9 @@ impl Root {
     }
 
     fn take_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(lock) = self.lock.clone() {
+            return lock.update(cx, |lock, cx| lock.focus(window, cx));
+        }
         let focus = match self.stack.last() {
             Some(Page::Reader(page)) => page.read(cx).focus.clone(),
             #[cfg(not(target_os = "android"))]
@@ -711,7 +845,7 @@ fn wallpaper(scene: Scene, window: &Window, cx: &App) -> Div {
 }
 
 /// Makes an element move the window.
-fn handle(el: Div) -> Div {
+pub fn handle(el: Div) -> Div {
     let el = el.window_control_area(WindowControlArea::Drag);
     if cfg!(target_os = "windows") {
         return el;
@@ -773,6 +907,20 @@ impl Render for Root {
         #[cfg(target_os = "android")]
         crate::android::system_bars(crate::theme::is_light(cx));
         let colors = palette(cx);
+        if let Some(lock) = self.lock.clone() {
+            let bar = has_titlebar(window).then(|| self.titlebar(false, true, window, cx));
+            // Without the app's keys: none of them may lead past it.
+            return div()
+                .id("locked")
+                .size_full()
+                .bg(colors.bg)
+                .text_color(colors.text)
+                .text_size(px(15.))
+                .font_family(SANS)
+                .child(wallpaper(Scene::Settings, window, cx))
+                .child(div().relative().size_full().child(lock))
+                .children(bar);
+        }
         let (page, immersive) = self.page();
         let narrow = compact(window);
         let from = self.from;
@@ -786,6 +934,14 @@ impl Render for Root {
             .track_focus(&self.focus)
             .on_action(cx.listener(|root, _: &Back, window, cx| {
                 if root.overlay.update(cx, |overlay, cx| overlay.close(window, cx)) {
+                    return;
+                }
+                let choosing = match root.stack.last() {
+                    Some(Page::Title(page)) => page.update(cx, |page, cx| page.stop_choosing(cx)),
+                    None if root.tab == Tab::Library => root.library.update(cx, |page, cx| page.stop_choosing(cx)),
+                    _ => false,
+                };
+                if choosing {
                     return;
                 }
                 if !root.pop(window, cx) {

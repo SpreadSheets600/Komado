@@ -11,13 +11,19 @@ its own colour.
 
 - **Finding something**: what is airing, trending and popular, from AniList, without an account. A
   calendar of the week's episodes. One search for anime and manga, or through every source.
-- **Manga** page by page, two at a time or as one long strip, with zoom, cropped borders, moving on
-  by itself, and brightness and warmth for the evening.
+  Searches can be kept.
+- **Manga** page by page, two at a time, or as one long strip that runs on into the next chapter,
+  with bookmarks and notes, zoom, cropped borders, wide pages in halves, moving on by itself, and
+  brightness, warmth or black paper for the evening.
 - **Anime** with mpv on computers and Media3 on Android: servers, qualities, original or dubbed,
-  subtitles, speed, and skipping openings and endings (AniSkip). On Android also gestures and picture
-  in picture.
+  subtitles, speed, and skipping openings and endings (AniSkip). The next episode follows by itself, in
+  the voice and with the subtitles chosen before. A small window over the others on computers, gestures
+  and picture in picture on Android, and another player if you like one more.
 - **Library** with lists of your own, sorting and filters, new episodes and chapters with a
-  notification, history, and an incognito mode.
+  notification, history, and an incognito mode. Several titles or chapters can be chosen at once, and one
+  look finds what is in it twice or no longer answers.
+- **Your own files**: a folder of series, as CBZ files, pictures or videos. Downloaded chapters can be
+  saved as CBZ files too.
 - **Downloads** of episodes and chapters, by hand, as they come out, or a few ahead of you.
 - **Extensions** people already have: Mihon's for manga, Aniyomi's for anime and Mangayomi's
   JavaScript ones for both. Not those written in Dart, nor scripts that need Mangayomi's own web view
@@ -30,7 +36,9 @@ its own colour.
 - **Trackers**: AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi. AniList,
   MyAnimeList and Shikimori ask for a client ID of your own, made in your account there with
   `http://127.0.0.1:52817/` as its redirect address. AniList takes a token as well.
-- **Backups** to a file of your own, also from those of Mihon and Aniyomi.
+- **Backups** to a file of your own, also from those of Mihon and Aniyomi or a list exported from
+  MyAnimeList, and a copy of each of the
+  last three days by itself. A PIN keeps others out, if you want one.
 - Dark, black or light, in the colour of the artwork or in one you choose.
 - Works with a keyboard, a mouse or a thumb, from 360 pixels wide.
 

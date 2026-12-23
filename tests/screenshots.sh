@@ -50,9 +50,11 @@ failed=0
 choose own.removed 1
 manga=$(cat "$KOMADO_TEST_EXTENSIONS/Manga.key")
 anime=$(cat "$KOMADO_TEST_EXTENSIONS/Anime.key")
-# The last six are where the first saved cover, the search field and the field for trying extensions are.
-for view in "desktop 1440x900 340 300 420 140 700 402" "phone 390x844 80 340 200 119 200 505"; do
-    read -r kind size card_x card_y field_x field_y test_x test_y <<<"$view"
+# Where the first saved cover, the search field, the field for trying extensions, the button for choosing
+# several titles and the one for editing a title are.
+for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321" \
+    "phone 390x844 80 340 200 119 200 505 302 73 242 585"; do
+    read -r kind size card_x card_y field_x field_y test_x test_y many_x many_y edit_x edit_y <<<"$view"
     shoot "$kind-home" "$size" home 14
     shoot "$kind-manga" "$size" manga 12
     shoot "$kind-anime" "$size" anime 12 "mousemove 380 500 click --repeat 5 --delay 60 5 sleep 3"
@@ -63,6 +65,11 @@ for view in "desktop 1440x900 340 300 420 140 700 402" "phone 390x844 80 340 200
     shoot "$kind-title" "$size" title:154587 12
     shoot "$kind-library" "$size" library 8
     shoot "$kind-menu" "$size" library 8 "mousemove $card_x $card_y click 3"
+    shoot "$kind-choosing" "$size" library 8 "mousemove $many_x $many_y click 1 sleep 1 mousemove $card_x $card_y click 1"
+    shoot "$kind-edit" "$size" title:154587 12 "mousemove $edit_x $edit_y click 1 sleep 3"
+    choose lock.pin 00:00
+    shoot "$kind-locked" "$size" home 5
+    choose lock.pin
     shoot "$kind-calendar" "$size" calendar 9
     shoot "$kind-welcome" "$size" welcome 12
     shoot "$kind-keys" "$size" home 6 "key question"

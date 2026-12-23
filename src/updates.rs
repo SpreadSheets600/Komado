@@ -50,10 +50,14 @@ pub fn check(by_hand: bool, cx: &mut App) {
     }
     let core = Core::get(cx);
     let library = core.store.library().unwrap_or_default();
-    let due: Vec<Work> =
-        library.into_iter().filter(|saved| by_hand || !has_ended(saved)).map(|saved| saved.work).collect();
-    let due: Vec<Work> =
-        due.into_iter().filter(|work| work.link.as_ref().is_some_and(|link| !link.pkg.is_empty())).collect();
+    let only = core.store.setting("updates.only").unwrap_or_default();
+    let apart = core.store.lists_with("lists.unasked");
+    let due: Vec<Work> = library
+        .into_iter()
+        .filter(|saved| by_hand || is_due(saved, &only, &apart))
+        .map(|saved| saved.work)
+        .filter(|work| work.link.as_ref().is_some_and(|link| !link.pkg.is_empty()))
+        .collect();
     if due.is_empty() {
         if by_hand {
             say("Nothing to look for: no title in your library has a source yet.", cx);
@@ -73,6 +77,10 @@ pub fn check(by_hand: bool, cx: &mut App) {
         let mut looks = stream::iter(looks).buffer_unordered(AT_ONCE);
         let (mut news, mut failed) = (Vec::new(), 0);
         while let Some((work, found)) = looks.next().await {
+            let trouble = found.as_ref().err().map(ToString::to_string).unwrap_or_default();
+            if let Err(error) = core.store.set_setting(&format!("trouble:{}", work.key), &trouble) {
+                log::error!("remembering what did not answer: {error}");
+            }
             match found {
                 Ok(new) if new.is_empty() => {}
                 Ok(new) => news.push((work, new)),
@@ -91,9 +99,20 @@ pub fn check(by_hand: bool, cx: &mut App) {
     cx.set_global(Updates { done: 0, total, _task: Some(task) });
 }
 
-/// One without a list yet is worth a look anyway.
-fn has_ended(saved: &Saved) -> bool {
-    saved.total > 0 && saved.work.has_ended()
+/// Which titles are looked at without being asked to.
+pub const ONLY: &[(&str, &str)] =
+    &[("", "All still running"), ("started", "Those I have started"), ("caught", "Those I am up to date with")];
+
+/// `apart` are the lists nobody looks at on their own.
+fn is_due(saved: &Saved, only: &str, apart: &[i64]) -> bool {
+    // One without a list yet is worth a look anyway.
+    let ended = saved.total > 0 && saved.work.has_ended();
+    let wanted = match only {
+        "started" => saved.done > 0 || saved.opened > 0,
+        "caught" => saved.left() == 0,
+        _ => true,
+    };
+    !ended && wanted && !saved.categories.iter().any(|list| apart.contains(list))
 }
 
 /// What is new in the first of a title's sources that answers.
@@ -175,5 +194,31 @@ pub fn notify(title: &str, body: &str, cx: &App) {
     {
         let _ = cx;
         crate::android::notify(title, body);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looks_only_where_it_should() {
+        let work = Work { facts: vec!["Ongoing".into()], ..Work::unknown("al:1".into(), 1) };
+        let saved = |total, done, lists: &[i64]| Saved {
+            work: work.clone(),
+            opened: 0,
+            found: 0,
+            total,
+            done,
+            kept: 0,
+            trouble: None,
+            categories: lists.to_vec(),
+        };
+        assert!(is_due(&saved(9, 0, &[]), "", &[]));
+        assert!(!is_due(&saved(9, 0, &[]), "started", &[]) && is_due(&saved(9, 1, &[]), "started", &[]));
+        assert!(!is_due(&saved(9, 8, &[]), "caught", &[]) && is_due(&saved(9, 9, &[]), "caught", &[]));
+        assert!(!is_due(&saved(9, 9, &[1, 2]), "", &[2]));
+        let ended = Saved { work: Work::unknown("al:2".into(), 2), ..saved(9, 0, &[]) };
+        assert!(!is_due(&ended, "", &[]) && is_due(&Saved { total: 0, ..ended }, "", &[]));
     }
 }

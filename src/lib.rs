@@ -9,6 +9,7 @@ mod assets;
 mod backup;
 #[cfg(not(target_os = "android"))]
 mod browser;
+mod cbz;
 mod core;
 mod downloads;
 #[cfg(all(test, not(target_os = "android")))]
@@ -16,6 +17,8 @@ mod end_to_end;
 mod extensions;
 mod host;
 mod input;
+mod local;
+mod lock;
 mod mascot;
 mod model;
 #[cfg(not(target_os = "android"))]
@@ -70,7 +73,17 @@ fn start(core: Core, cx: &mut App) {
     pages::settings::keep_own(cx);
     let core = Core::get(cx);
     anilist_sync::start(core.clone());
-    std::thread::spawn(move || trackers::deliver(&core));
+    std::thread::spawn(move || {
+        if let Err(error) = backup::copy_today(&core) {
+            log::warn!("keeping a copy of the library: {error:#}");
+        }
+        match local::scan(&core, false) {
+            Ok(0) => {}
+            Ok(_) => core.queue.changed(),
+            Err(error) => log::warn!("looking through your own files: {error:#}"),
+        }
+        trackers::deliver(&core)
+    });
 }
 
 /// Goes on with what was left, and draws the screens again as things arrive.
@@ -79,8 +92,17 @@ fn follow_downloads(cx: &mut App) {
     downloads::start(&core);
     cx.spawn(async move |cx| {
         let mut seen = 0;
+        let mut turn = 0u64;
         loop {
+            turn += 1;
             cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
+            // Those that waited for Wi-Fi may go on now.
+            if cfg!(target_os = "android")
+                && turn.is_multiple_of(40)
+                && core.store.next_download().is_ok_and(|d| d.is_some())
+            {
+                downloads::start(&core);
+            }
             let version = core.queue.version();
             if version != seen {
                 seen = version;

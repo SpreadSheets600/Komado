@@ -6,7 +6,7 @@ use crate::extensions::from_fastest;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::theme::{self, Base, Palette, VERMILION};
 use crate::ui::tint;
-use crate::video::{self, Chapter, Stream, Video, is_finished, near_end, preferred};
+use crate::video::{self, Chapter, Stream, Video, choice, is_finished, keep_choice, near_end, preferred};
 use anyhow::{Context as _, Result, anyhow};
 use futures::{StreamExt, channel::mpsc, executor::block_on, future::Either};
 use gpui::Application;
@@ -16,7 +16,10 @@ use gpui_mobile::{StatusBarContentStyle, SystemChromeStyle};
 use jni::objects::JValue;
 use serde_json::json;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 const PLAYER: &str = "io.github.spreadsheets600.komado.PlayerActivity";
 const PHONE: &str = "io.github.spreadsheets600.komado.Phone";
@@ -63,27 +66,35 @@ enum Event {
     Video(usize),
     /// Openings and endings of an entry, found while it plays.
     Parts(String, Vec<Chapter>),
+    /// How this title is played from now on.
+    Choice(String, String),
     Closed,
 }
 
 /// Where the player on screen sends its events.
+static PLAYING: AtomicBool = AtomicBool::new(false);
 static PLAYER_EVENTS: Mutex<Option<mpsc::UnboundedSender<Event>>> = Mutex::new(None);
-/// For the settings changed in the player.
-static CORE: OnceLock<Core> = OnceLock::new();
 
 /// Opens the player over the app, and follows it until it closes.
 pub fn play(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize) {
     let (tx, rx) = mpsc::unbounded();
     *PLAYER_EVENTS.lock().unwrap() = Some(tx);
-    CORE.get_or_init(|| core.clone());
+    PLAYING.store(true, Ordering::Relaxed);
     // Not GPUI's threads: those sleep while another activity is in front.
     std::thread::spawn(move || {
-        let number = |key: &str| core.store.setting(key).and_then(|text| text.parse::<f64>().ok()).unwrap_or(1.);
+        let number = |name: &str| choice(&core, &work, name).and_then(|text| text.parse::<f64>().ok());
         let about = json!({
             "title": work.title,
             "accent": accent(&core, &work),
-            "speed": number("player.speed"),
-            "subtitleSize": number("player.subtitle-size"),
+            "speed": number("speed").unwrap_or(1.),
+            "subtitleSize": number("subtitle-size").unwrap_or(1.),
+            "subtitleDelay": number("delay").unwrap_or(0.),
+            "subtitleColor": core.store.setting("player.subtitle-color").unwrap_or_default(),
+            "subtitleEdge": core.store.setting("player.subtitle-edge").unwrap_or_default(),
+            "subtitles": choice(&core, &work, "sub").unwrap_or_default(),
+            "audio": choice(&core, &work, "audio").unwrap_or_default(),
+            "language": core.language(),
+            "waits": core.store.setting("player.next").as_deref() != Some("now"),
             "goesOn": core.store.setting("player.next").as_deref() != Some("0"),
             "skips": core.store.setting("player.skip").unwrap_or("button".into()),
         });
@@ -218,6 +229,10 @@ async fn follow(
                     tell(PLAYER, "parts", &json!({ "timestamps": parts }).to_string()).ok();
                 }
                 Some(Event::Parts(..)) => {}
+                Some(Event::Choice(name, value)) if name == "delay" => {
+                    core.store.set_setting(&format!("player.delay:{}", work.key), &value).ok();
+                }
+                Some(Event::Choice(name, value)) => keep_choice(&core, &work, &name, &value),
                 Some(direction @ (Event::Next | Event::Previous)) => {
                     if let Some(other) = neighbour(&entries, ix, matches!(direction, Event::Next)) {
                         break Some(other);
@@ -320,6 +335,39 @@ pub fn downloading(now: Option<(&str, String)>) {
     }
 }
 
+/// Whether what goes over the connection in use is paid for or counted. Not when nobody knows.
+pub fn is_metered() -> bool {
+    let asked = mobile::with_env(|env| {
+        let activity = mobile::activity(env)?;
+        let name = env.new_string("connectivity").map_err(|e| e.to_string())?;
+        let answer = env
+            .call_method(
+                &activity,
+                jni::jni_str!("getSystemService"),
+                jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+                &[JValue::Object(&name)],
+            )
+            .and_then(|service| service.l())
+            .and_then(|service| {
+                env.call_method(&service, jni::jni_str!("isActiveNetworkMetered"), jni::jni_sig!("()Z"), &[])
+            })
+            .and_then(|answer| answer.z());
+        answer.map_err(|error| {
+            env.exception_clear();
+            error.to_string()
+        })
+    });
+    asked.unwrap_or_else(|error| {
+        log::warn!("asking about the connection: {error}");
+        false
+    })
+}
+
+/// Whether the player is over the app, or was a moment ago.
+pub fn is_playing() -> bool {
+    PLAYING.load(Ordering::Relaxed)
+}
+
 /// Calls `tell` of one of the app's own classes.
 fn tell(class: &str, method: &'static str, message: &str) -> Result<()> {
     mobile::with_env(|env| {
@@ -358,16 +406,16 @@ pub extern "system" fn Java_io_github_spreadsheets600_komado_PlayerActivity_even
         "failed" => Event::Failed(text.to_string()),
         "server" => Event::Server(position as usize),
         "video" => Event::Video(position as usize),
-        "setting" => {
-            let (name, core) = (text.to_string(), CORE.get());
-            if let Some(core) = core.filter(|_| ["player.speed", "player.subtitle-size"].contains(&name.as_str())) {
-                core.store.set_setting(&name, &position.to_string()).ok();
-            }
-            return;
-        }
+        "choice" => match text.to_string().split_once('=') {
+            Some((name, value)) => Event::Choice(name.into(), value.into()),
+            None => return,
+        },
         "next" => Event::Next,
         "previous" => Event::Previous,
-        _ => Event::Closed,
+        _ => {
+            PLAYING.store(false, Ordering::Relaxed);
+            Event::Closed
+        }
     };
     if let Some(events) = PLAYER_EVENTS.lock().unwrap().as_ref() {
         events.unbounded_send(event).ok();

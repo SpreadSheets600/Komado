@@ -97,12 +97,46 @@ impl Downloads {
         let paused = core.flag("downloads.paused");
         let (name, label) = if paused { ("play", "Go on downloading") } else { ("pause", "Pause downloads") };
         let about = (bytes > 0).then(|| format!("{} on this device", size(bytes)));
-        let pause = waiting.then(|| {
-            filled_icon_button("pause", name, label, colors.raised, cx)
-                .on_click(move |_, _, cx| settle(downloads::set_paused(&Core::get(cx), !paused), cx))
-                .into_any_element()
-        });
-        page_title("Downloads", about, pause, window, cx)
+        let failed: Vec<(String, String)> = self
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                Row::Coming(download) if download.state == State::Failed => {
+                    Some((download.work.key.clone(), download.entry.key()))
+                }
+                _ => None,
+            })
+            .collect();
+        let acts = div()
+            .flex()
+            .flex_none()
+            .gap(px(8.))
+            .when(!failed.is_empty(), |el| {
+                let again = failed.clone();
+                el.child(filled_icon_button("retry", "refresh-cw", "Try the failed again", colors.raised, cx).on_click(
+                    move |_, _, cx| {
+                        let core = Core::get(cx);
+                        settle(again.iter().try_for_each(|(work, key)| downloads::retry(&core, work, key)), cx);
+                    },
+                ))
+                .child(
+                    filled_icon_button("clear", "circle-x", "Take the failed off the list", colors.raised, cx)
+                        .on_click(move |_, _, cx| {
+                            let core = Core::get(cx);
+                            let gone = failed
+                                .iter()
+                                .try_for_each(|(work, key)| downloads::remove(&core, work, std::slice::from_ref(key)));
+                            settle(gone, cx);
+                        }),
+                )
+            })
+            .when(waiting, |el| {
+                el.child(
+                    filled_icon_button("pause", name, label, colors.raised, cx)
+                        .on_click(move |_, _, cx| settle(downloads::set_paused(&Core::get(cx), !paused), cx)),
+                )
+            });
+        page_title("Downloads", about, Some(acts.into_any_element()), window, cx)
     }
 }
 
@@ -152,6 +186,7 @@ fn coming(ix: usize, download: Download, window: &mut Window, cx: &mut App) -> D
         (State::Failed, Some(error)) => format!("{label} · {error}"),
         _ if *bytes > 0 => format!("{label} · {} so far", size(*bytes)),
         _ if core.queue.is_running() => label,
+        _ if downloads::waits_for_wifi(&core) => format!("{label} · waits for Wi-Fi"),
         _ => format!("{label} · paused"),
     };
     let (key, id) = (work.key.clone(), entry.key());
@@ -184,6 +219,16 @@ fn on_device(ix: usize, kept: Kept, window: &mut Window, cx: &mut App) -> Div {
     };
     let about = format!("{count} · {}", size(kept.bytes));
     let (title, keys, key) = (kept.work.title.clone(), kept.keys, kept.work.key.clone());
+    let own = key.clone();
+    let show = (!cfg!(target_os = "android")).then(|| {
+        icon_button(("folder", ix), "folder-open", "Show in its folder", cx).on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let there = Core::get(cx).store.downloads_of(&own).unwrap_or_default();
+            if let Some(download) = there.iter().find(|download| download.state == State::Done) {
+                cx.reveal_path(std::path::Path::new(&download.folder));
+            }
+        })
+    });
     let remove = icon_button(("remove", ix), "trash-2", "Remove from this device", cx).on_click(
         move |event: &ClickEvent, window, cx| {
             cx.stop_propagation();
@@ -196,7 +241,12 @@ fn on_device(ix: usize, kept: Kept, window: &mut Window, cx: &mut App) -> Div {
             });
         },
     );
-    div().child(line(ix, &kept.work, about.clone(), window, cx).child(words(&kept.work.title, about, cx)).child(remove))
+    div().child(
+        line(ix, &kept.work, about.clone(), window, cx)
+            .child(words(&kept.work.title, about, cx))
+            .children(show)
+            .child(remove),
+    )
 }
 
 impl Render for Downloads {

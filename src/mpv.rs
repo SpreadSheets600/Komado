@@ -176,6 +176,8 @@ pub struct State {
     pub ended: bool,
     /// Counts files opened, so tracks are added once to each.
     pub loaded: u64,
+    /// Lines of the picture as it was made, 0 until that is known.
+    pub height: f64,
     pub tracks: Vec<Track>,
     pub error: Option<String>,
 }
@@ -229,6 +231,11 @@ impl Mpv {
                 ("input-default-bindings", "no"),
                 ("input-vo-keyboard", "no"),
                 ("sub-auto", "no"),
+                // Scaling is left to the GPU as far as it goes. What mpv still does is not worth more.
+                ("sws-fast", "yes"),
+                ("sws-scaler", "bilinear"),
+                ("zimg-scaler", "bilinear"),
+                ("zimg-dither", "no"),
                 ("audio-client-name", "Komado"),
                 // Minutes of a stream, without holding hundreds of megabytes of it.
                 ("demuxer-max-bytes", "80MiB"),
@@ -252,6 +259,7 @@ impl Mpv {
                 (c"seeking", FORMAT_FLAG),
                 (c"eof-reached", FORMAT_FLAG),
                 (c"track-list", FORMAT_STRING),
+                (c"height", FORMAT_DOUBLE),
             ] {
                 (api.observe)(handle, 0, name.as_ptr(), format);
             }
@@ -289,6 +297,12 @@ impl Mpv {
         self.command(&["loadfile", url, "replace"]);
     }
 
+    /// What is known of the last file is not about the next.
+    pub fn forget(&self) {
+        let mut state = self.shared.state.lock().unwrap();
+        *state = State { loaded: state.loaded, ..State::default() };
+    }
+
     pub fn command(&self, args: &[&str]) {
         let Ok(args) = args.iter().map(|arg| CString::new(*arg)).collect::<Result<Vec<_>, _>>() else {
             return log::warn!("a command to mpv had a zero byte in it");
@@ -322,7 +336,10 @@ impl Mpv {
     /// The size frames are drawn at, in device pixels.
     pub fn resize(&self, width: u32, height: u32) {
         let height = height.max(2);
-        let shrink = (MAX_HEIGHT as f32 / height as f32).min(1.);
+        // Drawing more lines than the video has only costs time. Subtitles want some more than a small one has.
+        let own = self.shared.state.lock().unwrap().height as u32;
+        let most = if own == 0 { MAX_HEIGHT } else { own.clamp(1080, MAX_HEIGHT) };
+        let shrink = (most as f32 / height as f32).min(1.);
         let size = pack(((width as f32 * shrink) as u32).max(2), (height as f32 * shrink) as u32);
         if self.shared.size.swap(size, Ordering::Relaxed) != size {
             self.shared.ask_redraw(true);
@@ -483,6 +500,7 @@ impl Shared {
             b"time-pos" if property.format != FORMAT_NONE => state.position = number,
             b"duration" => state.duration = number,
             b"demuxer-cache-time" => state.cached = number,
+            b"height" => state.height = number,
             b"pause" => state.paused = flag,
             b"paused-for-cache" | b"seeking" => state.waiting = flag,
             b"eof-reached" => state.ended = flag,
