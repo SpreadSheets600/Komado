@@ -16,6 +16,7 @@ use crate::ui::*;
 use anyhow::Result;
 use futures::stream::{self, StreamExt};
 use gpui::{prelude::*, *};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{rc::Rc, time::Duration};
 
@@ -26,6 +27,37 @@ enum Show {
     Popular,
     Latest,
     Filtered(Filters),
+}
+
+/// Setting: the searches someone keeps, as JSON.
+const SAVED: &str = "browse.saved";
+
+/// A search to come back to.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct Search {
+    kind: Option<Kind>,
+    /// The number of the source and its name, or AniList.
+    source: Option<(String, String)>,
+    text: String,
+    filters: Option<Value>,
+}
+
+impl Search {
+    fn all(cx: &App) -> Vec<Self> {
+        let text = Core::get(cx).store.setting(SAVED).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    fn keep(all: &[Self], cx: &mut App) {
+        if let Err(error) = Core::get(cx).store.set_setting(SAVED, &json!(all).to_string()) {
+            say(error.to_string(), cx);
+        }
+    }
+
+    fn name(&self) -> String {
+        let what = if self.text.is_empty() { "Filters" } else { &self.text };
+        format!("{what} · {}", self.source.as_ref().map_or("AniList", |(_, name)| name))
+    }
 }
 
 pub struct Browse {
@@ -131,6 +163,60 @@ impl Browse {
     fn change(&mut self, show: Show, cx: &mut Context<Self>) {
         self.show = show;
         self.start(Duration::ZERO, cx);
+    }
+
+    /// The search on the page, if there is one worth keeping.
+    fn current(&self, cx: &App) -> Option<Search> {
+        let text = self.field.read(cx).text().trim().to_owned();
+        let source = self.source.as_ref().map(|(_, source)| (source.id.clone(), label(source)));
+        let filters = match &self.show {
+            Show::Filtered(filters) if text.is_empty() => Some(filters.states()),
+            _ => None,
+        };
+        let any = !self.everywhere && (!text.is_empty() || filters.is_some());
+        any.then_some(Search { kind: self.kind, source, text, filters })
+    }
+
+    fn run(&mut self, search: Search, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_kind(search.kind, cx);
+        if let Some((id, name)) = &search.source {
+            let found = self.sources.iter().find(|(_, source)| source.id == *id).cloned();
+            if found.is_none() {
+                return say(format!("{name} is not here any more."), cx);
+            }
+            self.source = found;
+        }
+        if let Some(Value::Array(filters)) = search.filters {
+            self.show = Show::Filtered(Filters::new(filters));
+        }
+        self.field.update(cx, |field, cx| field.set_text(search.text.clone(), window, cx));
+        self.start(Duration::ZERO, cx);
+    }
+
+    fn saved_menu(&self, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let (this, current) = (cx.weak_entity(), self.current(cx));
+        menu("Kept searches", at, window, cx, move |cx| {
+            let all = Search::all(cx);
+            let kept = current.as_ref().is_some_and(|current| all.contains(current));
+            let keep = current.clone().map(|search| {
+                let mut then = all.clone();
+                if kept {
+                    then.retain(|other| *other != search);
+                } else {
+                    then.insert(0, search);
+                }
+                let (name, picture) = if kept { ("Forget this one", "trash-2") } else { ("Keep this one", "plus") };
+                Item::new(name, picture, move |_, cx| Search::keep(&then, cx))
+            });
+            let runs = all.clone().into_iter().map(|search| {
+                let this = this.clone();
+                Item::new(search.name(), "search", move |window, cx| {
+                    this.update(cx, |browse, cx| browse.run(search.clone(), window, cx)).ok();
+                })
+            });
+            let runs: Vec<Item> = runs.collect();
+            keep.into_iter().chain(runs).collect()
+        });
     }
 
     /// Asks the source for its filters, unless some are chosen already.
@@ -385,6 +471,11 @@ impl Browse {
                 },
             ))
         });
+        let saved = (self.current(cx).is_some() || !Search::all(cx).is_empty()).then(|| {
+            filled_icon_button("saved", "bookmark", "Kept searches", colors.raised, cx).on_click(
+                cx.listener(|browse, event: &ClickEvent, window, cx| browse.saved_menu(event.position(), window, cx)),
+            )
+        });
         div()
             .pb(px(24.))
             .flex()
@@ -395,8 +486,14 @@ impl Browse {
                     "Browse",
                     Some(about),
                     Some(
-                        filled_icon_button("extensions", "puzzle", "Extensions", colors.raised, cx)
-                            .on_click(|_, window, cx| go(Route::Tab(Tab::Extensions), window, cx))
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .children(saved)
+                            .child(
+                                filled_icon_button("extensions", "puzzle", "Extensions", colors.raised, cx)
+                                    .on_click(|_, window, cx| go(Route::Tab(Tab::Extensions), window, cx)),
+                            )
                             .into_any_element(),
                     ),
                     window,

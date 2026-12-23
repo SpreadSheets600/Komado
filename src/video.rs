@@ -83,8 +83,8 @@ impl Stream {
         let params = json!({ "url": entry.url, "name": entry.name });
         let mut hosters: Vec<Hoster> = core.host.source(&extension, &link.source, "hosters", params).await?;
         ensure!(!hosters.is_empty(), "The source has no video for this episode.");
-        let voice = Voice::wanted(&core);
-        hosters.sort_by_key(|hoster| !voice.fits(&hoster.name));
+        let (voice, words) = (Voice::wanted(&core), Words::wanted(&core));
+        hosters.sort_by_key(|hoster| (!voice.fits(&hoster.name), words.rank(&hoster.name)));
         Ok(Self { core, extension, source: link.source, hosters })
     }
 
@@ -156,10 +156,14 @@ fn is_web(url: &str) -> bool {
     url::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https"))
 }
 
+/// Settings: words with commas between them.
+pub const PREFER: &str = "player.prefer";
+pub const AVOID: &str = "player.avoid";
+
 /// The one to start with, by what the settings ask for.
 pub fn preferred(core: &Core, videos: &[Video]) -> usize {
     let quality = core.store.setting("player.quality").and_then(|text| text.parse().ok());
-    choose(videos, quality, Voice::wanted(core))
+    choose(videos, quality, Voice::wanted(core), &Words::wanted(core))
 }
 
 /// How a title is played: the way chosen for it, or else for the one before.
@@ -208,6 +212,33 @@ impl Voice {
     }
 }
 
+/// Words in the names of servers and videos that someone looks for, and those to stay away from.
+#[derive(Default)]
+struct Words {
+    prefer: Vec<String>,
+    avoid: Vec<String>,
+}
+
+impl Words {
+    fn wanted(core: &Core) -> Self {
+        let words = |name| Self::split(&core.store.setting(name).unwrap_or_default());
+        Self { prefer: words(PREFER), avoid: words(AVOID) }
+    }
+
+    fn split(text: &str) -> Vec<String> {
+        text.split(',').map(|word| word.trim().to_lowercase()).filter(|word| !word.is_empty()).collect()
+    }
+
+    /// The lower, the better.
+    fn rank(&self, name: &str) -> usize {
+        let name = name.to_lowercase();
+        if self.avoid.iter().any(|word| name.contains(word)) {
+            return usize::MAX;
+        }
+        self.prefer.iter().position(|word| name.contains(word)).unwrap_or(self.prefer.len())
+    }
+}
+
 /// "1080p" and "Server - 720p (sub)" say how many lines the picture has.
 fn lines(title: &str) -> Option<u32> {
     let words = title.split(|c: char| !c.is_ascii_alphanumeric());
@@ -215,10 +246,14 @@ fn lines(title: &str) -> Option<u32> {
 }
 
 /// The best picture up to `quality` lines, or the smallest above it. Without one, the source's choice.
-fn choose(videos: &[Video], quality: Option<u32>, voice: Voice) -> usize {
+fn choose(videos: &[Video], quality: Option<u32>, voice: Voice, words: &Words) -> usize {
     let mut all: Vec<usize> = (0..videos.len()).filter(|ix| voice.fits(&videos[*ix].title)).collect();
     if all.is_empty() {
         all = (0..videos.len()).collect();
+    }
+    let rank = |ix: &usize| words.rank(&videos[*ix].title);
+    if let Some(best) = all.iter().map(rank).min() {
+        all.retain(|ix| rank(ix) == best);
     }
     if let Some(quality) = quality {
         let lines = |ix: &usize| lines(&videos[*ix].title);
@@ -326,13 +361,19 @@ mod tests {
         .unwrap();
         assert_eq!(video.timestamps[0].skip_label(), Some("Skip opening"));
         let named = |title: &str| Video { preferred: false, title: title.into(), ..video.clone() };
-        assert_eq!(choose(&[named("a"), video.clone()], None, Voice::Any), 1);
+        let any = &Words::default();
+        assert_eq!(choose(&[named("a"), video.clone()], None, Voice::Any, any), 1);
         let all = [named("A 1080p dub"), named("A 720p"), named("B 720p"), named("A 480p (Dub)")];
-        assert_eq!(choose(&all, Some(720), Voice::Any), 1);
-        assert_eq!(choose(&all, Some(1080), Voice::Original), 1);
-        assert_eq!(choose(&all, Some(720), Voice::Dubbed), 3);
-        assert_eq!(choose(&all, Some(360), Voice::Any), 3);
-        assert_eq!(choose(&all, None, Voice::Dubbed), 0);
+        assert_eq!(choose(&all, Some(720), Voice::Any, any), 1);
+        assert_eq!(choose(&all, Some(1080), Voice::Original, any), 1);
+        assert_eq!(choose(&all, Some(720), Voice::Dubbed, any), 3);
+        assert_eq!(choose(&all, Some(360), Voice::Any, any), 3);
+        assert_eq!(choose(&all, None, Voice::Dubbed, any), 0);
+        let words = |prefer, avoid| Words { prefer: Words::split(prefer), avoid: Words::split(avoid) };
+        let named = [named("Fast 1080p HEVC"), named("Slow 1080p"), named("Fast 720p")];
+        assert_eq!(choose(&named, Some(1080), Voice::Any, &words("", "hevc")), 1);
+        assert_eq!(choose(&named, Some(1080), Voice::Any, &words("fast, slow", "HEVC")), 2);
+        assert_eq!(choose(&named, Some(1080), Voice::Any, &words("", "fast, slow")), 0, "one of them has to play");
     }
 
     #[test]

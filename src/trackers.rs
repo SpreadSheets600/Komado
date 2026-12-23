@@ -994,30 +994,61 @@ pub fn moved(mark: Mark, number: u32) -> Mark {
 pub fn bring_in(core: &Core) -> Result<usize> {
     let mut count = 0;
     for kind in [Kind::Anime, Kind::Manga] {
-        for (work, status, progress) in mal_list(core, kind)? {
-            if status == Status::Dropped {
-                continue;
-            }
-            // The one already here knows its source.
-            let work = core.store.work(&work.key)?.unwrap_or(work);
-            if !core.store.in_library(&work.key)? {
-                core.store.set_in_library(&work, true)?;
-            }
-            anilist_sync::shelve(core, &work, status)?;
-            // Only their numbers are known until a source lists them.
-            let done: Vec<Entry> = (1..=progress).map(|number| Entry::numbered(number as f64)).collect();
-            core.store.set_done(&work, &done.iter().collect::<Vec<_>>(), true)?;
-            count += 1;
-        }
+        count += shelve_mal(core, kind, &mal_list(core, kind)?)?;
     }
     Ok(count)
 }
 
-fn mal_list(core: &Core, kind: Kind) -> Result<Vec<(Work, Status, u32)>> {
+/// The status and progress of titles, by their number on MyAnimeList.
+pub type MalList = std::collections::HashMap<i64, (Status, u32)>;
+
+/// Puts what is on a list of MyAnimeList into the library, and says how many titles came. Blocks.
+pub fn shelve_mal(core: &Core, kind: Kind, list: &MalList) -> Result<usize> {
+    let mut count = 0;
+    let ids: Vec<i64> = list.iter().filter(|(_, (status, _))| *status != Status::Dropped).map(|(id, _)| *id).collect();
+    for (id, work) in anilist::by_mal_ids(core, kind, &ids)? {
+        let Some(&(status, progress)) = list.get(&id) else { continue };
+        // The one already here knows its source.
+        let work = core.store.work(&work.key)?.unwrap_or(work);
+        if !core.store.in_library(&work.key)? {
+            core.store.set_in_library(&work, true)?;
+        }
+        anilist_sync::shelve(core, &work, status)?;
+        // Only their numbers are known until a source lists them.
+        let done: Vec<Entry> = (1..=progress).map(|number| Entry::numbered(number as f64)).collect();
+        core.store.set_done(&work, &done.iter().collect::<Vec<_>>(), true)?;
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// The file MyAnimeList gives people who export a list there.
+pub fn mal_export(text: &str) -> Option<(Kind, MalList)> {
+    let (_, text) = text.split_once("<myanimelist>")?;
+    let anime = text.contains("<anime>");
+    let (kind, row, id, seen) = if anime {
+        (Kind::Anime, "<anime>", "series_animedb_id", "my_watched_episodes")
+    } else {
+        (Kind::Manga, "<manga>", "manga_mangadb_id", "my_read_chapters")
+    };
+    let list = text.split(row).skip(1).filter_map(|row| {
+        let field = |name: &str| {
+            let (_, rest) = row.split_once(&format!("<{name}>"))?;
+            Some(rest.split_once("</")?.0.trim())
+        };
+        let status = field("my_status")?.to_lowercase().replace(['-', ' '], "_");
+        // No title has more, and a file can say anything.
+        let progress = field(seen).and_then(|text| text.parse().ok()).unwrap_or(0u32).min(20_000);
+        Some((field(id)?.parse().ok()?, (Status::of(mal_words(anime), &status), progress)))
+    });
+    Some((kind, list.collect()))
+}
+
+fn mal_list(core: &Core, kind: Kind) -> Result<MalList> {
     let service = Service::MyAnimeList;
     let anime = kind == Kind::Anime;
     let (word, field) = if anime { ("anime", "num_episodes_watched") } else { ("manga", "num_chapters_read") };
-    let mut marks = std::collections::HashMap::new();
+    let mut marks = MalList::new();
     for page in 0..20 {
         let path = format!("/users/@me/{word}list?fields=list_status&limit=500&nsfw=true&offset={}", page * 500);
         let answer = good(service, ask(core, service, "GET", &path, Body::None)?)?;
@@ -1030,14 +1061,25 @@ fn mal_list(core: &Core, kind: Kind) -> Result<Vec<(Work, Status, u32)>> {
             break;
         }
     }
-    let ids: Vec<i64> = marks.keys().copied().collect();
-    let found = anilist::by_mal_ids(core, kind, &ids)?;
-    Ok(found.into_iter().filter_map(|(id, work)| marks.get(&id).map(|(s, progress)| (work, *s, *progress))).collect())
+    Ok(marks)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_an_export_of_myanimelist() {
+        let text = "<?xml version=\"1.0\"?><myanimelist><myinfo><user_export_type>1</user_export_type></myinfo>
+            <anime><series_animedb_id>52991</series_animedb_id><series_title><![CDATA[A <b>]]></series_title>
+            <my_watched_episodes>12</my_watched_episodes><my_status>On-Hold</my_status></anime>
+            <anime><series_animedb_id>1</series_animedb_id><my_status>Plan to Watch</my_status></anime>
+            <anime><series_animedb_id>none</series_animedb_id></anime></myanimelist>";
+        let (kind, list) = mal_export(text).unwrap();
+        assert_eq!((kind, list.len()), (Kind::Anime, 2));
+        assert_eq!((list[&52991], list[&1]), ((Status::Paused, 12), (Status::Planned, 0)));
+        assert!(mal_export("<html></html>").is_none());
+    }
 
     #[test]
     fn marks_only_move_up() {

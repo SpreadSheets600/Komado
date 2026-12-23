@@ -54,6 +54,7 @@ those images after any UI change.
 | `host/` | The Kotlin host that runs Mihon, Aniyomi and Mangayomi extensions. From SCANCORE, see its README |
 | `android/` | The APK: manifest, icons, Media3 player. A module of the Gradle build in `host/` |
 | `vendor/gpui-mobile` | GPUI's Android backend, a pinned submodule |
+| `android/gpui-mobile.patch` | What Komado changes in it, applied by CI: the volume buttons |
 
 ## Design
 

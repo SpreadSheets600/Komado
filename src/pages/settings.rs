@@ -4,7 +4,7 @@ use crate::downloads;
 use crate::extensions;
 use crate::overlay::say;
 use crate::pages::{
-    keeping::{backups, locking, own_files, pictures},
+    keeping::{backups, locking, own_files, pictures, words},
     tracking::accounts,
 };
 use crate::pixel::{STEP, block};
@@ -431,7 +431,19 @@ impl Render for Settings {
                     "rtl",
                     cx,
                 ),
-            ],
+            ]
+            .into_iter()
+            .chain(cfg!(target_os = "android").then(|| {
+                setting(
+                    "reader.volume",
+                    "Volume buttons",
+                    "What they do while you read.",
+                    &[("", "Change the volume"), ("turn", "Turn pages")],
+                    "",
+                    cx,
+                )
+            }))
+            .collect(),
             Part::Watching => vec![
                 setting(
                     "player.quality",
@@ -449,6 +461,7 @@ impl Render for Settings {
                     "",
                     cx,
                 ),
+                words(cx),
                 setting(
                     "player.skip",
                     "Openings and endings",

@@ -111,6 +111,7 @@ class PlayerActivity : Activity() {
 
     private class Choice(val names: List<String> = emptyList(), val on: Int = 0)
 
+    private var playing: JSONObject? = null
     private var shown = true
     private var locked = false
     private var scrubbing = false
@@ -321,6 +322,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun play(video: JSONObject) {
+        playing = video
         val headers = video.getJSONObject("headers").let { all -> all.keys().asSequence().associateWith(all::getString) }
         val http = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
@@ -682,6 +684,22 @@ class PlayerActivity : Activity() {
             event("choice", "speed=$speed", 0.0, 0.0)
             fillSheet()
         }
+        // Other apps cannot read files of Komado's own.
+        playing?.takeIf { it.getString("url").startsWith("http") }?.let { video ->
+            group("Another player", listOf("Open in…"), -1) { openElsewhere(video) }
+        }
+    }
+
+    private fun openElsewhere(video: JSONObject) {
+        val headers = video.getJSONObject("headers")
+        val open = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(Uri.parse(video.getString("url")), "video/*")
+            .putExtra("title", episode.text.toString())
+            // As MX Player and mpv take them.
+            .putExtra("position", player.currentPosition.toInt())
+            .putExtra("headers", headers.keys().asSequence().flatMap { listOf(it, headers.getString(it)) }.toList().toTypedArray())
+        player.pause()
+        startActivity(Intent.createChooser(open, null))
     }
 
     private fun all(tracks: Tracks, type: Int) = tracks.groups.filter { it.type == type }
@@ -737,7 +755,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun group(title: String, names: List<String>, on: Int, pick: (Int) -> Unit) {
-        if (names.size < 2) return
+        if (names.isEmpty() || names.size == 1 && on >= 0) return
         val density = resources.displayMetrics.density
         fun dp(value: Int) = (value * density).roundToInt()
         choices.addView(

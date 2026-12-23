@@ -11,6 +11,7 @@ use crate::pages::settings::Settings;
 use crate::store::now;
 use crate::theme::palette;
 use crate::ui::*;
+use crate::video::{AVOID, PREFER};
 use anyhow::Result;
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
@@ -26,7 +27,7 @@ pub fn backups(cx: &mut Context<Settings>) -> Div {
         .gap(px(4.))
         .child(heading("Backups", cx).text_size(px(25.)))
         .child(about(
-            "Your library, lists, progress, extensions and settings in one file. Accounts are not in it. Backups of Mihon, Aniyomi and apps like them can be brought in too.",
+            "Your library, lists, progress, extensions and settings in one file. Accounts are not in it. Backups of Mihon, Aniyomi and apps like them can be brought in too, and lists exported from MyAnimeList.",
             cx,
         ))
         .child(
@@ -202,6 +203,47 @@ fn empty(folder: &std::path::Path) -> u64 {
 }
 
 /// The number that keeps others out.
+/// Words that say which server and video to start with.
+pub fn words(cx: &App) -> Div {
+    let store = &Core::get(cx).store;
+    let words = [PREFER, AVOID].map(|name| store.setting(name).unwrap_or_default());
+    let said = [("Looks for", &words[0]), ("Stays away from", &words[1])]
+        .into_iter()
+        .filter(|(_, words)| !words.is_empty())
+        .map(|(what, words)| format!("{what}: {words}."));
+    let said: Vec<String> = said.collect();
+    let text = if said.is_empty() {
+        "Names of servers, groups or formats to start with, and those to stay away from.".to_owned()
+    } else {
+        said.join(" ")
+    };
+    panel(cx)
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(heading("Which video to start with", cx).text_size(px(25.)))
+        .child(about(text, cx))
+        .child(div().flex().pt(px(12.)).child(
+            button("words", "Change the words", Some("pencil"), Tone::Quiet, cx).on_click(move |_, window, cx| {
+                let [prefer, avoid] = words.clone();
+                let asks = vec![
+                    Ask { text: prefer, ..Ask::new("Look for") },
+                    Ask { text: avoid, ..Ask::new("Stay away from") },
+                ];
+                let about = "Look for, and stay away from. With commas between them, the most wanted first.";
+                form("Which video to start with", about, asks, "Keep", window, cx, |texts, _, cx| {
+                    let store = &Core::get(cx).store;
+                    for (name, words) in [PREFER, AVOID].into_iter().zip(texts) {
+                        if let Err(error) = store.set_setting(name, &words) {
+                            say(error.to_string(), cx);
+                        }
+                    }
+                    refresh(cx);
+                });
+            }),
+        ))
+}
+
 pub fn locking(cx: &App) -> Div {
     let on = lock::is_set(&Core::get(cx).store);
     let acts = div()

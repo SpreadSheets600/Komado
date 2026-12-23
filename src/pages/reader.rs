@@ -772,8 +772,12 @@ impl Reader {
         match event.keystroke.key.as_str() {
             "left" => self.step(forward_is_left, window, cx),
             "right" => self.step(!forward_is_left, window, cx),
-            "space" | "down" | "pagedown" => self.go_down(true, window, cx),
-            "up" | "pageup" => self.go_down(false, window, cx),
+            // Only phones have these, where they change the volume unless asked not to.
+            "volumeup" | "volumedown" if Core::get(cx).store.setting("reader.volume").as_deref() != Some("turn") => {
+                return;
+            }
+            "space" | "down" | "pagedown" | "volumedown" => self.go_down(true, window, cx),
+            "up" | "pageup" | "volumeup" => self.go_down(false, window, cx),
             "home" => self.turn_to(0, cx),
             "end" => self.turn_to(self.pages.len() - 1, cx),
             "n" => self.open_beside(true, window, cx),

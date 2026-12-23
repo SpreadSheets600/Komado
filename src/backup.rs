@@ -4,6 +4,7 @@ use crate::core::Core;
 use crate::extensions::{self, Package};
 use crate::model::{Entry, Kind, Link, Progress, Work, number_in};
 use crate::store::now;
+use crate::trackers;
 use anyhow::{Context as _, Result, bail, ensure};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use serde::{
@@ -109,14 +110,19 @@ pub fn pack(backup: &Backup) -> Result<Vec<u8>> {
     Ok(out.finish()?)
 }
 
-/// Reads a backup, whichever app it is from.
-pub fn unpack(file: &[u8]) -> Result<Backup> {
+fn plain(file: &[u8]) -> Result<Vec<u8>> {
     let mut plain = Vec::new();
     if file.starts_with(&[0x1f, 0x8b]) {
         GzDecoder::new(file).take(MOST).read_to_end(&mut plain).context("This file is damaged.")?;
     } else {
         plain.extend_from_slice(file);
     }
+    Ok(plain)
+}
+
+/// Reads a backup, whichever app it is from.
+pub fn unpack(file: &[u8]) -> Result<Backup> {
+    let plain = plain(file)?;
     if plain.first() != Some(&b'{') {
         return tachibk(&plain).context("This is not a backup Komado can read.");
     }
@@ -178,6 +184,10 @@ pub fn copy_today(core: &Core) -> Result<()> {
 pub fn bring_in(core: &Core, path: &Path, back: bool) -> Result<(usize, Backup)> {
     let mut file = Vec::new();
     std::fs::File::open(path)?.take(MOST).read_to_end(&mut file)?;
+    let file = plain(&file)?;
+    if let Some((kind, list)) = trackers::mal_export(&String::from_utf8_lossy(&file)) {
+        return Ok((trackers::shelve_mal(core, kind, &list)?, Backup::default()));
+    }
     let mut backup = unpack(&file)?;
     if back {
         for kept in &mut backup.works {

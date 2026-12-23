@@ -1,0 +1,44 @@
+diff --git a/src/android/jni.rs b/src/android/jni.rs
+index e2bc9a6..5105bda 100644
+--- a/src/android/jni.rs
++++ b/src/android/jni.rs
+@@ -98,7 +98,9 @@ static BACK_DOWN_CONSUMED: AtomicBool = AtomicBool::new(false);
+ /// The Activity only acts when it sees both halves of the press, so the key-up
+ /// follows what happened to its key-down.
+ fn key_falls_through_to_activity(key_code: i32, is_down: bool, consumed_by_gpui: bool) -> bool {
+-    if key_code != super::keyboard::AKEYCODE_BACK {
++    use super::keyboard::{AKEYCODE_BACK, AKEYCODE_VOLUME_DOWN, AKEYCODE_VOLUME_MUTE, AKEYCODE_VOLUME_UP};
++    // The volume keys change the volume, unless something in the app took them.
++    if ![AKEYCODE_BACK, AKEYCODE_VOLUME_DOWN, AKEYCODE_VOLUME_MUTE, AKEYCODE_VOLUME_UP].contains(&key_code) {
+         return false;
+     }
+     if is_down {
+diff --git a/src/android/keyboard.rs b/src/android/keyboard.rs
+index 0f17a72..0b62fb1 100644
+--- a/src/android/keyboard.rs
++++ b/src/android/keyboard.rs
+@@ -298,12 +298,14 @@ pub fn android_keycode_to_key(key_code: i32) -> Option<String> {
+         // Menu key (context menu on some keyboards)
+         AKEYCODE_MENU => "menu",
+         AKEYCODE_BACK => "escape", // Map Android back button to escape
++        AKEYCODE_VOLUME_UP => "volumeup",
++        AKEYCODE_VOLUME_DOWN => "volumedown",
+ 
+         // Ignore pure modifier keys, volume, etc.
+         AKEYCODE_SHIFT_LEFT | AKEYCODE_SHIFT_RIGHT | AKEYCODE_CTRL_LEFT | AKEYCODE_CTRL_RIGHT
+         | AKEYCODE_ALT_LEFT | AKEYCODE_ALT_RIGHT | AKEYCODE_META_LEFT | AKEYCODE_META_RIGHT
+         | AKEYCODE_FUNCTION | AKEYCODE_CAPS_LOCK | AKEYCODE_NUM_LOCK | AKEYCODE_SCROLL_LOCK
+-        | AKEYCODE_VOLUME_UP | AKEYCODE_VOLUME_DOWN | AKEYCODE_VOLUME_MUTE | AKEYCODE_HOME
++        | AKEYCODE_VOLUME_MUTE | AKEYCODE_HOME
+         | AKEYCODE_SYSRQ | AKEYCODE_BREAK => return None,
+ 
+         // Unknown / unmapped
+@@ -517,8 +519,6 @@ mod tests {
+ 
+     #[test]
+     fn volume_keys_are_ignored() {
+-        assert_eq!(android_keycode_to_key(AKEYCODE_VOLUME_UP), None);
+-        assert_eq!(android_keycode_to_key(AKEYCODE_VOLUME_DOWN), None);
+         assert_eq!(android_keycode_to_key(AKEYCODE_VOLUME_MUTE), None);
+     }
+ 

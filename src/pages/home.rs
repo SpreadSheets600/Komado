@@ -677,6 +677,7 @@ fn resume_card(
         .active(|s| s.opacity(0.8))
         .hover(move |s| s.shadow(vec![ring(own.accent)]))
         .child(picture(art.as_ref(), PANEL, own.raised, window, cx))
+        .children(no_cover(work, 48., cx))
         .child(scrim(0., own.bg, 0.96).rounded(PANEL))
         .child(
             div()

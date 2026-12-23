@@ -16,6 +16,7 @@ use anyhow::Result;
 use futures::StreamExt;
 use gpui::{prelude::*, *};
 use std::{
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -32,6 +33,17 @@ const UNDO: Duration = Duration::from_secs(8);
 /// The colours and edges of subtitles, as mpv has them.
 const SUBTITLE_COLORS: [(&str, &str); 4] =
     [("", "#FFFFFF"), ("yellow", "#FFE14D"), ("blue", "#9BD8FF"), ("grey", "#C8C8C8")];
+
+/// A list with one video in it, and the headers its site asks for as VLC reads them.
+fn playlist(video: &Video, title: &str) -> String {
+    let line = |text: &str| text.replace(['\r', '\n'], " ");
+    let headers = video.headers.iter().filter_map(|(name, value)| match name.to_lowercase().as_str() {
+        "referer" => Some(format!("#EXTVLCOPT:http-referrer={}\n", line(value))),
+        "user-agent" => Some(format!("#EXTVLCOPT:http-user-agent={}\n", line(value))),
+        _ => None,
+    });
+    format!("#EXTM3U\n#EXTINF:-1,{}\n{}{}\n", line(title), headers.collect::<String>(), line(&video.url))
+}
 
 /// The end of an episode.
 enum Next {
@@ -927,6 +939,30 @@ impl Player {
             .children(group("Audio", audio))
             .children(group("Speed", speeds.collect()))
             .children(group("Picture", shapes.collect()))
+            .when(self.playing.is_some(), |el| {
+                el.child(
+                    button("elsewhere", "Open in another player", Some("external-link"), Tone::Quiet, cx)
+                        .on_click(cx.listener(|player, _, _, cx| player.open_elsewhere(cx))),
+                )
+            })
+    }
+
+    /// Hands what plays to the player the system has for it.
+    fn open_elsewhere(&mut self, cx: &mut Context<Self>) {
+        let Some(video) = &self.playing else { return };
+        let here = PathBuf::from(&video.url);
+        let path = if here.is_file() {
+            here
+        } else {
+            let title = format!("{} · {}", self.work.title, self.entry().label(self.work.kind));
+            let path = Core::get(cx).data.join("playing.m3u");
+            if let Err(error) = std::fs::write(&path, playlist(video, &title)) {
+                return say(error.to_string(), cx);
+            }
+            path
+        };
+        self.set("pause", "yes");
+        cx.open_with_system(&path);
     }
 
     fn tracks(&self, kind: &'static str, property: &'static str, off: bool, cx: &Context<Self>) -> Vec<Stateful<Div>> {
@@ -1174,5 +1210,19 @@ impl Render for Player {
                 }),
             )
             .when(self.panel && controls, |el| el.child(self.options(window, cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Video, playlist};
+    use serde_json::json;
+
+    #[test]
+    fn a_playlist_has_what_the_site_asks_for() {
+        let video = json!({ "id": "1", "url": "https://a.test/1.m3u8", "headers": { "Referer": "https://a.test/\n#x", "X": "1" } });
+        let text = playlist(&serde_json::from_value::<Video>(video).unwrap(), "One · Episode 1");
+        let lines = ["#EXTM3U", "#EXTINF:-1,One · Episode 1", "#EXTVLCOPT:http-referrer=https://a.test/ #x"];
+        assert_eq!(text, format!("{}\nhttps://a.test/1.m3u8\n", lines.join("\n")));
     }
 }
