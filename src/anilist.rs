@@ -16,7 +16,7 @@ const API: &str = "https://graphql.anilist.co";
 const HOUR: i64 = 3600;
 
 const CARD: &str = "fragment card on Media {
-    id type format status seasonYear startDate { year } episodes chapters averageScore genres
+    id type format countryOfOrigin status seasonYear startDate { year } episodes chapters averageScore genres
     title { romaji english native } synonyms
     coverImage { extraLarge color } bannerImage description(asHtml: false)
     studios(isMain: true) { nodes { name } } staff(perPage: 1, sort: RELEVANCE) { nodes { name { full } } }
@@ -77,6 +77,7 @@ struct Media {
     #[serde(rename = "type")]
     kind: Kind,
     format: Option<String>,
+    country_of_origin: Option<String>,
     status: Option<String>,
     season_year: Option<i64>,
     start_date: Option<Date>,
@@ -242,7 +243,7 @@ impl Media {
             blurb: self.description.as_deref().map(plain_text),
             credit,
             facts: [
-                self.format.as_deref().map(format_name),
+                self.format.as_deref().map(|format| format_name(format, self.country_of_origin.as_deref())),
                 year.map(|year| year.to_string()),
                 length,
                 status.map(str::to_owned),
@@ -259,8 +260,10 @@ impl Media {
     }
 }
 
-fn format_name(format: &str) -> String {
+fn format_name(format: &str, country: Option<&str>) -> String {
     match format {
+        "MANGA" if country == Some("KR") => "Manhwa".into(),
+        "MANGA" if matches!(country, Some("CN" | "TW")) => "Manhua".into(),
         "TV_SHORT" => "TV short".into(),
         "ONE_SHOT" => "One shot".into(),
         "MOVIE" => "Film".into(),

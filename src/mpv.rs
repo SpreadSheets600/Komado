@@ -188,7 +188,9 @@ struct Shared {
     /// Width and height to draw at, packed so they change together.
     size: AtomicU64,
     stop: AtomicBool,
-    redraw: Mutex<bool>,
+    /// Asked for since the last frame, and whether it is drawn even if mpv has nothing new. What comes while a
+    /// frame is being drawn waits here: forgetting it costs the next frame.
+    redraw: Mutex<Option<bool>>,
     redraw_asked: Condvar,
     changed: Box<dyn Fn() + Send + Sync>,
 }
@@ -228,7 +230,9 @@ impl Mpv {
                 ("input-vo-keyboard", "no"),
                 ("sub-auto", "no"),
                 ("audio-client-name", "Komado"),
-                ("demuxer-max-bytes", "150MiB"),
+                // Minutes of a stream, without holding hundreds of megabytes of it.
+                ("demuxer-max-bytes", "80MiB"),
+                ("demuxer-max-back-bytes", "16MiB"),
                 // Some sites name pieces of video as pictures, and downloads have keys beside them.
                 ("demuxer-lavf-o", "allowed_extensions=ALL,extension_picky=0"),
             ] {
@@ -260,7 +264,7 @@ impl Mpv {
             frame: Mutex::default(),
             size: AtomicU64::new(pack(1280, 720)),
             stop: AtomicBool::new(false),
-            redraw: Mutex::new(false),
+            redraw: Mutex::new(None),
             redraw_asked: Condvar::new(),
             changed: Box::new(changed),
         });
@@ -357,7 +361,7 @@ unsafe extern "C" fn on_update(shared: *mut c_void) {
 impl Shared {
     fn ask_redraw(&self, forced: bool) {
         let mut asked = self.redraw.lock().unwrap();
-        *asked |= forced;
+        *asked = Some(asked.unwrap_or(false) | forced);
         self.redraw_asked.notify_one();
     }
 
@@ -380,10 +384,7 @@ impl Shared {
         while !self.stop.load(Ordering::Relaxed) {
             let forced = {
                 let asked = self.redraw.lock().unwrap();
-                // Also woken now and then, in case an update came between two waits.
-                let (mut asked, _) =
-                    self.redraw_asked.wait_timeout(asked, std::time::Duration::from_millis(100)).unwrap();
-                std::mem::take(&mut *asked)
+                self.redraw_asked.wait_while(asked, |asked| asked.is_none()).unwrap().take() == Some(true)
             };
             // SAFETY: the context is only used on this thread.
             let update = unsafe { (self.api.render_update)(context) };
@@ -523,6 +524,13 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(20), "no picture: {:?}", mpv.state());
             std::thread::sleep(Duration::from_millis(30));
         }
+        let mut frames = std::collections::HashSet::new();
+        let since = Instant::now();
+        while since.elapsed() < Duration::from_secs(2) {
+            frames.extend(mpv.frame().map(|frame| frame.id));
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        assert!(frames.len() > 40, "{} of 60 frames were drawn in two seconds", frames.len());
         let state = mpv.state();
         // A generated picture has no length of its own: mpv reports what it has read so far.
         assert!(state.duration >= state.position, "{state:?}");

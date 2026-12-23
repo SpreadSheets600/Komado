@@ -94,6 +94,12 @@ impl Work {
         self.origin.as_ref().or(self.link.as_ref())
     }
 
+    /// Drawn to be scrolled through, as far as anyone says.
+    pub fn is_strip(&self) -> bool {
+        let strips = ["manhwa", "manhua", "webtoon", "webtoons", "long strip"];
+        self.facts.iter().chain(&self.genres).any(|word| strips.contains(&word.to_lowercase().as_str()))
+    }
+
     /// AniList says when a title is still running.
     pub fn has_ended(&self) -> bool {
         let running = ["Ongoing", "Upcoming", "On hiatus"];
