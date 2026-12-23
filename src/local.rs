@@ -267,35 +267,41 @@ pub fn bring(core: &Core, title: &str, files: &[PathBuf]) -> Result<usize> {
     Ok(count)
 }
 
-pub fn export(core: &Core, work: &Work, entries: &[Entry]) -> Result<String> {
+pub fn hand_out(core: &Core, name: &str, write: impl FnOnce(&Path) -> Result<()>) -> Result<String> {
     #[cfg(target_os = "android")]
     let folder = core.data.clone();
     #[cfg(not(target_os = "android"))]
     let folder = {
+        let _ = core;
         let folders = directories::UserDirs::new().context("There is no home folder to save to.")?;
         let folder = folders.download_dir().unwrap_or(folders.home_dir()).join("Komado");
         fs::create_dir_all(&folder)?;
         folder
     };
-    let mut count = 0;
+    let path = folder.join(name);
+    write(&path)?;
+    #[cfg(target_os = "android")]
+    {
+        crate::android::save_file(&path, name)?;
+        fs::remove_file(&path).ok();
+    }
+    Ok(if cfg!(target_os = "android") { "Download/Komado".into() } else { folder.display().to_string() })
+}
+
+pub fn export(core: &Core, work: &Work, entries: &[Entry]) -> Result<String> {
+    let (mut count, mut place) = (0, String::new());
     for entry in entries {
         let Some(pages) = downloads::pages(core, work, entry) else { continue };
         let name = format!("{}.cbz", downloads::file_name(&format!("{} - {}", work.title, entry.label(work.kind))));
-        let path = folder.join(&name);
         let pictures = pages.iter().enumerate().map(|(ix, page)| -> Result<(String, Vec<u8>)> {
             let kind = page.extension().unwrap_or_default().to_string_lossy().into_owned();
             Ok((format!("{:04}.{kind}", ix + 1), fs::read(page)?))
         });
-        cbz::write(&path, pictures.chain([Ok(("ComicInfo.xml".to_owned(), about(work, entry).into_bytes()))]))?;
-        #[cfg(target_os = "android")]
-        {
-            crate::android::save_file(&path, &name)?;
-            fs::remove_file(&path).ok();
-        }
+        let pieces = pictures.chain([Ok(("ComicInfo.xml".to_owned(), about(work, entry).into_bytes()))]);
+        place = hand_out(core, &name, |path| cbz::write(path, pieces))?;
         count += 1;
     }
     ensure!(count > 0, "Download it first.");
-    let place = if cfg!(target_os = "android") { "Download/Komado".into() } else { folder.display().to_string() };
     Ok(if count == 1 { format!("Saved in {place}.") } else { format!("{count} files saved in {place}.") })
 }
 

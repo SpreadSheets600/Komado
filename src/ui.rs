@@ -445,7 +445,7 @@ pub fn backdrop(work: &Work, window: &mut Window, cx: &mut App) -> Div {
 }
 
 pub fn settling(top: Pixels, narrow: bool, colors: &Palette) -> Div {
-    let squares = pixel::settle(colors.bg, if narrow { 8. } else { 12. });
+    let squares = pixel::settle(colors.bg);
     div().absolute().left_0().right_0().top(top).h(px(if narrow { 72. } else { 132. })).child(squares)
 }
 

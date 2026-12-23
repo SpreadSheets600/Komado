@@ -14,7 +14,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub struct Store(Mutex<Connection>);
+pub struct Store(Mutex<Connection>, Mutex<HashMap<String, Installed>>);
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
@@ -167,7 +167,7 @@ impl Store {
                 ))?;
             }
         }
-        Ok(Self(Mutex::new(connection)))
+        Ok(Self(Mutex::new(connection), Mutex::default()))
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
@@ -666,7 +666,16 @@ impl Store {
 
     pub fn extension(&self, pkg: &str) -> Result<Installed> {
         let found = self.extensions()?.into_iter().find(|e| e.package.pkg == pkg);
+        let found = found.or_else(|| self.1.lock().unwrap().get(pkg).cloned());
         found.with_context(|| format!("The extension {pkg} is not installed."))
+    }
+
+    pub fn set_guest(&self, pkg: &str, extension: Option<Installed>) {
+        let mut guests = self.1.lock().unwrap();
+        match extension {
+            Some(extension) => guests.insert(pkg.to_owned(), extension),
+            None => guests.remove(pkg),
+        };
     }
 
     pub fn save_extension(&self, extension: &Installed) -> Result<()> {

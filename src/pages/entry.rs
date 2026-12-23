@@ -308,7 +308,7 @@ impl Editor {
             .overflow_hidden()
             .child(div().absolute().inset_0().child(backdrop(&self.work, window, cx)).opacity(0.7))
             .child(scrim(0., ground, 1.))
-            .child(div().absolute().left_0().right_0().bottom_0().h(px(56.)).child(pixel::dissolve(ground, 8.)))
+            .child(div().absolute().left_0().right_0().bottom_0().h(px(56.)).child(pixel::dissolve(ground)))
             .child(
                 div()
                     .absolute()

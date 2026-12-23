@@ -428,15 +428,7 @@ impl Home {
             .child(over)
             .child(scrim(0., colors.bg, 0.95).top(relative(if narrow { 0.3 } else { 0.2 })))
             .when(narrow, |el| el.child(scrim(180., colors.bg, 0.6).bottom(relative(0.75))))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(height * 0.24)
-                    .child(pixel::dissolve(colors.bg, if narrow { 8. } else { 12. })),
-            )
+            .child(div().absolute().left_0().right_0().bottom_0().h(height * 0.24).child(pixel::dissolve(colors.bg)))
             .child(
                 div()
                     .absolute()

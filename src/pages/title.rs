@@ -1049,7 +1049,7 @@ impl TitlePage {
                             .right_0()
                             .bottom_0()
                             .h(height * 0.3)
-                            .child(pixel::dissolve(colors.bg, if narrow { 8. } else { 12. })),
+                            .child(pixel::dissolve(colors.bg)),
                     ),
             )
             .child(settling(height, narrow, &colors))

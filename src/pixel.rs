@@ -1,10 +1,16 @@
-use crate::waves::ORDER;
+use crate::waves::{ORDER, cell};
 use gpui::{prelude::*, *};
-use std::time::Duration;
+use std::{
+    collections::BTreeMap,
+    f32::consts::TAU,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 pub const STEP: f32 = 3.;
 pub const LARGE: f32 = 4.;
 const FRAME: Pixels = px(2.);
+const ACROSS: usize = 96;
 
 pub fn chance(x: usize, y: usize) -> f32 {
     let mut n = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
@@ -92,33 +98,66 @@ pub fn leaning(color: Hsla, outline: Option<Hsla>, slant: f32) -> impl IntoEleme
     })
 }
 
-pub fn dissolve(color: Hsla, cell: f32) -> impl IntoElement {
-    crumble(color, cell, |down| down.powf(1.6))
+pub fn dissolve(color: Hsla) -> impl IntoElement {
+    dithered(color, true)
 }
 
-pub fn settle(color: Hsla, cell: f32) -> impl IntoElement {
-    crumble(color, cell, |down| (1. - down).powf(0.8))
+pub fn settle(color: Hsla) -> impl IntoElement {
+    dithered(color, false)
 }
 
-fn crumble(color: Hsla, cell: f32, share: fn(f32) -> f32) -> impl IntoElement {
-    painted(move |bounds, window| {
-        let rows = (f32::from(bounds.size.height) / cell).ceil() as usize;
-        let columns = (f32::from(bounds.size.width) / cell).ceil() as usize;
-        for row in 0..rows {
-            let share = share((row + 1) as f32 / rows as f32);
-            let mut from = None;
-            for column in 0..=columns {
-                let on = column < columns && chance(column, row) < share;
-                if on {
-                    from.get_or_insert(column);
-                } else if let Some(start) = from.take() {
-                    let wide = (column - start) as f32 * cell;
-                    let part = square(bounds.origin, start as f32 * cell, row as f32 * cell, wide, cell);
-                    window.paint_quad(fill(part.intersect(&bounds), color));
+fn dithered(color: Hsla, falls: bool) -> impl IntoElement {
+    let paint = move |bounds: Bounds<Pixels>, _: (), window: &mut Window, cx: &mut App| {
+        let cell = cell(window.scale_factor());
+        let rows = (f32::from(bounds.size.height) / cell).ceil().max(1.) as usize;
+        let rows = rows.next_multiple_of(16);
+        let tile = size(px(ACROSS as f32 * cell), px(rows as f32 * cell));
+        let top = if falls { bounds.bottom() - tile.height } else { bounds.top() };
+        let (name, drawing) = drawing(falls, rows);
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            for ix in 0..(bounds.size.width / tile.width).ceil() as usize {
+                let part = Bounds::new(point(bounds.left() + tile.width * ix as f32, top), tile);
+                let drawn = window.paint_svg(
+                    part,
+                    name.clone(),
+                    Some(drawing.as_bytes()),
+                    TransformationMatrix::unit(),
+                    color,
+                    cx,
+                );
+                if let Err(error) = drawn {
+                    log::error!("drawing the edge of a picture: {error}");
                 }
             }
+        });
+    };
+    canvas(|_, _, _| {}, paint).absolute().inset_0().size_full()
+}
+
+fn drawing(falls: bool, rows: usize) -> (SharedString, Arc<str>) {
+    static DRAWN: Mutex<BTreeMap<(bool, usize), Arc<str>>> = Mutex::new(BTreeMap::new());
+    let name = format!("dither-{falls}-{rows}").into();
+    let mut drawn = DRAWN.lock().unwrap();
+    (name, drawn.entry((falls, rows)).or_insert_with(|| dots(falls, rows).into()).clone())
+}
+
+fn dots(falls: bool, rows: usize) -> String {
+    let mut path = String::new();
+    for row in 0..rows {
+        let down = if falls { row + 1 } else { rows - row } as f32 / rows as f32;
+        let on = |column: usize| {
+            let across = column as f32 / ACROSS as f32 * TAU;
+            let waves = (across + down * 5.).sin() * 0.5 + (across * 2. - down * 7.).sin() * 0.5;
+            down.powf(1.3) + waves * down * (1. - down) * 0.7 > ORDER[row % 8][column % 8]
+        };
+        for column in (0..ACROSS).filter(|column| on(*column)) {
+            path += &format!("M{column} {row}h1v1h-1z");
         }
-    })
+    }
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{ACROSS}\" height=\"{rows}\" \
+         shape-rendering=\"crispEdges\"><path d=\"{path}\"/></svg>"
+    )
 }
 
 pub fn dawn(color: Hsla, cell: f32) -> impl IntoElement {
@@ -160,7 +199,7 @@ pub fn waiting(color: Hsla) -> impl IntoElement {
                 let cell = (width / 7.).clamp(10., 40.);
                 for row in 0..(f32::from(bounds.size.height) / cell).ceil() as usize {
                     for column in 0..(width / cell).ceil() as usize {
-                        let light = ((t + chance(column, row)) * std::f32::consts::TAU).sin();
+                        let light = ((t + chance(column, row)) * TAU).sin();
                         if light > 0.2 {
                             let part = square(bounds.origin, column as f32 * cell, row as f32 * cell, cell, cell);
                             window.paint_quad(fill(part.intersect(&bounds), color.opacity(light * 0.07)));
