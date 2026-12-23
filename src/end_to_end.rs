@@ -6,7 +6,7 @@
 
 use crate::art::{ArtKey, Fit, Origin, load};
 use crate::core::Core;
-use crate::extensions::{Installed, Item, Items, Package, entries, find, install, sources, uninstall};
+use crate::extensions::{Installed, Item, Items, Package, entries, find, from_any, install, sources, uninstall};
 use crate::model::{Entry, Kind, Progress, Work};
 use crate::video::Stream;
 use futures::executor::block_on;
@@ -112,6 +112,7 @@ fn extensions_give_pages_and_video() {
         let cover = load(core.clone(), ArtKey::cover(&work, Fit::Thumb).unwrap()).await.unwrap();
         assert_eq!((cover.width, cover.height), (300, 430));
         let link = work.link.unwrap();
+        let first = link.clone();
         let extension = core.store.extension(&link.pkg).unwrap();
         let params = json!({ "url": chapter.url, "name": chapter.name });
         let pages: Vec<Value> = core.host.source(&extension, &link.source, "pages", params).await.unwrap();
@@ -130,6 +131,19 @@ fn extensions_give_pages_and_video() {
         assert!(video.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("referer")), "{:?}", video.headers);
 
         let (extension, work, chapter) = through_script(&core, Kind::Manga, "Fixture One").await;
+        // Gone from the first source, it is read from the second.
+        core.store.save_link(&work.key, work.link.as_ref().unwrap()).unwrap();
+        let elsewhere = Work { link: Some(first), ..work.clone() };
+        let gone = Entry { url: "/chapter/gone".into(), ..chapter.clone() };
+        let ask = async |work: &Work, entry: &Entry| {
+            let link = work.link.as_ref().unwrap();
+            let extension = core.store.extension(&link.pkg)?;
+            let params = json!({ "url": entry.url, "name": entry.name });
+            let pages: Vec<Value> = core.host.source(&extension, &link.source, "pages", params).await?;
+            anyhow::Ok((link.pkg.clone(), pages.len()))
+        };
+        let found = from_any(&core, &elsewhere, &gone, ask).await.unwrap();
+        assert_eq!(found, (extension.package.pkg.clone(), 8));
         let source = work.link.unwrap().source;
         let params = json!({ "url": chapter.url, "name": chapter.name });
         let pages: Vec<Value> = core.host.source(&extension, &source, "pages", params).await.unwrap();

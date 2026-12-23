@@ -2,6 +2,7 @@
 
 use crate::app::{Back, Route, back, swap};
 use crate::core::Core;
+use crate::extensions::from_any;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::mpv::{Mpv, State, Track};
 use crate::theme::palette;
@@ -123,9 +124,12 @@ impl Player {
     fn open(&mut self, cx: &mut Context<Self>) {
         let (core, work, entry) = (Core::get(cx), self.work.clone(), self.entry().clone());
         self.fetch(cx, async move {
-            let stream = Stream::open(core, &work, &entry).await?;
-            let (hoster, videos) = stream.first().await?;
-            Ok((stream, hoster, videos))
+            let ask = async |work: &Work, entry: &Entry| {
+                let stream = Stream::open(core.clone(), work, entry).await?;
+                let (hoster, videos) = stream.first().await?;
+                anyhow::Ok((stream, hoster, videos))
+            };
+            from_any(&core, &work, &entry, ask).await
         });
     }
 

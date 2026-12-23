@@ -1,10 +1,11 @@
 use crate::app::{Route, back, swap};
 use crate::art::{self, Art, ArtKey, Fit, Origin};
 use crate::core::Core;
+use crate::extensions::from_any;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::theme::palette;
 use crate::ui::*;
-use anyhow::Result;
+use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -80,7 +81,8 @@ impl Reader {
         let core = Core::get(cx);
         let (work, entry) = (self.work.clone(), self.entry().clone());
         cx.spawn(async move |this, cx| {
-            let found = fetch_pages(&core, &work, &entry).await;
+            let ask = async |work: &Work, entry: &Entry| fetch_pages(&core, work, entry).await;
+            let found = from_any(&core, &work, &entry, ask).await;
             this.update(cx, |reader, cx| {
                 reader.loading = false;
                 match found {
@@ -95,10 +97,6 @@ impl Reader {
     }
 
     fn show(&mut self, pages: Vec<ArtKey>, cx: &mut Context<Self>) {
-        if pages.is_empty() {
-            self.error = Some("This chapter has no pages.".into());
-            return;
-        }
         let progress = Core::get(cx).store.progress(&self.work.key).unwrap_or_default();
         let left = progress.get(&self.entry().key()).filter(|p| !p.done).map_or(0, |p| p.position as usize);
         self.pages = pages;
@@ -432,6 +430,7 @@ async fn fetch_pages(core: &Core, work: &Work, entry: &Entry) -> Result<Vec<ArtK
     let extension = core.store.extension(&link.pkg)?;
     let params = json!({ "url": entry.url, "name": entry.name });
     let pages: Vec<Value> = core.host.source(&extension, &link.source, "pages", params).await?;
+    ensure!(!pages.is_empty(), "This chapter has no pages.");
     let (pkg, source) = (SharedString::from(link.pkg.clone()), SharedString::from(link.source.clone()));
     let origin = |page| Origin::Source { pkg: pkg.clone(), source: source.clone(), page, cover: false };
     Ok(pages.into_iter().map(|page| ArtKey { origin: origin(page), fit: Fit::Page }).collect())

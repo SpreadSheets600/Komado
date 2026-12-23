@@ -50,6 +50,12 @@ pub struct Link {
     pub seasons: bool,
 }
 
+impl Link {
+    pub fn same_source(&self, other: &Link) -> bool {
+        (&self.pkg, &self.source) == (&other.pkg, &other.source)
+    }
+}
+
 /// A series, from AniList or straight from a source.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Work {

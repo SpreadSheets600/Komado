@@ -16,6 +16,8 @@ its own colour.
 - Uses the extensions people already have: Mihon's for manga, Aniyomi's for anime and Mangayomi's
   JavaScript ones for both. Not those written in Dart, nor scripts that need Mangayomi's own web view
   or video extractors.
+- Remembers every source a title is in: switch between them on its page, and when one is down the
+  next one that has the chapter or episode is used.
 - Works with a keyboard, a mouse or a thumb, from 360 pixels wide.
 
 **Komado comes without sources and names none.** Open *Extensions*, paste the link of a repository
