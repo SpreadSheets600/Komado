@@ -22,8 +22,8 @@ pub const RADIUS: Pixels = px(12.);
 pub const PANEL: Pixels = px(20.);
 /// Buttons and fields beside each other are all as high, and as high as a finger needs.
 pub const CONTROL: Pixels = px(44.);
-/// Lines get hard to follow beyond this.
-pub const COLUMN: Pixels = px(860.);
+/// Lines get hard to follow beyond this. It fills a page of a 1440 px window.
+pub const COLUMN: Pixels = px(1140.);
 /// The navigation beside the page in wide windows, and what is left of it when it is folded.
 pub const SIDEBAR: Pixels = px(228.);
 pub const RAIL: Pixels = px(66.);
@@ -45,6 +45,11 @@ pub fn compact(window: &Window) -> bool {
 pub fn page_width(window: &Window) -> Pixels {
     let sidebar = if FOLDED.load(Ordering::Relaxed) { RAIL } else { SIDEBAR };
     window.viewport_size().width - if compact(window) { px(0.) } else { sidebar }
+}
+
+/// Whether there is room for two of what a phone shows one of.
+pub fn two_abreast(window: &Window) -> bool {
+    page_width(window) >= px(960.)
 }
 
 /// Whether the window asks for our title bar whatever the system does.
@@ -407,6 +412,7 @@ pub fn series_title(title: &str, sizes: [f32; 3], cx: &App) -> Div {
         _ => sizes[2],
     };
     div()
+        .max_w(px(820.))
         .font_family(DISPLAY)
         .text_size(px(size))
         .line_height(relative(1.14))

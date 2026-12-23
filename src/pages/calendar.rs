@@ -177,12 +177,20 @@ impl Calendar {
         }
         let (left, right) = gutters(window);
         let shown = self.shown();
-        let row = match shown.get(ix - 1) {
-            Some(airing) => {
-                let first = ix == 1 || shown[ix - 2].at != airing.at;
-                self.airing(ix, airing.clone(), first, window, cx)
-            }
-            None => self.bottom(shown.is_empty(), cx).pb(safe_bottom(window)),
+        let abreast = if two_abreast(window) { 2 } else { 1 };
+        let from = (ix - 1) * abreast;
+        let row = if from < shown.len() {
+            let cells = (from..from + abreast).map(|ix| {
+                let cell = shown.get(ix).map(|airing| {
+                    // Side by side, each line of them says when it is.
+                    let first = ix == 0 || ix == from && abreast > 1 || shown[ix - 1].at != airing.at;
+                    self.airing(ix, airing.clone(), first, window, cx)
+                });
+                div().flex_1().min_w_0().children(cell)
+            });
+            div().flex().gap(px(24.)).children(cells.collect::<Vec<_>>())
+        } else {
+            self.bottom(shown.is_empty(), cx).pb(safe_bottom(window))
         };
         div().w_full().pl(left).pr(right).child(row.max_w(COLUMN)).into_any_element()
     }
@@ -274,9 +282,9 @@ fn weekday(at: i64) -> &'static str {
 }
 
 impl Render for Calendar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The top, the episodes, and the end.
-        let rows = 2 + self.shown().len();
+        let rows = 2 + self.shown().len().div_ceil(if two_abreast(window) { 2 } else { 1 });
         if rows != self.list.item_count() {
             self.list.splice(0..self.list.item_count(), rows);
         }
