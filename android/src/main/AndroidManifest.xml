@@ -45,6 +45,11 @@
             android:screenOrientation="sensorLandscape"
             android:supportsPictureInPicture="true" />
 
+        <activity
+            android:name="io.github.spreadsheets600.komado.CheckActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode"
+            android:exported="false" />
+
         <service
             android:name="io.github.spreadsheets600.komado.DownloadService"
             android:exported="false"

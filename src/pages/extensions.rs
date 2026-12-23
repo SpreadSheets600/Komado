@@ -3,7 +3,7 @@ use crate::core::Core;
 use crate::extensions::{self, Installed, Package, Repo};
 use crate::input::{FieldEvent, TextField};
 use crate::model::Kind;
-use crate::pages::browse::field;
+use crate::pages::{browse::field, source::extension_settings};
 use crate::theme::palette;
 use crate::ui::*;
 use gpui::{prelude::*, *};
@@ -316,6 +316,15 @@ impl Extensions {
                 button(SharedString::from(format!("update-{pkg}")), "Update", None, Tone::Primary, cx)
                     .on_click(cx.listener(move |page, _, _, cx| page.install(newer.clone(), cx)))
             }))
+            .child({
+                let own = extension.clone();
+                let label = format!("Settings of {name}");
+                icon_button(SharedString::from(format!("settings-{pkg}")), "settings", label, cx).on_click(
+                    move |event: &ClickEvent, window, cx| {
+                        extension_settings(own.clone(), event.position(), window, cx);
+                    },
+                )
+            })
             .child(
                 icon_button(SharedString::from(format!("remove-{pkg}")), "trash-2", format!("Remove {name}"), cx)
                     .on_click(cx.listener(move |page, _, _, cx| page.uninstall(extension.clone(), cx))),

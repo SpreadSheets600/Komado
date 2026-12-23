@@ -11,6 +11,7 @@ use crate::pages::{
     browse::field,
     home::{save_button, works},
     library::lists_menu,
+    source::check_button,
     tracking::tracking_menu,
 };
 use crate::store::now;
@@ -1019,7 +1020,12 @@ impl TitlePage {
                 notice("search", "Not in your sources", "Choose a source above to look for it by another name.", cx),
                 None,
             ),
-            Stage::Failed(error) => (notice("triangle-alert", "That did not load", error.clone(), cx), Some(again(cx))),
+            Stage::Failed(error) => {
+                let error = error.clone();
+                let pass = check_button(&error, cx, |page, cx| page.connect(cx));
+                let both = div().flex().flex_wrap().gap(px(10.)).children(pass).child(again(cx));
+                return Some(notice("triangle-alert", "That did not load", error, cx).child(both).into_any_element());
+            }
         };
         Some(note.children(action).into_any_element())
     }

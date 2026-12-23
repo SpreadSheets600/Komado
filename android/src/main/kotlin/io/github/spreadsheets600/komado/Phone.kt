@@ -42,6 +42,11 @@ object Phone {
                     save(context, file, it.getString("name"), Environment.DIRECTORY_DOWNLOADS)
                     file.delete()
                 }
+                "check" -> JSONObject(message).let {
+                    val check = Intent(context, CheckActivity::class.java)
+                    check.putExtra("url", it.getString("url")).putExtra("agent", it.getString("agent"))
+                    context.startActivity(check)
+                }
                 "downloading" -> DownloadService.tell(context, message)
             }
         }

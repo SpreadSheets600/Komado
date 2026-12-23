@@ -279,6 +279,11 @@ pub fn save_picture(path: &std::path::Path, name: &str) -> Result<()> {
     tell(PHONE, "save", &json!({ "path": path, "name": name }).to_string())
 }
 
+/// Shows a site until its check is passed.
+pub fn pass(check: &crate::host::Check) -> Result<()> {
+    tell(PHONE, "check", &json!({ "url": check.url, "agent": check.agent }).to_string())
+}
+
 /// Moves a file to where downloads go.
 pub fn save_file(path: &std::path::Path, name: &str) -> Result<()> {
     tell(PHONE, "keep", &json!({ "path": path, "name": name }).to_string())

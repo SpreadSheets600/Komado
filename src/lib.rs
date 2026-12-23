@@ -5,6 +5,8 @@ mod app;
 mod art;
 mod assets;
 mod backup;
+#[cfg(not(target_os = "android"))]
+mod browser;
 mod core;
 mod downloads;
 #[cfg(all(test, not(target_os = "android")))]

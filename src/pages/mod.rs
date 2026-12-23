@@ -9,6 +9,7 @@ pub mod library;
 pub mod player;
 pub mod reader;
 pub mod settings;
+pub mod source;
 pub mod title;
 pub mod tracking;
 

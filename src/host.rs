@@ -16,9 +16,25 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
+use url::Url;
 
 pub const USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36";
+
+/// A site that wants to see a browser before it answers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Check {
+    pub url: String,
+    /// The browser the extension says it is.
+    pub agent: String,
+}
+
+impl Check {
+    fn text(&self) -> String {
+        let site = Url::parse(&self.url).ok().and_then(|url| url.host_str().map(str::to_owned));
+        format!("{} checks that its visitors use a browser.", site.unwrap_or_else(|| self.url.clone()))
+    }
+}
 
 #[derive(Clone)]
 pub struct Host(Arc<Inner>);
@@ -28,11 +44,18 @@ struct Inner {
     waiting: Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>,
     next: AtomicU64,
     link: Mutex<Option<Link>>,
+    checks: Mutex<Vec<Check>>,
 }
 
 impl Host {
     pub fn new(root: PathBuf) -> Self {
-        Self(Arc::new(Inner { root, waiting: Mutex::default(), next: AtomicU64::new(1), link: Mutex::new(None) }))
+        Self(Arc::new(Inner {
+            root,
+            waiting: Mutex::default(),
+            next: AtomicU64::new(1),
+            link: Mutex::new(None),
+            checks: Mutex::default(),
+        }))
     }
 
     pub async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
@@ -48,6 +71,11 @@ impl Host {
         }
         let result = rx.await.context("The extension host stopped.")??;
         serde_json::from_value(result).context("The extension host sent an answer Komado could not read.")
+    }
+
+    /// The check an error is about, if it is about one.
+    pub fn check_in(&self, error: &str) -> Option<Check> {
+        self.0.checks.lock().unwrap().iter().find(|check| error.contains(&check.text())).cloned()
     }
 
     /// A call to one source of an installed extension.
@@ -84,7 +112,7 @@ impl Inner {
     fn receive(&self, line: &str) -> Option<String> {
         let mut message: Value = serde_json::from_str(line).ok()?;
         if let Some(ask) = message.get("ask") {
-            // The host asks for a browser to pass a site's human check, which Komado has none of.
+            // The host asks for a browser of the app's own. Komado leaves it to the person instead.
             return Some(json!({ "id": 0, "method": "answer", "params": { "ask": ask, "result": null } }).to_string());
         }
         let waiting = self.waiting.lock().unwrap().remove(&message.get("id")?.as_u64()?)?;
@@ -92,7 +120,15 @@ impl Inner {
             Some(error) => {
                 let text = error["message"].as_str().unwrap_or("The extension failed.").replace("SCANCORE", "Komado");
                 Err(match error["verifyUrl"].as_str() {
-                    Some(url) => anyhow!("This site wants a browser check that Komado cannot pass: {url}"),
+                    Some(url) => {
+                        let agent = error["verifyAgent"].as_str().unwrap_or(USER_AGENT);
+                        let check = Check { url: url.into(), agent: agent.into() };
+                        let text = check.text();
+                        let mut checks = self.checks.lock().unwrap();
+                        checks.retain(|known| known.text() != text);
+                        checks.push(check);
+                        anyhow!(text)
+                    }
                     None => anyhow!(text),
                 })
             }
@@ -304,5 +340,12 @@ mod tests {
         let answer = host.0.receive(r#"{"ask":4,"method":"solveBrowserCheck","params":{}}"#).unwrap();
         assert_eq!(serde_json::from_str::<Value>(&answer).unwrap()["params"]["ask"], 4);
         assert_eq!(host.0.receive("not json"), None);
+
+        let mut third = ask(3);
+        let error = json!({ "message": "", "verifyUrl": "https://a.test/", "verifyAgent": "B" });
+        host.0.receive(&json!({ "id": 3, "error": error }).to_string());
+        let said = third.try_recv().unwrap().unwrap().unwrap_err().to_string();
+        assert_eq!(host.check_in(&format!("Oh. {said}")).unwrap().agent, "B");
+        assert_eq!(host.check_in("Something else"), None);
     }
 }

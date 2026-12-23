@@ -47,11 +47,17 @@ pub struct Installed {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Source {
     pub id: String,
     pub name: String,
     #[serde(default)]
     pub lang: String,
+    /// Whether it has a list of what is new. Unknown for extensions from before Komado asked.
+    #[serde(default)]
+    pub supports_latest: Option<bool>,
+    #[serde(default)]
+    pub base_url: Option<String>,
 }
 
 /// A row in a source's catalogue.

@@ -4,13 +4,26 @@ use crate::core::Core;
 use crate::extensions::{Installed, Items, Source, sources};
 use crate::input::{FieldEvent, TextField};
 use crate::model::{Kind, Work};
-use crate::pages::home::work_card;
+use crate::overlay::say;
+use crate::pages::{
+    home::work_card,
+    source::{Filters, check_button, filters_menu, source_settings},
+};
 use crate::theme::palette;
 use crate::ui::*;
 use anyhow::Result;
 use gpui::{prelude::*, *};
-use serde_json::json;
-use std::time::Duration;
+use serde_json::{Value, json};
+use std::{rc::Rc, time::Duration};
+
+/// What a source shows while nothing is searched for.
+#[derive(Clone, Default)]
+enum Show {
+    #[default]
+    Popular,
+    Latest,
+    Filtered(Filters),
+}
 
 pub struct Browse {
     field: Entity<TextField>,
@@ -20,6 +33,7 @@ pub struct Browse {
     sources: Vec<(Installed, Source)>,
     /// The source being browsed, or AniList.
     source: Option<(Installed, Source)>,
+    show: Show,
     found: Vec<Work>,
     page: usize,
     more: bool,
@@ -44,6 +58,7 @@ impl Browse {
             listing: first_listing(Kind::Anime),
             sources: Vec::new(),
             source: None,
+            show: Show::Popular,
             found: Vec::new(),
             page: 0,
             more: false,
@@ -89,7 +104,69 @@ impl Browse {
 
     fn show_source(&mut self, source: Option<(Installed, Source)>, cx: &mut Context<Self>) {
         self.source = source;
+        self.show = Show::Popular;
         self.start(Duration::ZERO, cx);
+    }
+
+    fn change(&mut self, show: Show, cx: &mut Context<Self>) {
+        self.show = show;
+        self.start(Duration::ZERO, cx);
+    }
+
+    /// Asks the source for its filters, unless some are chosen already.
+    fn choose_filters(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((extension, source)) = self.source.clone() else { return };
+        let this = cx.weak_entity();
+        let open = move |filters: Filters, window: &mut Window, cx: &mut App| {
+            let own = filters.clone();
+            let show = Rc::new(move |cx: &mut App| {
+                this.update(cx, |browse, cx| browse.change(Show::Filtered(own.clone()), cx)).ok();
+            });
+            filters_menu(filters, show, at, window, cx);
+        };
+        if let Show::Filtered(filters) = &self.show {
+            return open(filters.clone(), window, cx);
+        }
+        let core = Core::get(cx);
+        cx.spawn_in(window, async move |_, cx| {
+            let found: Result<Vec<Value>> = core.host.source(&extension, &source.id, "filters", json!({})).await;
+            cx.update(|window, cx| match found {
+                Ok(filters) if filters.is_empty() => say(format!("{} has no filters.", source.name), cx),
+                Ok(filters) => open(Filters::new(filters), window, cx),
+                Err(error) => say(error.to_string(), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// What the source in use offers besides a search.
+    fn offers(&self, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let colors = palette(cx);
+        let Some((extension, source)) = self.source.clone() else { return Vec::new() };
+        let popular = chip("popular", "Popular", matches!(self.show, Show::Popular), cx)
+            .on_click(cx.listener(|browse, _, _, cx| browse.change(Show::Popular, cx)));
+        let latest = (source.supports_latest != Some(false)).then(|| {
+            chip("latest", "Newest", matches!(self.show, Show::Latest), cx)
+                .on_click(cx.listener(|browse, _, _, cx| browse.change(Show::Latest, cx)))
+        });
+        let filtered = matches!(self.show, Show::Filtered(_));
+        let color = if filtered { colors.on_accent } else { colors.muted };
+        let filters = chip("filters", "Filters", filtered, cx).child(icon("list-filter", 15., color)).on_click(
+            cx.listener(|browse, event: &ClickEvent, window, cx| browse.choose_filters(event.position(), window, cx)),
+        );
+        let settings = chip("source-settings", "Settings", false, cx)
+            .child(icon("settings", 15., colors.muted))
+            .on_click(move |event: &ClickEvent, window, cx| {
+                source_settings(extension.clone(), source.clone(), event.position(), window, cx)
+            });
+        let site = self.source.as_ref().and_then(|(_, source)| source.base_url.clone()).filter(|url| !url.is_empty());
+        let site = site.map(|url| {
+            chip("site", "Its site", false, cx)
+                .child(icon("external-link", 15., colors.muted))
+                .on_click(move |_, _, cx| cx.open_url(&url))
+        });
+        [Some(popular), latest, Some(filters), Some(settings), site].into_iter().flatten().collect()
     }
 
     /// A new search. The one before is dropped with its task.
@@ -112,7 +189,7 @@ impl Browse {
     fn load(&mut self, cx: &mut Context<Self>) {
         let page = self.page + 1;
         let text = self.field.read(cx).text().trim().to_owned();
-        let request = find(Core::get(cx), self.listing, self.source.clone(), text, page);
+        let request = find(Core::get(cx), self.listing, self.source.clone(), self.show.clone(), text, page);
         self.loading = true;
         self.error = None;
         self.search = cx.spawn(async move |this, cx| {
@@ -224,6 +301,7 @@ impl Browse {
                     .child(kinds),
             )
             .when(count > 0, |el| el.child(row("sources").child(from_anilist).children(from_sources)))
+            .when(self.source.is_some(), |el| el.child(row("offers").children(self.offers(cx))))
             .when(self.source.is_none() && !searching, |el| el.child(row("listings").children(listed)))
     }
 
@@ -237,8 +315,10 @@ impl Browse {
         if let Some(error) = &self.error {
             let retry = button("retry", "Try again", Some("refresh-cw"), Tone::Quiet, cx)
                 .on_click(cx.listener(|browse, _, _, cx| browse.load(cx)));
-            page.child(notice("triangle-alert", "That did not load", error.clone(), cx))
-                .child(div().flex().child(retry))
+            let error = error.clone();
+            let pass = check_button(&error, cx, |browse: &mut Self, cx| browse.load(cx));
+            page.child(notice("triangle-alert", "That did not load", error, cx))
+                .child(div().flex().flex_wrap().gap(px(10.)).children(pass).child(retry))
         } else if self.loading {
             page.child(loading("browse-loading", cx))
         } else if self.found.is_empty() {
@@ -277,6 +357,7 @@ async fn find(
     core: Core,
     listing: &'static Listing,
     source: Option<(Installed, Source)>,
+    show: Show,
     text: String,
     page: usize,
 ) -> Result<(Vec<Work>, bool)> {
@@ -290,8 +371,16 @@ async fn find(
         })
         .await;
     };
-    let method = if text.is_empty() { "popular" } else { "search" };
-    let params = json!({ "query": text, "page": page });
+    let mut params = json!({ "query": text, "page": page });
+    let method = match show {
+        Show::Filtered(filters) => {
+            params["filters"] = filters.states();
+            "search"
+        }
+        _ if !text.is_empty() => "search",
+        Show::Popular => "popular",
+        Show::Latest => "latest",
+    };
     let found: Items = core.host.source(&extension, &source.id, method, params).await?;
     let works = found.items.iter().map(|item| extension.work(&source, item)).collect();
     Ok((works, found.has_next_page))
