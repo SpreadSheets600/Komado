@@ -68,6 +68,6 @@ where.
 ## Licence
 
 GPL-3.0-or-later, because the extension host in [`host/`](host/README.md) comes from SCANCORE.
-Fonts: Dela Gothic One and DM Sans (OFL). The cat at the keyboard is drawn by
+Fonts: Dela Gothic One, Bricolage Grotesque and Rampart One (OFL), with their line heights evened out. The cat at the keyboard is drawn by
 [`assets/mascot/draw.py`](assets/mascot/draw.py). Icons: Lucide (ISC). `vendor/gpui-mobile` has its
 own licences.

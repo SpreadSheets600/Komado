@@ -141,10 +141,11 @@ impl AssetSource for Assets {
 
 pub fn fonts() -> Vec<Cow<'static, [u8]>> {
     vec![
-        Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-Regular.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-Medium.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-SemiBold.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/DMSans-Bold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-Regular.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-SemiBold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-Bold.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/DelaGothicOne-Subset.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/RampartOne-Digits.ttf")),
     ]
 }

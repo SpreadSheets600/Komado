@@ -8,7 +8,7 @@ use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::mpv::{Mpv, State, Track};
 use crate::pages::stay_awake;
-use crate::theme::palette;
+use crate::theme::{DISPLAY, palette};
 use crate::ui::*;
 use crate::video::{self, Chapter, Stream, Video, clock, is_finished, preferred};
 use anyhow::Result;
@@ -421,12 +421,20 @@ impl Player {
         cx: &mut Context<Self>,
         on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
-        icon_button(id, name, label, cx).on_click(cx.listener(move |player, event: &ClickEvent, window, cx| {
+        icon_button(id, name, label, cx).on_click(Self::then_keys(cx, on_click))
+    }
+
+    /// What a click does, and then hands the keyboard back to the player.
+    fn then_keys(
+        cx: &Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |player, event: &ClickEvent, window, cx| {
             on_click(player, window, cx);
             if !event.is_keyboard() {
                 window.focus(&player.focus, cx);
             }
-        }))
+        })
     }
 
     fn top(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -453,13 +461,7 @@ impl Player {
                     .flex()
                     .flex_col()
                     .min_w_0()
-                    .child(
-                        div()
-                            .text_size(px(17.))
-                            .font_weight(FontWeight::BOLD)
-                            .truncate()
-                            .child(self.work.title.clone()),
-                    )
+                    .child(div().font_family(DISPLAY).text_size(px(18.)).truncate().child(self.work.title.clone()))
                     .child(
                         div()
                             .text_size(px(13.))
@@ -486,60 +488,110 @@ impl Player {
         let (pause, pause_label) = if self.state.paused { ("play", "Play") } else { ("pause", "Pause") };
         let speaker = if self.muted || self.volume == 0. { "volume-x" } else { "volume-2" };
         let beside = |forward| neighbour(&self.entries, self.ix, forward).is_some();
+        let time = |text: String| {
+            div().flex_none().min_w(px(44.)).text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(text)
+        };
+        let play = pressable(div().id("pause"), pause_label, cx)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(56.))
+            .rounded_full()
+            .bg(colors.accent)
+            .hover(|s| s.bg(colors.accent.blend(colors.text.opacity(0.1))))
+            .active(|s| s.opacity(0.7))
+            .child(icon(pause, 22., colors.on_accent))
+            .on_click(Self::then_keys(cx, |player, _, cx| player.toggle_pause(cx)));
+        let previous = self.control("previous", "skip-back", "Previous episode", cx, |player, window, cx| {
+            player.open_beside(false, window, cx)
+        });
+        let next = self.control("next", "skip-forward", "Next episode", cx, |player, window, cx| {
+            player.open_beside(true, window, cx)
+        });
+        // Kept in its place where there is no such episode, so that nothing moves between them.
+        let or_gap = |there: bool, button: Stateful<Div>| {
+            if there { button.into_any_element() } else { div().size(px(44.)).into_any_element() }
+        };
         div()
             .absolute()
             .bottom_0()
             .left_0()
             .right_0()
-            .pt(px(70.))
+            .pt(px(80.))
             .pb(px(16.))
-            .px(px(if narrow { 12. } else { 30. }))
+            .px(px(if narrow { 12. } else { 32. }))
             .bg(linear_gradient(
                 0.,
-                linear_color_stop(black().opacity(0.85), 0.),
+                linear_color_stop(black().opacity(0.88), 0.),
                 linear_color_stop(black().opacity(0.), 1.),
             ))
+            .text_color(colors.text)
             .flex()
             .flex_col()
-            .gap(px(4.))
-            .child(track)
+            .gap(px(8.))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.))
-                    .child(
-                        self.control("pause", pause, pause_label, cx, |player, _, cx| player.toggle_pause(cx))
-                            .bg(colors.text.opacity(0.14)),
-                    )
-                    .when(beside(false), |el| {
-                        el.child(self.control("previous", "skip-back", "Previous episode", cx, |player, window, cx| {
-                            player.open_beside(false, window, cx)
-                        }))
-                    })
-                    .when(beside(true), |el| {
-                        el.child(self.control("next", "skip-forward", "Next episode", cx, |player, window, cx| {
-                            player.open_beside(true, window, cx)
-                        }))
-                    })
-                    .child(self.control("mute", speaker, "Mute", cx, |player, _, cx| player.toggle_mute(cx)))
-                    .when(!narrow, |el| el.child(volume.w(px(96.)).mx(px(8.))))
+                    .gap(px(12.))
+                    .child(time(clock(at)))
+                    .child(track.flex_1())
+                    .child(time(clock(total)).text_right().text_color(colors.muted)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
                     .child(
                         div()
-                            .px(px(10.))
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(colors.text)
-                            .child(format!("{} / {}", clock(at), clock(total))),
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .child(self.control("mute", speaker, "Mute", cx, |player, _, cx| player.toggle_mute(cx)))
+                            .when(!narrow, |el| el.child(volume.w(px(96.)).mx(px(8.)))),
                     )
-                    .child(div().flex_1())
-                    .child(self.control("options", "settings", "Quality, subtitles and speed", cx, |player, _, cx| {
-                        player.panel = !player.panel;
-                        player.show_controls(cx);
-                    }))
-                    .child(self.control("fullscreen", "maximize", "Full screen", cx, |_, window, _| {
-                        window.toggle_fullscreen()
-                    })),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .gap(px(if narrow { 0. } else { 12. }))
+                            .when(!narrow, |el| el.child(or_gap(beside(false), previous)))
+                            .child(self.control("sooner", "rewind", "Back 10 seconds", cx, |player, _, cx| {
+                                player.seek(player.state.position - 10., cx)
+                            }))
+                            .child(play)
+                            .child(self.control("later", "fast-forward", "Forward 10 seconds", cx, |player, _, cx| {
+                                player.seek(player.state.position + 10., cx)
+                            }))
+                            .when(!narrow, |el| el.child(or_gap(beside(true), next))),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .when(!narrow, |el| {
+                                el.child(self.control("shape", "expand", "Size of the picture", cx, |player, _, cx| {
+                                    player.set_shape(player.shape.next(), cx)
+                                }))
+                            })
+                            .child(self.control(
+                                "options",
+                                "settings",
+                                "Quality, subtitles and speed",
+                                cx,
+                                |player, _, cx| {
+                                    player.panel = !player.panel;
+                                    player.show_controls(cx);
+                                },
+                            ))
+                            .child(self.control("fullscreen", "maximize", "Full screen", cx, |_, window, _| {
+                                window.toggle_fullscreen()
+                            })),
+                    ),
             )
     }
 
@@ -611,7 +663,7 @@ impl Player {
             .id("options")
             .absolute()
             .right(px(if compact(window) { 12. } else { 30. }))
-            .bottom(px(124.))
+            .bottom(px(148.))
             .w(px(360.))
             .max_w(relative(0.92))
             .max_h(relative(0.66))
@@ -681,6 +733,16 @@ enum Shape {
     Stretched,
 }
 
+impl Shape {
+    fn next(self) -> Self {
+        match self {
+            Self::Whole => Self::Filled,
+            Self::Filled => Self::Stretched,
+            Self::Stretched => Self::Whole,
+        }
+    }
+}
+
 impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let room = window.viewport_size();
@@ -743,7 +805,7 @@ impl Render for Player {
             })
             .children(
                 skip.map(|button| {
-                    button.occlude().absolute().right(px(30.)).bottom(px(if controls { 132. } else { 40. }))
+                    button.occlude().absolute().right(px(30.)).bottom(px(if controls { 156. } else { 40. }))
                 }),
             )
             .when(self.panel && controls, |el| el.child(self.options(window, cx)))

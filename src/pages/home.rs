@@ -7,7 +7,7 @@ use crate::mascot::Pose;
 use crate::model::{Kind, Progress, Work};
 use crate::pages::library::work_menu;
 use crate::store::now;
-use crate::theme::{DISPLAY, palette, palette_of};
+use crate::theme::{DIGITS, DISPLAY, palette, palette_of};
 use crate::ui::*;
 use futures::stream::{self, StreamExt};
 use gpui::{prelude::*, *};
@@ -600,10 +600,10 @@ fn top_ten(
                 .absolute()
                 .left_0()
                 .top(width * 1.5 - px(size * 1.02))
-                .font_family(DISPLAY)
+                .font_family(DIGITS)
                 .text_size(px(size))
                 .line_height(relative(1.))
-                .text_color(if ix < 3 { own.accent } else { colors.text.opacity(0.17) })
+                .text_color(if ix < 3 { own.accent } else { colors.text.opacity(0.45) })
                 .child((ix + 1).to_string());
             let card = work_card(ix, work, None, width, window, cx);
             div().relative().flex_none().pl(px(room)).child(place).child(card).into_any_element()

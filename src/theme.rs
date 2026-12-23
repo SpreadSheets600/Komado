@@ -6,9 +6,11 @@ use gpui::{App, Global, Hsla, Rgba, hsla};
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
-pub const SANS: &str = "DM Sans";
+pub const SANS: &str = "Bricolage Grotesque";
 /// Titles, headings and numerals: the letters of posters. Latin, kana and the few kanji the app uses.
 pub const DISPLAY: &str = "Dela Gothic One";
+/// The places in a ranked shelf. Digits only.
+pub const DIGITS: &str = "Rampart One";
 
 /// Seal-stamp vermilion, used until artwork sets another colour.
 pub const VERMILION: Hsla = hsla(0.028, 0.78, 0.58, 1.);
