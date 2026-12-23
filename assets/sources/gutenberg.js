@@ -84,7 +84,7 @@ class DefaultExtension extends MProvider {
         for (const [ix, start] of [0, ...starts].entries()) {
             const part = book.slice(start, starts[ix]);
             const heading = /^<h([1-3])[\s\S]*?<\/h\1>/.exec(part)?.[0] ?? "";
-            const name = this.words(heading).replace(/\[(Pg|p\.)? ?\d+\]/g, "").trim();
+            const name = this.title(heading);
             if (/^(contents|table of contents|(list of )?illustrations)\b/i.test(name)) {
                 names = [];
                 kept = "";
@@ -94,11 +94,16 @@ class DefaultExtension extends MProvider {
             kept += part;
             if (this.words(part.slice(heading.length)).length < SHORT && ix < starts.length) continue;
             const title = names.filter(Boolean).slice(-2).join(" · ").slice(0, 120);
-            found.push({ name: title || "Beginning", html: kept });
+            found.push({ name: title || "Part " + (found.length + 1), html: kept });
             names = [];
             kept = "";
         }
         return found;
+    }
+
+    title(heading) {
+        const name = this.words(heading).replace(/[[{](Pg|p\.)? ?[\divxlc]+[\]}]/gi, "").trim();
+        return name.replace(/^.+?(?=\bchapter [ivxlc\d]+\b)/i, "");
     }
 
     words(html) {
