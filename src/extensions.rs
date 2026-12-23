@@ -564,6 +564,20 @@ pub async fn about(core: &Core, link: &Link) -> Result<About> {
     core.host.source(&extension, &link.source, "details", params).await
 }
 
+/// Makes something of the numbers that sources give the chapters of novels.
+fn count_right(entries: &mut [Entry], title: &str) {
+    // Some count from zero what is called "1. Good Morning Brother".
+    if entries.iter().any(|entry| entry.number == 0. && number_in(&entry.name, title) == Some(1.)) {
+        entries.iter_mut().filter(|entry| entry.number >= 0.).for_each(|entry| entry.number += 1.);
+    }
+    // Many count anew in every volume: the numbers do not tell their chapters apart then. A few that are
+    // there twice are only that.
+    let numbers: HashSet<_> = entries.iter().map(|entry| entry.number.to_bits()).collect();
+    if numbers.len() * 10 < entries.len() * 9 {
+        entries.iter_mut().for_each(|entry| entry.number = -1.);
+    }
+}
+
 /// A title's episodes or chapters in a source, as the source orders them.
 pub async fn entries(core: &Core, kind: Kind, link: &Link) -> Result<Vec<Entry>> {
     if link.pkg == LOCAL {
@@ -579,11 +593,8 @@ pub async fn entries(core: &Core, kind: Kind, link: &Link) -> Result<Vec<Entry>>
         for entry in entries.iter_mut().filter(|entry| entry.number < 0.) {
             entry.number = number_in(&entry.name, &link.title).unwrap_or(-1.);
         }
-        // Many novels count anew in every volume: the numbers do not tell their chapters apart then.
-        // A few that are there twice are only that.
-        let numbers: HashSet<_> = entries.iter().map(|entry| entry.number.to_bits()).collect();
-        if kind == Kind::Novel && numbers.len() * 10 < entries.len() * 9 {
-            entries.iter_mut().for_each(|entry| entry.number = -1.);
+        if kind == Kind::Novel {
+            count_right(&mut entries, &link.title);
         }
         return Ok(entries);
     }
@@ -697,6 +708,19 @@ mod tests {
         assert!(similarity("One Piece", "One Punch Man") < 0.6);
         assert_eq!(similarity("", ""), 0.);
         assert_eq!(similarity("X", "Y"), 0.);
+    }
+
+    #[test]
+    fn chapters_of_novels_are_counted() {
+        let counted = |rows: &[(f64, &str)]| -> Vec<f64> {
+            let rows = rows.iter().map(|(number, name)| json!({ "url": name, "name": name, "number": number }));
+            let mut entries: Vec<Entry> = rows.map(|row| serde_json::from_value(row).unwrap()).collect();
+            count_right(&mut entries, "A Title");
+            entries.iter().map(|entry| entry.number).collect()
+        };
+        assert_eq!(counted(&[(0., "1. Morning"), (1., "2. Noon"), (-1., "Notes")]), [1., 2., -1.]);
+        assert_eq!(counted(&[(0., "Prologue"), (1., "Chapter 1")]), [0., 1.]);
+        assert_eq!(counted(&[(1., "Morning"), (2., "Noon"), (1., "Night"), (2., "Dawn")]), [-1.; 4]);
     }
 
     #[test]

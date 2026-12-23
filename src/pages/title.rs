@@ -1187,7 +1187,7 @@ impl TitlePage {
         let mut facts = self.work.facts.iter();
         let kind = self.work.kind.shelf();
         let above = match facts.next() {
-            Some(form) if form != kind => format!("{kind} · {form}"),
+            Some(form) if !kind.starts_with(form.as_str()) => format!("{kind} · {form}"),
             _ => kind.to_owned(),
         };
         // What was saved may be older than the episode.

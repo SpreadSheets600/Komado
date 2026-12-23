@@ -478,11 +478,9 @@ impl Novel {
         let look = &self.look;
         let colors = palette(cx);
         let levels = [(0, "Off"), (15, "A little"), (35, "Some"), (55, "A lot")];
-        let smaller = icon_button("smaller", "minus", "Smaller letters", cx)
-            .bg(colors.raised)
+        let smaller = filled_icon_button("smaller", "minus", "Smaller letters", colors.raised, cx)
             .on_click(cx.listener(|novel, _, _, cx| novel.resize(-1, cx)));
-        let larger = icon_button("larger", "plus", "Larger letters", cx)
-            .bg(colors.raised)
+        let larger = filled_icon_button("larger", "plus", "Larger letters", colors.raised, cx)
             .on_click(cx.listener(|novel, _, _, cx| novel.resize(1, cx)));
         popover("novel-settings", window, cx)
             .child(
@@ -579,6 +577,7 @@ impl Novel {
                 },
             )),
         );
+        let ground = if self.settings { colors.text.opacity(0.14) } else { transparent_black() };
         let row = [
             beside("previous", "skip-back", "Previous chapter", false),
             track.flex_1().mx(px(8.)),
@@ -593,13 +592,12 @@ impl Novel {
             beside("following", "skip-forward", "Next chapter", true),
             icon_button("auto", "play", "Move on by itself", cx)
                 .on_click(cx.listener(|novel, _, _, cx| novel.toggle_auto(cx))),
-            icon_button("look", "type", "How the text looks", cx)
-                .aria_expanded(self.settings)
-                .when(self.settings, |el| el.bg(colors.text.opacity(0.14)))
-                .on_click(cx.listener(|novel, _, _, cx| {
+            filled_icon_button("look", "type", "How the text looks", ground, cx).aria_expanded(self.settings).on_click(
+                cx.listener(|novel, _, _, cx| {
                     novel.settings = !novel.settings;
                     novel.show_controls(true, cx);
-                })),
+                }),
+            ),
         ];
         [appear(top, "novel-top"), appear(bottom_bar(div().children(row), window, cx), "novel-bottom")]
     }

@@ -128,7 +128,7 @@ impl Palette {
 
     /// What is behind pages, from the faintest. Text is read on all of it.
     pub fn waves(&self) -> [Hsla; 3] {
-        let mut most = 0.3;
+        let mut most = 0.18;
         while contrast(self.muted, self.over(most)) < 4.5 && most > 0.02 {
             most -= 0.01;
         }
