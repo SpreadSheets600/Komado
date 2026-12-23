@@ -112,7 +112,5 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
   everything once before it drops pictures.
 - Clear squares of the waves keep the colour of the first shade: the graphics card mixes neighbours, and black
   would show as an outline.
-- Sites with newer Let's Encrypt certificates often leave out one that Java needs. The host fetches it from the
-  addresses in `host::ISSUERS` and from nowhere else.
 - Android's Back arrives as Escape.
 - The app's version is in `Cargo.toml` and in `Cargo.lock`, and builds are `--locked`.
