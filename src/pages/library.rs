@@ -126,7 +126,7 @@ impl Library {
         if ix == 0 {
             return self.header(window, cx).w_full().pl(left).into_any_element();
         }
-        let (count, width, gap) = columns(window);
+        let (count, width, gap) = columns(window, cx);
         let start = (ix - 1) * count;
         if start >= self.shown.len() {
             return self.footer(window, cx).pl(left).pr(right).pb(safe_bottom(window)).into_any_element();
@@ -475,6 +475,8 @@ fn mark_all(work: &Work, done: bool, cx: &mut App) {
         say(error.to_string(), cx);
     } else if done {
         trackers::reached(&core, work, all);
+    } else {
+        anilist_sync::went_back(&core, work);
     }
 }
 
@@ -490,6 +492,7 @@ fn lists_menu(works: Vec<Work>, at: Point<Pixels>, window: &Window, cx: &mut App
                 for work in &works {
                     Core::get(cx).store.set_category(&work.key, id, !on).ok();
                 }
+                anilist_sync::shortly();
                 refresh(cx);
             })
         });
@@ -570,7 +573,7 @@ pub fn work_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
 
 impl Render for Library {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (count, ..) = columns(window);
+        let (count, ..) = columns(window, cx);
         // The header, the rows, and the end.
         let rows = 2 + self.shown.len().div_ceil(count);
         if self.columns != count {

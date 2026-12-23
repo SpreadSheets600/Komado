@@ -4,7 +4,7 @@ use crate::art::{Art, ArtKey, Fit, soonest};
 use crate::mascot::{Pose, cat};
 use crate::model::Work;
 use crate::pixel::{self, LARGE, STEP, block, framed, stepped};
-use crate::theme::{DISPLAY, Palette, palette, palette_of, parse_hex};
+use crate::theme::{DISPLAY, Palette, Theme, palette, palette_of, parse_hex};
 use gpui::{prelude::*, *};
 use std::{
     cell::Cell,
@@ -272,6 +272,30 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         .child(div().relative().w_full().grid().grid_cols(choices.len() as u16).children(pill).children(buttons))
 }
 
+/// Something that is on or off: a square that jumps from one side to the other.
+pub fn switch(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, cx: &App) -> Stateful<Div> {
+    const KNOB: f32 = 18.;
+    let colors = palette(cx);
+    let ground = if on { colors.accent } else { colors.raised };
+    let line = if on { colors.accent } else { colors.muted };
+    let knob = div()
+        .absolute()
+        .top(px(5.))
+        .size(px(KNOB))
+        .child(block(if on { colors.on_accent } else { colors.muted }, STEP));
+    pressable(div().id(id), label, cx)
+        .role(Role::Switch)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .relative()
+        .flex_none()
+        .w(px(56.))
+        .h(px(32.))
+        .child(framed(ground, line, STEP))
+        .child(knob.with_spring("knob", SpringAnimation::new(SNAPPY).to(if on { 1f32 } else { 0. }), |el, t| {
+            el.left(px(5. + 24. * t))
+        }))
+}
+
 /// A short fact in a box of its own.
 pub fn fact(text: &str, cx: &App) -> Div {
     let colors = palette(cx);
@@ -466,6 +490,12 @@ pub fn backdrop(work: &Work, window: &mut Window, cx: &mut App) -> Div {
     let key = backdrop_key(work, window);
     let surface = palette(cx).surface;
     picture(key.as_ref(), px(0.), surface, window, cx)
+}
+
+/// Under a picture that ends in squares, `top` down: what is behind the page starts in squares too.
+pub fn settling(top: Pixels, narrow: bool, colors: &Palette) -> Div {
+    let squares = pixel::settle(colors.bg, if narrow { 8. } else { 12. });
+    div().absolute().left_0().right_0().top(top).h(px(if narrow { 72. } else { 132. })).child(squares)
 }
 
 pub fn bar(fraction: f32, colors: &Palette) -> Div {
@@ -713,8 +743,9 @@ pub fn card(
         )
 }
 
-pub fn card_width(window: &Window) -> Pixels {
-    if compact(window) { px(118.) } else { px(168.) }
+/// How wide covers are, of the size chosen for them.
+pub fn card_width(window: &Window, cx: &App) -> Pixels {
+    cx.global::<Theme>().covers * if compact(window) { px(118.) } else { px(168.) }
 }
 
 /// A row that scrolls sideways, to the edges of the page. `more` leads to the rest of it.
@@ -791,9 +822,10 @@ fn glide(handle: ScrollHandle, to: Pixels, window: &mut Window) {
 }
 
 /// Columns that fit across a page, and how wide each is.
-pub fn columns(window: &Window) -> (usize, Pixels, Pixels) {
+pub fn columns(window: &Window, cx: &App) -> (usize, Pixels, Pixels) {
     let (left, right) = gutters(window);
     let (least, gap) = if compact(window) { (px(104.), px(12.)) } else { (px(150.), px(16.)) };
+    let least = least * cx.global::<Theme>().covers;
     let room = page_width(window) - left - right;
     let count = (((room + gap) / (least + gap)).floor() as usize).max(1);
     (count, (room - gap * (count - 1) as f32) / count as f32, gap)
@@ -809,7 +841,7 @@ pub fn notice(pose: Pose, title: impl Into<SharedString>, body: impl Into<Shared
         .items_center()
         .gap(px(6.))
         .py(px(20.))
-        .child(cat(pose, 168.))
+        .child(cat(pose, 192.))
         .child(
             div()
                 .pt(px(8.))
@@ -845,7 +877,7 @@ pub fn loading(id: impl Into<ElementId>, cx: &App) -> Div {
             }))
         },
     );
-    div().w_full().flex().flex_col().items_center().gap(px(4.)).py(px(20.)).child(cat(Pose::Play, 184.)).child(
+    div().w_full().flex().flex_col().items_center().gap(px(4.)).py(px(20.)).child(cat(Pose::Play, 192.)).child(
         div().flex().items_center().gap(px(10.)).font_family(DISPLAY).text_size(px(24.)).child("Loading").child(bars),
     )
 }

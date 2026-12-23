@@ -92,12 +92,12 @@ impl AssetSource for Assets {
     }
 }
 
-pub fn fonts() -> Vec<Cow<'static, [u8]>> {
-    vec![
-        Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-Regular.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-Medium.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-SemiBold.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/BricolageGrotesque-Bold.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/Jersey20-Regular.ttf")),
+pub fn fonts() -> [&'static [u8]; 5] {
+    [
+        include_bytes!("../assets/fonts/BricolageGrotesque-Regular.ttf"),
+        include_bytes!("../assets/fonts/BricolageGrotesque-Medium.ttf"),
+        include_bytes!("../assets/fonts/BricolageGrotesque-SemiBold.ttf"),
+        include_bytes!("../assets/fonts/BricolageGrotesque-Bold.ttf"),
+        include_bytes!("../assets/fonts/Jersey20-Regular.ttf"),
     ]
 }

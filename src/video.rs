@@ -322,8 +322,15 @@ fn read_aniskip(answer: &Value) -> Vec<Chapter> {
 }
 
 /// Close enough to the end that what is left is credits.
-pub fn is_finished(position: f64, duration: f64) -> bool {
-    duration > 0. && position / duration >= 0.9
+pub fn is_finished(core: &Core, position: f64, duration: f64) -> bool {
+    let percent = core.store.setting("player.finished").and_then(|text| text.parse().ok()).unwrap_or(90.);
+    duration > 0. && position / duration >= percent / 100.
+}
+
+/// How many seconds one press jumps.
+pub fn step(core: &Core) -> f64 {
+    let usual = if cfg!(target_os = "android") { 10. } else { 5. };
+    core.store.setting("player.step").and_then(|text| text.parse().ok()).unwrap_or(usual)
 }
 
 pub fn clock(seconds: f64) -> String {

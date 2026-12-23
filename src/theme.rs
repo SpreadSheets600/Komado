@@ -2,6 +2,7 @@
 //! title being shown, so each series tints the whole app.
 
 use crate::store::Store;
+use crate::waves::Motion;
 use gpui::{App, Global, Hsla, Rgba, hsla};
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
@@ -100,6 +101,19 @@ impl Palette {
         }
     }
 
+    /// What is behind pages, from the faintest. Text is read on all of it.
+    pub fn waves(&self) -> [Hsla; 3] {
+        let mut most = 0.3;
+        while contrast(self.muted, self.over(most)) < 4.5 && most > 0.02 {
+            most -= 0.01;
+        }
+        [most / 3., most * 2. / 3., most].map(|part| self.over(part))
+    }
+
+    fn over(&self, part: f32) -> Hsla {
+        self.bg.blend(self.accent.opacity(part))
+    }
+
     fn light(seed: Hsla, tint: f32) -> Self {
         let hue = seed.h;
         let mut accent = hsla(hue, (seed.s * 1.1).min(0.8), seed.l.clamp(0.3, 0.5), 1.);
@@ -126,6 +140,11 @@ fn luminance(color: Hsla) -> f32 {
     0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
 }
 
+fn contrast(a: Hsla, b: Hsla) -> f32 {
+    let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
+    a.max(b) / a.min(b)
+}
+
 pub fn parse_hex(hex: &str) -> Option<Hsla> {
     let value = u32::from_str_radix(hex.strip_prefix('#')?, 16).ok()?;
     (hex.len() == 7).then(|| gpui::rgb(value).into())
@@ -140,6 +159,10 @@ pub struct Theme {
     base: Base,
     /// The colour chosen over the artwork's.
     fixed: Option<Hsla>,
+    /// How the waves behind pages move, if there are any.
+    pub waves: Option<Motion>,
+    /// How large covers are, 1 being usual.
+    pub covers: f32,
 }
 
 impl Global for Theme {}
@@ -155,15 +178,41 @@ pub fn chosen(store: &Store) -> (Base, Option<Hsla>) {
     (base, ACCENTS.iter().find(|(id, ..)| Some(*id) == accent.as_deref()).map(|(.., color)| *color))
 }
 
+fn waves(store: &Store) -> Option<Motion> {
+    match store.setting("look.waves").as_deref() {
+        Some("off") => None,
+        Some("still") => Some(Motion::Still),
+        _ => Some(Motion::Moving),
+    }
+}
+
+fn covers(store: &Store) -> f32 {
+    match store.setting("look.covers").as_deref() {
+        Some("small") => 0.82,
+        Some("large") => 1.3,
+        _ => 1.,
+    }
+}
+
 impl Theme {
     pub fn new(store: &Store) -> Self {
         let (base, fixed) = chosen(store);
-        Self { seed: fixed.unwrap_or(VERMILION), stepped: Instant::now(), chosen: base, base, fixed }
+        Self {
+            seed: fixed.unwrap_or(VERMILION),
+            stepped: Instant::now(),
+            chosen: base,
+            base,
+            fixed,
+            waves: waves(store),
+            covers: covers(store),
+        }
     }
 
     /// What is chosen now.
     pub fn read(&mut self, store: &Store) {
         (self.chosen, self.fixed) = chosen(store);
+        self.waves = waves(store);
+        self.covers = covers(store);
     }
 
     /// Moves one frame towards `target`. True while there is more to go.
@@ -219,17 +268,16 @@ mod tests {
 
     #[test]
     fn every_accent_is_readable() {
-        let ratio = |a, b| {
-            let (a, b) = (luminance(a) + 0.05, luminance(b) + 0.05);
-            a.max(b) / a.min(b)
-        };
         for base in [Base::Dark, Base::Black, Base::Light] {
             for hue in 0..36 {
                 for l in [0.05, 0.3, 0.5, 0.95] {
                     let p = Palette::new(hsla(hue as f32 / 36., 0.9, l, 1.), base);
-                    assert!(ratio(p.accent, p.bg) >= 4.5, "accent on bg at hue {hue}, l {l}, {base:?}");
-                    assert!(ratio(p.accent, p.on_accent) >= 4.5, "label on accent at hue {hue}, l {l}, {base:?}");
-                    assert!(ratio(p.muted, p.raised) >= 4.5, "muted text at hue {hue}, l {l}, {base:?}");
+                    assert!(contrast(p.accent, p.bg) >= 4.5, "accent on bg at hue {hue}, l {l}, {base:?}");
+                    assert!(contrast(p.accent, p.on_accent) >= 4.5, "label on accent at hue {hue}, l {l}, {base:?}");
+                    assert!(contrast(p.muted, p.raised) >= 4.5, "muted text at hue {hue}, l {l}, {base:?}");
+                    let [first, .., last] = p.waves();
+                    assert!(contrast(p.muted, last) >= 4.5, "muted text on waves at hue {hue}, l {l}, {base:?}");
+                    assert!(first != p.bg, "waves at hue {hue}, l {l}, {base:?}");
                 }
             }
         }

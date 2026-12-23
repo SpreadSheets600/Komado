@@ -4,9 +4,10 @@ use crate::core::Core;
 use crate::downloads;
 use crate::extensions::from_fastest;
 use crate::model::{Entry, Progress, Work, neighbour};
+use crate::subtitles::Style;
 use crate::theme::{self, Base, Palette, VERMILION};
 use crate::ui::tint;
-use crate::video::{self, Chapter, Stream, Video, choice, is_finished, keep_choice, near_end, preferred};
+use crate::video::{self, Chapter, Stream, Video, choice, is_finished, keep_choice, near_end, preferred, step};
 use anyhow::{Context as _, Result, anyhow};
 use futures::{StreamExt, channel::mpsc, executor::block_on, future::Either};
 use gpui::Application;
@@ -87,10 +88,9 @@ pub fn play(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize) {
             "title": work.title,
             "accent": accent(&core, &work),
             "speed": number("speed").unwrap_or(1.),
-            "subtitleSize": number("subtitle-size").unwrap_or(1.),
             "subtitleDelay": number("delay").unwrap_or(0.),
-            "subtitleColor": core.store.setting("player.subtitle-color").unwrap_or_default(),
-            "subtitleEdge": core.store.setting("player.subtitle-edge").unwrap_or_default(),
+            "style": Style::read(&core).told(&core),
+            "step": step(&core),
             "subtitles": choice(&core, &work, "sub").unwrap_or_default(),
             "audio": choice(&core, &work, "audio").unwrap_or_default(),
             "language": core.language(),
@@ -187,7 +187,7 @@ async fn follow(
                         label: entry.label(work.kind),
                         position,
                         total: duration,
-                        done: is_finished(position, duration),
+                        done: is_finished(&core, position, duration),
                     };
                     done = progress.done;
                     if !prepared
@@ -231,6 +231,14 @@ async fn follow(
                 Some(Event::Parts(..)) => {}
                 Some(Event::Choice(name, value)) if name == "delay" => {
                     core.store.set_setting(&format!("player.delay:{}", work.key), &value).ok();
+                }
+                Some(Event::Choice(name, value)) if name == "style" => {
+                    if let Some(style) = Style::read(&core).picked(&core, &value) {
+                        if let Err(error) = style.keep(&core) {
+                            log::error!("keeping the look of subtitles: {error}");
+                        }
+                        tell(PLAYER, "style", &style.told(&core).to_string()).ok();
+                    }
                 }
                 Some(Event::Choice(name, value)) => keep_choice(&core, &work, &name, &value),
                 Some(direction @ (Event::Next | Event::Previous)) => {

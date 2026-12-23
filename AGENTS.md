@@ -27,8 +27,10 @@ those images after any UI change.
 | `src/app.rs` | Window, navigation, the colour the current title gives the app |
 | `src/theme.rs` | Every colour, derived from one accent and how light the app is. No other file names a colour |
 | `src/ui.rs` | Shared components (buttons, segmented controls, cards, shelves) |
-| `src/pixel.rs` | What makes it look like Komado: stepped corners, blocks, dissolves, the scenes behind pages |
+| `src/pixel.rs` | What makes it look like Komado: stepped corners, blocks, dissolves |
 | `src/pages/` | One file per screen. `home.rs` is Home, Manga and Anime; `welcome.rs` is what someone new sees |
+| `src/waves.rs` | The dithered waves behind every page, and the rule that nothing moves when nobody is there |
+| `src/opening.rs` | What Komado opens with |
 | `src/mascot.rs` | The cat that plays while something loads. Drawn by `assets/mascot/draw.py` |
 | `src/art.rs` | Images: disk cache, decoding, memory budget |
 | `src/anilist.rs` | Discovery (AniList GraphQL), and the limit on what is asked of AniList |
@@ -48,6 +50,7 @@ those images after any UI change.
 | `src/overlay.rs` | Menus, small forms and messages over the pages |
 | `src/ahead.rs` | The next chapter or episode, got ready while this one is on screen |
 | `src/video.rs` | From an episode to an address a player can open |
+| `src/subtitles.rs` | How subtitles look, for both players, and the fonts they come in. The only other file with colours |
 | `src/mpv.rs` | libmpv, loaded at run time (desktop) |
 | `src/android.rs` | Android's entry point, and the bridge to its player |
 | `src/end_to_end.rs` | Real extensions through the real host, against `tests/site` (CI only) |
@@ -62,9 +65,11 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
 
 - No circles and no smooth curves. What is pressed or holds other things has corners cut in steps
   (`pixel::stepped`, `block`, `framed`). Pictures have nearly square ones (`RADIUS`).
-- Pictures arrive from behind squares and end by falling apart into them (`veil`, `dissolve`). What waits
+- Pictures arrive from behind squares (`veil`). What waits
   twinkles, what counts fills blocks, and what takes long has the cat.
-- A page without artwork has a scene of its own in the top right, from `assets/pixels/draw.py`.
+- Behind every page are the waves of `waves.rs`, and nothing else. They rest once nobody is there, and
+  whatever else moves by itself asks `waves::awake` first.
+- Artwork ends in squares and settles into the waves under it (`dissolve`, then `ui::settling`).
 - Icons are drawn on a grid of twelve and shown at 24 or 12 px. One that pixelarticons lacks goes into
   `assets/pixels/icons.py`.
 - Titles and numerals are in Jersey 20, everything one reads in Bricolage Grotesque.
@@ -81,8 +86,10 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
 - Network and file work goes through `blocking::unblock`, never on the UI thread. Single SQLite rows
   are fine where they are needed.
 - Every screen has to work at 390 px and at 1440 px wide, and with a keyboard.
-- `KOMADO_OPEN=welcome|home|manga|anime|library|calendar|activity|downloads|browse|extensions|settings|title:<anilist id>|resume:<work key>` opens a
-  screen directly and
+- `KOMADO_OPEN=welcome|home|manga|anime|library|calendar|activity|downloads|browse|extensions|settings|opening|title:<anilist id>|resume:<work key>` opens a
+  screen directly (`settings:watching` a part of the settings, `settings:subtitles` and `settings:connect` a dialog) and
   `KOMADO_SIZE=390x844` sets the window size. `KOMADO_FRAME=own` draws the title bar Windows has, where the
   system would. CI uses all three for screenshots.
+- `tests/site/anilist.py <port>` stands in for AniList, and `KOMADO_ANILIST=http://127.0.0.1:<port>` makes Komado
+  ask it. Two-way sync is tested against it, never against someone's account.
 - GPL-3.0-or-later, because the host comes from SCANCORE.

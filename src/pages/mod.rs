@@ -1,6 +1,7 @@
 pub mod activity;
 pub mod browse;
 pub mod calendar;
+pub mod connect;
 pub mod downloads;
 pub mod entry;
 pub mod extensions;
@@ -13,6 +14,7 @@ pub mod player;
 pub mod reader;
 pub mod settings;
 pub mod source;
+pub mod subtitles;
 pub mod title;
 pub mod tracking;
 pub mod welcome;

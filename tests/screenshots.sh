@@ -78,6 +78,9 @@ for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321" \
     shoot "$kind-extensions" "$size" extensions 5
     shoot "$kind-tester" "$size" extensions 5 "mousemove $test_x $test_y click 1 type --args 1 fixture key Return sleep 7"
     shoot "$kind-settings" "$size" settings 5
+    for part in watching sync subtitles connect; do
+        shoot "$kind-settings-$part" "$size" "settings:$part" 5
+    done
     shoot "$kind-reader" "$size" "resume:$manga" 14 "click 1"
     shoot "$kind-reader-look" "$size" "resume:$manga" 14 "click 1 sleep 1 key s"
     shoot "$kind-player" "$size" "resume:$anime" 16 "mousemove_relative 20 90"
@@ -92,6 +95,7 @@ for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321" \
     choose look.theme
     choose look.accent
 done
+shoot desktop-opening 1440x900 opening 1.2
 choose look.folded 1
 shoot desktop-folded 1440x900 home 12
 shoot desktop-folded-library 1440x900 library 8

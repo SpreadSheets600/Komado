@@ -3042,7 +3042,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "komado"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -3059,6 +3059,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "jni 0.22.5",
+ "libc",
  "libloading 0.9.1",
  "log",
  "rusqlite",
@@ -3066,6 +3067,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "smallvec",
+ "ttf-parser",
  "unicode-segmentation",
  "ureq",
  "url",

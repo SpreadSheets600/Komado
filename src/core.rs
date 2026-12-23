@@ -2,6 +2,7 @@
 
 use crate::{
     ahead::Ahead,
+    anilist,
     art::Origin,
     downloads::{self, Queue},
     host::Host,
@@ -21,6 +22,8 @@ pub struct Inner {
     pub store: Store,
     pub host: Host,
     pub http: ureq::Agent,
+    /// Where AniList answers. `KOMADO_ANILIST` puts tests/site/anilist.py in its place.
+    pub anilist: String,
     pub queue: Queue,
     /// The next chapter's pages, and the next episode's videos.
     pub pages: Ahead<Vec<Origin>>,
@@ -57,12 +60,18 @@ impl Core {
             store: Store::open(&data.join("komado.db"))?,
             host: Host::new(data.join("host")),
             http,
+            anilist: std::env::var("KOMADO_ANILIST").unwrap_or_else(|_| anilist::API.into()),
             queue: Queue::default(),
             pages: Ahead::default(),
             videos: Ahead::default(),
             data,
             art,
         })))
+    }
+
+    #[cfg(test)]
+    pub fn answered_at(&mut self, anilist: &str) {
+        Arc::get_mut(&mut self.0).expect("nobody else has it yet").anilist = anilist.into();
     }
 
     pub fn get(cx: &App) -> Self {

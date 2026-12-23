@@ -5,7 +5,7 @@ use crate::mascot::{Pose, cat};
 use crate::pages::{
     home::Home,
     keeping::bring_in,
-    settings::{language, look},
+    settings::{language, listed, look},
 };
 use crate::theme::{DISPLAY, palette};
 use crate::ui::*;
@@ -110,7 +110,7 @@ impl Render for Welcome {
                         .px(px(if narrow { 18. } else { 48. }))
                         .pt(safe.top + px(if narrow { 60. } else { 44. }))
                         .pb(safe.bottom + px(32.))
-                        .child(cat(Pose::Wait, if narrow { 150. } else { 190. }))
+                        .child(cat(Pose::Wait, if narrow { 128. } else { 192. }))
                         .child(
                             div()
                                 .font_family(DISPLAY)
@@ -126,8 +126,7 @@ impl Render for Welcome {
                                 .text_color(colors.text.opacity(0.75))
                                 .child(about),
                         )
-                        .child(look(cx))
-                        .child(language(cx))
+                        .child(listed(look(cx).into_iter().chain([language(cx)]).collect(), narrow, cx))
                         .child(actions),
                 ),
             )

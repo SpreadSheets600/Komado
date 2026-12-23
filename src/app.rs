@@ -5,6 +5,7 @@ use crate::core::Core;
 use crate::input::command;
 use crate::lock::{self, Lock};
 use crate::model::{Entry, Kind, Work};
+use crate::opening;
 use crate::overlay::Overlay;
 #[cfg(not(target_os = "android"))]
 use crate::pages::player::Player;
@@ -12,11 +13,11 @@ use crate::pages::{
     self, activity::Activity, browse::Browse, calendar::Calendar, downloads::Downloads, extensions::Extensions,
     home::Home, library::Library, reader::Reader, settings::Settings, title::TitlePage, welcome::Welcome,
 };
-use crate::pixel::{self, LARGE, STEP, Scene, block, framed, stepped};
-use crate::theme::{DISPLAY, SANS, Theme, VERMILION, palette};
-use crate::ui::{
-    FOLDED, SIDEBAR, SNAPPY, TITLEBAR, compact, has_titlebar, icon, icon_button, pressable, safe_top, scrim,
-};
+use crate::pixel::{LARGE, STEP, block, framed, stepped};
+use crate::theme::{DISPLAY, Palette, SANS, Theme, VERMILION, palette};
+use crate::trackers::Service;
+use crate::ui::{FOLDED, SIDEBAR, SNAPPY, TITLEBAR, compact, has_titlebar, icon, icon_button, pressable, scrim};
+use crate::waves::{Look, Motion, Waves};
 use gpui::{prelude::*, *};
 use std::{
     sync::{Arc, atomic::Ordering},
@@ -96,20 +97,6 @@ const RUNNING: [Place; 2] = [(Tab::Extensions, "Extensions", "puzzle"), (Tab::Se
 /// Between two places in the sidebar, and between its groups.
 const PLACE: f32 = 45.;
 const GROUP: f32 = 22.;
-
-/// The picture behind a page without artwork.
-fn behind(tab: Tab) -> Option<Scene> {
-    Some(match tab {
-        Tab::Home | Tab::Manga | Tab::Anime => return None,
-        Tab::Library => Scene::Library,
-        Tab::Calendar => Scene::Calendar,
-        Tab::Activity => Scene::Activity,
-        Tab::Downloads => Scene::Downloads,
-        Tab::Browse => Scene::Browse,
-        Tab::Extensions => Scene::Extensions,
-        Tab::Settings => Scene::Settings,
-    })
-}
 
 /// The sidebar while it is hidden. The pointer brings it at the edge of the window.
 #[derive(Clone, Copy, PartialEq)]
@@ -300,6 +287,11 @@ pub struct Root {
     extensions: Entity<Extensions>,
     settings: Entity<Settings>,
     overlay: Entity<Overlay>,
+    waves: Entity<Waves>,
+    /// Takes the cat off again. None once it is gone.
+    opening: Option<Task<()>>,
+    /// The colours the page was last drawn in.
+    painted: Option<Palette>,
     stack: Vec<Page>,
     /// Counts page changes, so each one plays its transition.
     visit: usize,
@@ -334,6 +326,7 @@ impl Root {
         let focus_lost = cx.on_focus_lost(window, |root, window, cx| root.take_focus(window, cx));
         // Coming back to the window: progress may have moved in Android's own player.
         let returned = cx.observe_window_activation(window, |root, window, cx| {
+            root.waves.update(cx, |waves, cx| waves.set_active(window.is_window_active(), cx));
             if !window.is_window_active() {
                 #[cfg(target_os = "android")]
                 if crate::android::is_playing() {
@@ -363,6 +356,9 @@ impl Root {
             extensions: cx.new(|cx| Extensions::new(window, cx)),
             settings: cx.new(Settings::new),
             overlay,
+            waves: cx.new(|_| Waves::new()),
+            opening: None,
+            painted: None,
             stack: Vec::new(),
             visit: 0,
             from: point(px(0.), px(0.)),
@@ -378,10 +374,22 @@ impl Root {
         };
         FOLDED.store(root.folded, Ordering::Relaxed);
         root.refresh(cx);
-        match std::env::var("KOMADO_OPEN").as_deref() {
+        let asked = std::env::var("KOMADO_OPEN");
+        let opens = asked.is_err() && Core::get(cx).store.setting("look.opening").as_deref() != Some("0");
+        if (opens || asked.as_deref() == Ok("opening")) && !cx.reduce_motion() {
+            root.opening = Some(cx.spawn(async move |root, cx| {
+                cx.background_executor().timer(opening::TIME).await;
+                root.update(cx, Self::opened).ok();
+            }));
+        }
+        match asked.as_deref() {
+            Ok("opening") => {}
             Ok("welcome") => root.welcome(cx),
             Ok(screen) => match first_screen(screen, cx) {
-                Some(route) => go(route, window, cx),
+                Some(route) => {
+                    go(route, window, cx);
+                    root.open_part(screen, window, cx);
+                }
                 None => log::warn!("KOMADO_OPEN names no screen: {screen}"),
             },
             Err(_) if pages::welcome::is_new(&Core::get(cx)) => root.welcome(cx),
@@ -394,6 +402,23 @@ impl Root {
             }
         }
         root
+    }
+
+    /// `settings:watching`, or one of the dialogs behind them.
+    fn open_part(&mut self, screen: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match screen.strip_prefix("settings:") {
+            Some("subtitles") => pages::subtitles::edit(window, cx),
+            Some("connect") => pages::connect::open(Service::AniList, window, cx),
+            Some(part) => self.settings.update(cx, |page, cx| page.show_named(part, window, cx)),
+            None => {}
+        }
+    }
+
+    /// The cat has been seen, or someone is in a hurry.
+    fn opened(&mut self, cx: &mut Context<Self>) {
+        if self.opening.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// The first screen of someone new, over Home.
@@ -497,7 +522,7 @@ impl Root {
                 Tab::Activity => self.activity.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Downloads => self.downloads.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Extensions => self.extensions.update(cx, |page, cx| page.refresh(cx)),
-                Tab::Settings => {}
+                Tab::Settings => self.settings.update(cx, |_, cx| cx.notify()),
             },
         }
     }
@@ -513,6 +538,22 @@ impl Root {
             _ => self.focus.clone(),
         };
         window.focus(&focus, cx);
+    }
+
+    /// What is behind the page, unless that is something to read or watch.
+    fn waves(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        if self.lock.is_none() && !matches!(self.stack.last(), None | Some(Page::Welcome(_) | Page::Title(_))) {
+            self.waves.update(cx, |waves, cx| waves.set(None, cx));
+            return None;
+        }
+        let motion = cx.global::<Theme>().waves;
+        let look = motion.map(|motion| Look {
+            colors: palette(cx),
+            wide: if compact(window) { 560. } else { 1120. },
+            motion: if cx.reduce_motion() { Motion::Still } else { motion },
+        });
+        self.waves.update(cx, |waves, cx| waves.set(look, cx));
+        Some(div().absolute().inset_0().child(self.waves.clone()))
     }
 
     /// The page of shelves for this tab.
@@ -534,23 +575,33 @@ impl Root {
         }
     }
 
-    fn page(&self) -> (AnyElement, bool) {
+    /// The page on screen, and whether it has the window for itself. One to `keep` is only drawn again
+    /// when it has changed itself, however much moves around it.
+    fn page(&self, keep: bool) -> (AnyElement, bool) {
+        fn shown<P: Render>(page: &Entity<P>, keep: bool) -> AnyElement {
+            let page = page.clone();
+            if keep {
+                page.cached(StyleRefinement::default().size_full()).into_any_element()
+            } else {
+                page.into_any_element()
+            }
+        }
         match self.stack.last() {
-            Some(Page::Welcome(page)) => (page.clone().into_any_element(), true),
-            Some(Page::Title(page)) => (page.clone().into_any_element(), false),
+            Some(Page::Welcome(page)) => (shown(page, keep), true),
+            Some(Page::Title(page)) => (shown(page, keep), false),
             Some(Page::Reader(page)) => (page.clone().into_any_element(), true),
             #[cfg(not(target_os = "android"))]
             Some(Page::Player(page)) => (page.clone().into_any_element(), true),
             None => {
                 let page = match self.tab {
-                    Tab::Home | Tab::Manga | Tab::Anime => self.front().into_any_element(),
-                    Tab::Browse => self.browse.clone().into_any_element(),
-                    Tab::Library => self.library.clone().into_any_element(),
-                    Tab::Calendar => self.calendar.clone().into_any_element(),
-                    Tab::Activity => self.activity.clone().into_any_element(),
-                    Tab::Downloads => self.downloads.clone().into_any_element(),
-                    Tab::Extensions => self.extensions.clone().into_any_element(),
-                    Tab::Settings => self.settings.clone().into_any_element(),
+                    Tab::Home | Tab::Manga | Tab::Anime => shown(&self.front(), keep),
+                    Tab::Browse => shown(&self.browse, keep),
+                    Tab::Library => shown(&self.library, keep),
+                    Tab::Calendar => shown(&self.calendar, keep),
+                    Tab::Activity => shown(&self.activity, keep),
+                    Tab::Downloads => shown(&self.downloads, keep),
+                    Tab::Extensions => shown(&self.extensions, keep),
+                    Tab::Settings => shown(&self.settings, keep),
                 };
                 (page, false)
             }
@@ -607,6 +658,7 @@ impl Root {
         let label = if self.folded { "Keep the sidebar" } else { "Hide the sidebar" };
         let toggle = icon_button("fold", "panel-left", label, cx)
             .size(px(38.))
+            .flex_none()
             .occlude()
             .on_click(cx.listener(|root, _, _, cx| root.fold(cx)));
         // The mark behind the place one is on slides to the next.
@@ -644,8 +696,10 @@ impl Root {
             .flex_none()
             .items_center()
             .h(px(62.))
-            .pl(px(8.))
-            .child(icon("komado", 24., colors.accent))
+            // Over the icons of the places below.
+            .pl(px(5.))
+            .child(toggle)
+            .child(icon("komado", 24., colors.accent).ml(px(9.)))
             .child(
                 div()
                     .flex_1()
@@ -656,8 +710,7 @@ impl Root {
                     .whitespace_nowrap()
                     .text_color(colors.text)
                     .child("Komado"),
-            )
-            .child(toggle);
+            );
         let name = if has_titlebar(window) { handle(name) } else { name };
         div()
             .id("sidebar")
@@ -827,23 +880,6 @@ impl Root {
     }
 }
 
-/// What is behind a page that has no artwork of its own.
-fn wallpaper(scene: Scene, window: &Window, cx: &App) -> Div {
-    let colors = palette(cx);
-    let glow = linear_gradient(
-        180.,
-        linear_color_stop(colors.accent.opacity(0.1), 0.),
-        linear_color_stop(colors.accent.opacity(0.), 1.),
-    );
-    let cell = if compact(window) { 5. } else { 9. };
-    div()
-        .absolute()
-        .inset_0()
-        .overflow_hidden()
-        .child(div().absolute().top_0().left_0().right_0().h(px(340.)).bg(glow))
-        .child(div().absolute().top(safe_top(window)).right_0().child(pixel::scene(scene, colors.accent, cell)))
-}
-
 /// Makes an element move the window.
 pub fn handle(el: Div) -> Div {
     let el = el.window_control_area(WindowControlArea::Drag);
@@ -875,7 +911,7 @@ fn first_screen(name: &str, cx: &App) -> Option<Route> {
         "activity" => Tab::Activity,
         "downloads" => Tab::Downloads,
         "extensions" => Tab::Extensions,
-        "settings" => Tab::Settings,
+        screen if screen == "settings" || screen.starts_with("settings:") => Tab::Settings,
         _ => {
             // A title with progress goes straight to where it was left.
             if let Some(key) = name.strip_prefix("resume:") {
@@ -907,6 +943,16 @@ impl Render for Root {
         #[cfg(target_os = "android")]
         crate::android::system_bars(crate::theme::is_light(cx));
         let colors = palette(cx);
+        let waves = self.waves(window, cx);
+        let opening = self.opening.is_some().then(|| {
+            div()
+                .id("opening")
+                .absolute()
+                .inset_0()
+                .occlude()
+                .child(opening::opening(colors))
+                .on_mouse_down(MouseButton::Left, cx.listener(|root, _, _, cx| root.opened(cx)))
+        });
         if let Some(lock) = self.lock.clone() {
             let bar = has_titlebar(window).then(|| self.titlebar(false, true, window, cx));
             // Without the app's keys: none of them may lead past it.
@@ -917,15 +963,15 @@ impl Render for Root {
                 .text_color(colors.text)
                 .text_size(px(15.))
                 .font_family(SANS)
-                .child(wallpaper(Scene::Settings, window, cx))
+                .children(waves)
                 .child(div().relative().size_full().child(lock))
+                .children(opening)
                 .children(bar);
         }
-        let (page, immersive) = self.page();
+        let (page, immersive) = self.page(self.painted == Some(colors));
+        self.painted = Some(colors);
         let narrow = compact(window);
         let from = self.from;
-        let wallpaper =
-            self.stack.is_empty().then(|| behind(self.tab)).flatten().map(|scene| wallpaper(scene, window, cx));
         // A field being typed in is worth more than the bar.
         let typing = window.insets().ime.bottom > px(0.);
         div()
@@ -948,11 +994,12 @@ impl Render for Root {
                     cx.propagate();
                 }
             }))
+            .capture_key_down(cx.listener(|root, _, _, cx| root.opened(cx)))
             .on_action(|_: &Search, window, cx| search(window, cx))
             .on_action(cx.listener(|root, _: &FoldSidebar, _, cx| root.fold(cx)))
             .on_action(cx.listener(|root, _: &ShowKeys, window, cx| {
                 root.go(Route::Tab(Tab::Settings), window, cx);
-                root.settings.update(cx, |page, cx| page.show_keys(cx));
+                root.settings.update(cx, |page, cx| page.show_named("about", window, cx));
             }))
             .on_action(cx.listener(|_, _: &NextControl, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &PreviousControl, window, cx| window.focus_prev(cx)))
@@ -965,7 +1012,7 @@ impl Render for Root {
             .font_family(SANS)
             .flex()
             .when(!immersive && !narrow && !self.folded, |el| el.child(self.sidebar(window, cx)))
-            .child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().children(wallpaper).child(
+            .child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().children(waves).child(
                 div().relative().size_full().child(page).with_animation(
                     ("visit", self.visit),
                     Animation::new(Duration::from_millis(340)).with_easing(ease_out_quint()),
@@ -976,5 +1023,6 @@ impl Render for Root {
             .when(has_titlebar(window), |el| el.child(self.titlebar(immersive, narrow, window, cx)))
             .when(!immersive && !narrow && self.folded, |el| el.child(self.edge(window, cx)))
             .child(self.overlay.clone())
+            .children(opening)
     }
 }

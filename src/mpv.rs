@@ -12,6 +12,7 @@ use serde::Deserialize;
 use smallvec::smallvec;
 use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
+    path::Path,
     ptr,
     sync::{
         Arc, Condvar, Mutex,
@@ -209,7 +210,8 @@ pub struct Mpv {
 
 impl Mpv {
     /// `changed` is called from mpv's threads whenever there is a new frame or state.
-    pub fn start(changed: impl Fn() + Send + Sync + 'static) -> Result<Self> {
+    /// Fonts for subtitles are looked for in the folder `fonts` too.
+    pub fn start(fonts: &Path, changed: impl Fn() + Send + Sync + 'static) -> Result<Self> {
         let api = Api::load()?;
         // SAFETY: called as documented: options before mpv_initialize, observers after.
         let handle = unsafe {
@@ -231,6 +233,7 @@ impl Mpv {
                 ("input-default-bindings", "no"),
                 ("input-vo-keyboard", "no"),
                 ("sub-auto", "no"),
+                ("sub-fonts-dir", &fonts.to_string_lossy()),
                 // Scaling is left to the GPU as far as it goes. What mpv still does is not worth more.
                 ("sws-fast", "yes"),
                 ("sws-scaler", "bilinear"),
@@ -317,12 +320,16 @@ impl Mpv {
     }
 
     pub fn set(&self, name: &str, value: &str) {
-        let (Ok(name), Ok(value)) = (CString::new(name), CString::new(value)) else { return };
+        if let Err(error) = self.try_set(name, value) {
+            log::warn!("mpv refused {name}={value}: {error}");
+        }
+    }
+
+    fn try_set(&self, name: &str, value: &str) -> Result<()> {
+        let (name, value) = (CString::new(name)?, CString::new(value)?);
         // SAFETY: both strings outlive the call.
         let set = unsafe { (self.shared.api.set_property)(self.shared.handle, name.as_ptr(), value.as_ptr()) };
-        if let Err(error) = self.shared.api.check(set) {
-            log::warn!("mpv refused {name:?}: {error}");
-        }
+        self.shared.api.check(set)
     }
 
     pub fn state(&self) -> State {
@@ -513,6 +520,7 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::subtitles::Style;
     use std::time::{Duration, Instant};
 
     /// Plays mpv's own test picture through the real library, on machines that have it.
@@ -521,7 +529,13 @@ mod tests {
         if std::env::var_os("KOMADO_TEST_MPV").is_none() {
             return;
         }
-        let mpv = Mpv::start(|| {}).unwrap();
+        let mpv = Mpv::start(Path::new("."), || {}).unwrap();
+        for style in [Style::default(), Style { ground: 70, all: true, height: 9, ..Style::default() }] {
+            // Versions before 0.39 choose the border by the colour behind it.
+            for (name, value) in style.options().into_iter().filter(|(name, _)| *name != "sub-border-style") {
+                mpv.try_set(name, &value).unwrap_or_else(|error| panic!("{name}={value}: {error}"));
+            }
+        }
         mpv.resize(320, 180);
         mpv.set("ao", "null");
         let start = Instant::now();

@@ -114,7 +114,7 @@ impl Render for Lock {
                 .flex_col()
                 .items_center()
                 .gap(px(16.))
-                .child(cat(if self.wrong == 0 { Pose::Sleep } else { Pose::Worry }, 150.))
+                .child(cat(if self.wrong == 0 { Pose::Sleep } else { Pose::Worry }, 128.))
                 .child(
                     div().font_family(DISPLAY).text_size(px(40.)).line_height(relative(1.)).child("Komado is locked"),
                 )
