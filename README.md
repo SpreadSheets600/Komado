@@ -1,44 +1,54 @@
-<p align="center"><img src="assets/readme/banner.gif" alt="Komado: watch anime, read manga" width="100%"></p>
+<p align="center"><img src="assets/readme/banner.gif" alt="Komado. Anime, manga and novels. One window for all of it." width="100%"></p>
 
 <p align="center">
-  One app for anime, manga and novels, on Linux, Windows, macOS and Android.<br>
-  Written in Rust with <a href="https://github.com/zed-industries/gpui">GPUI</a>. It takes the colour of whatever you open.
+  <a href="https://github.com/SpreadSheets600/Komado/releases/latest/download/komado-windows-x64.zip"><img src="assets/readme/windows.png" alt="Download for Windows" width="23%"></a>
+  <a href="https://github.com/SpreadSheets600/Komado/releases/latest/download/komado-linux-x64.tar.gz"><img src="assets/readme/linux.png" alt="Download for Linux" width="23%"></a>
+  <a href="https://github.com/SpreadSheets600/Komado/releases/latest/download/komado-macos-arm64.zip"><img src="assets/readme/macos.png" alt="Download for macOS" width="23%"></a>
+  <a href="https://github.com/SpreadSheets600/Komado/releases/latest/download/komado-android-arm64.apk"><img src="assets/readme/android.png" alt="Download for Android" width="23%"></a>
 </p>
 
-![Home](assets/readme/home.webp)
+![Home on a computer, and a title on a phone](assets/readme/home.webp)
 
-| | |
-| --- | --- |
-| ![A title at random](assets/readme/surprise.webp) | ![The library](assets/readme/library.webp) |
+*Koma* is a panel on a manga page. *Mado* is a window. Komado is both: one app for what you watch and what you
+read, written in Rust with [GPUI](https://github.com/zed-industries/gpui).
 
-## What it does
+## Every title brings its own colour
 
-- **Reads** manga by the page, in pairs or as one long strip.
-- **Reads** novels too, on paper, in the letters and the light you like.
-- **Watches** anime, with subtitles in any font and colour you like, and skips the openings.
-- **Remembers** where you were, and keeps your library and your **AniList** alike in both directions. Five
-  other sites are told too.
-- **Looks** for new episodes and chapters, and downloads them if you want.
-- **Surprises** you when nothing comes to mind: `Ctrl R` picks an anime, a manga or a novel.
-- **Runs** the extensions you know from Mihon, Aniyomi, Mangayomi and LNReader. MangaDex works from the start;
-  add repositories you trust for the rest.
-- **Rests** when you do. Leave it alone, and nothing moves and memory is given back.
+![The app turning green, orange, blue and yellow as titles are opened](assets/readme/colours.webp)
 
-Your own CBZ files and videos, backups, a PIN and everything else are in the settings, which have a search.
-Press `?` for the keys.
+Open something, and buttons, bars and the waves behind them take their colour from its cover.
+
+## What it does, as a manga page
+
+![Six panels: a video with subtitles, a novel, a manga, the library, a title at random and the calendar](assets/readme/comic.webp)
+
+- **Watch** with subtitles in any font and colour you like. Openings are skipped.
+- **Read** manga by the page, in pairs or as one long strip, and novels on the paper and in the letters you like.
+- **Keep** a library that knows where you were. It stays alike with your **AniList**, in both directions, and
+  tells five other sites too.
+- **Know when** the next episode airs. New ones are looked for, and downloaded if you want.
+- **Roll the dice** when nothing comes to mind: `Ctrl R` picks an anime, a manga or a novel.
+
+## The same app in your pocket
+
+![Library, title, manga, novel and a title at random on phones](assets/readme/pocket.webp)
+
+## Where titles come from
+
+**MangaDex** works from the start. For the rest, Komado runs the extensions you know from Mihon, Aniyomi, Mangayomi
+and LNReader: add the repositories you trust. Your own videos and CBZ files work too.
 
 ## Get it
 
-Open the newest green run under
-[Actions](https://github.com/SpreadSheets600/komado/actions/workflows/ci.yml) and take `komado-<system>` from
-its artifacts.
-
 | | |
 | --- | --- |
-| **Windows** | Everything is included. It is not signed, so SmartScreen asks once |
-| **Linux** | Needs Vulkan, and `libmpv2` (or `mpv-libs`, or `mpv`) for video |
-| **macOS** | Apple silicon. `brew install mpv` for video, then right-click and Open |
-| **Android** | 9 or newer, 64-bit ARM |
+| [**Windows**](https://github.com/SpreadSheets600/Komado/releases/latest/download/komado-windows-x64.zip) | Unzip it and open `komado.exe`. It is not signed, so SmartScreen asks once |
+| [**Linux**](https://github.com/SpreadSheets600/Komado/releases/latest/download/komado-linux-x64.tar.gz) | Needs Vulkan, and `libmpv2` (or `mpv-libs`, or `mpv`) for video |
+| [**macOS**](https://github.com/SpreadSheets600/Komado/releases/latest/download/komado-macos-arm64.zip) | Apple silicon. `brew install mpv` for video, then right-click and Open |
+| [**Android**](https://github.com/SpreadSheets600/Komado/releases/latest/download/komado-android-arm64.apk) | 9 or newer, 64-bit ARM |
+
+What changed is in the [releases](https://github.com/SpreadSheets600/Komado/releases). Press `?` in the app for its
+keys; backups, a PIN and everything else are in the settings, which have a search.
 
 ## Build it
 
@@ -50,3 +60,9 @@ GitHub does: push a branch, and [`ci.yml`](.github/workflows/ci.yml) builds and 
 GPL-3.0-or-later. The extension host comes from [SCANCORE](https://github.com/medium-gh/scancore), titles and
 artwork from AniList, most icons from pixelarticons (MIT). Fonts: Jersey 20, Bricolage Grotesque, Comic Neue,
 PT Serif, Courier Prime and Literata (OFL). The cat is [ours](assets/mascot/draw.py).
+
+In the pictures: [Pepper & Carrot](https://www.peppercarrot.com) by David Revoy (CC BY 4.0),
+[Sintel](https://durian.blender.org) © Blender Foundation (CC BY 3.0), and *Alice's Adventures in Wonderland*.
+Everything else shown belongs to its owners.
+
+<p align="center"><img src="assets/readme/asleep.gif" alt="The cat, asleep. Leave Komado alone, and nothing moves and memory goes back." width="100%"></p>
