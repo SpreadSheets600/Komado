@@ -259,7 +259,7 @@ fn format_name(format: &str) -> String {
     }
 }
 
-/// AniList descriptions carry a little HTML.
+/// AniList descriptions carry a little HTML, those of some sources Markdown.
 pub fn plain_text(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut in_tag = false;
@@ -276,7 +276,8 @@ pub fn plain_text(html: &str) -> String {
         .replace("&#039;", "'")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
-        .replace("&amp;", "&");
+        .replace("&amp;", "&")
+        .replace("**", "");
     let lines: Vec<_> = out.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
     lines.join("\n")
 }
@@ -553,7 +554,7 @@ mod tests {
 
     #[test]
     fn descriptions_become_plain_text() {
-        assert_eq!(plain_text("A <i>hero</i>&#039;s end.<br><br>\n\n(Source: X)"), "A hero's end.\n(Source: X)");
+        assert_eq!(plain_text("A <i>hero</i>&#039;s end.<br><br>\n\n**Source:** X"), "A hero's end.\nSource: X");
     }
 
     #[test]

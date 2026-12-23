@@ -8,6 +8,7 @@ use crate::store::now;
 use crate::theme::{DISPLAY, palette, palette_of};
 use crate::ui::*;
 use gpui::{prelude::*, *};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 const CACHE: &str = "discover-3";
@@ -186,7 +187,8 @@ impl Home {
     /// Covers for the first screen of someone new.
     pub fn covers(&self) -> Vec<Work> {
         let of = |ix: usize| LISTINGS.iter().filter_map(move |listing| self.discover.list(listing).get(ix));
-        (0..8).flat_map(of).cloned().collect()
+        let mut seen = HashSet::new();
+        (0..8).flat_map(of).filter(|work| seen.insert(&work.key)).cloned().collect()
     }
 
     pub fn seed(&self) -> Option<Hsla> {

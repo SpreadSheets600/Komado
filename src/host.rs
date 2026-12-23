@@ -118,7 +118,9 @@ impl Inner {
         let waiting = self.waiting.lock().unwrap().remove(&message.get("id")?.as_u64()?)?;
         let result = match message.get("error") {
             Some(error) => {
-                let text = error["message"].as_str().unwrap_or("The extension failed.").replace("SCANCORE", "Komado");
+                // The rest of a long one is for programmers, and in the log.
+                let text = error["message"].as_str().and_then(|text| text.lines().next());
+                let text = text.unwrap_or("The extension failed.").replace("SCANCORE", "Komado");
                 Err(match error["verifyUrl"].as_str() {
                     Some(url) => {
                         let agent = error["verifyAgent"].as_str().unwrap_or(USER_AGENT);
