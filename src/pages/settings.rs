@@ -1,5 +1,7 @@
+use crate::app::refresh;
 use crate::core::Core;
 use crate::downloads;
+use crate::extensions;
 use crate::overlay::say;
 use crate::pages::{
     keeping::{backups, syncing},
@@ -77,6 +79,21 @@ fn save(key: &str, value: &str, cx: &mut App) {
     }
     cx.global_mut::<Theme>().read(&core.store);
     cx.refresh_windows();
+    if key == "language" {
+        keep_own(cx);
+    }
+}
+
+/// Has what comes with Komado here, in the language chosen.
+pub fn keep_own(cx: &mut App) {
+    let core = Core::get(cx);
+    cx.spawn(async move |cx| {
+        if let Err(error) = extensions::keep_own(core).await {
+            log::warn!("installing what comes with Komado: {error}");
+        }
+        cx.update(refresh);
+    })
+    .detach();
 }
 
 /// A box with the name of a setting and what it does.
