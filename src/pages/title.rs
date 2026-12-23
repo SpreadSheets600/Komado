@@ -195,7 +195,7 @@ impl TitlePage {
             genres: Vec<String>,
         }
         let core = Core::get(cx);
-        let Some(link) = self.work.link.clone() else { return };
+        let Some(link) = self.work.origin().cloned() else { return };
         cx.spawn(async move |this, cx| {
             let found: Result<Found> = async {
                 let extension = core.store.extension(&link.pkg)?;
@@ -314,10 +314,11 @@ impl TitlePage {
 
     fn use_link(&mut self, link: Link, cx: &mut Context<Self>) {
         // The one from before sources were remembered in a list of their own.
-        if let Some(before) = self.work.link.replace(link)
-            && self.links.iter().all(|known| !known.same_source(&before))
-        {
-            self.remember(before, cx);
+        if let Some(before) = self.work.link.replace(link) {
+            if self.links.iter().all(|known| !known.same_source(&before)) {
+                self.remember(before.clone(), cx);
+            }
+            self.work.origin.get_or_insert(before);
         }
         if let Err(error) = Core::get(cx).store.save_work(&self.work) {
             log::error!("saving {}: {error}", self.work.title);

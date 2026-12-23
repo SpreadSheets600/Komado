@@ -100,6 +100,7 @@ impl Installed {
             genres: Vec::new(),
             anilist: None,
             link: Some(self.link(source, item)),
+            origin: None,
         }
     }
 }

@@ -195,6 +195,7 @@ impl Media {
             genres: self.genres.clone(),
             anilist: Some(self.id),
             link: None,
+            origin: None,
         }
     }
 }
