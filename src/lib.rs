@@ -92,7 +92,9 @@ fn follow_downloads(cx: &mut App) {
     downloads::start(&core);
     cx.spawn(async move |cx| {
         let mut seen = 0;
-        for turn in 1u64.. {
+        let mut turn = 0u64;
+        loop {
+            turn += 1;
             cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
             // Those that waited for Wi-Fi may go on now.
             if cfg!(target_os = "android") && turn % 40 == 0 && core.store.next_download().is_ok_and(|d| d.is_some()) {
