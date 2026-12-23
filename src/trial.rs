@@ -2,6 +2,7 @@
 
 use crate::art::{ArtKey, Fit, load};
 use crate::core::Core;
+use crate::downloads;
 use crate::extensions::{Installed, Item, Items, Source, about, entries, similarity};
 use crate::model::{Entry, Kind, Work};
 use crate::pages::reader::fetch_pages;
@@ -24,7 +25,7 @@ pub fn steps(kind: Kind) -> [&'static str; 4] {
 pub async fn run(core: &Core, extension: &Installed, source: &Source, wanted: &Work, mut tell: impl FnMut(Outcome)) {
     let mut since = Instant::now();
     let mut told = |found: Result<String>| {
-        tell((found.map_err(|error| error.to_string()), since.elapsed()));
+        tell((found.map_err(|error| format!("{error:#}")), since.elapsed()));
         since = Instant::now();
     };
     let work = match search(core, extension, source, wanted).await {
@@ -82,7 +83,7 @@ async fn details(core: &Core, work: &Work) -> Result<String> {
     let mut has = Vec::new();
     let work = Work { cover: about.cover.or(work.cover.clone()), ..work.clone() };
     if let Some(cover) = ArtKey::cover(&work, Fit::Thumb) {
-        load(core.clone(), cover).await.context("The cover did not load.")?;
+        load(core.clone(), cover).await.context("The cover did not load")?;
         has.push("cover".to_owned());
     }
     if about.description.is_some_and(|text| !text.trim().is_empty()) {
@@ -107,24 +108,29 @@ async fn list(core: &Core, work: &Work) -> Result<(Entry, String)> {
 async fn pages(core: &Core, work: &Work, entry: &Entry) -> Result<String> {
     let pages = fetch_pages(core, work, entry).await?;
     let first = ArtKey { origin: pages[0].clone(), fit: Fit::Page };
-    let page = load(core.clone(), first).await.context("The first page did not load.")?;
+    let page = load(core.clone(), first).await.context("The first page did not load")?;
     Ok(format!("{} pages, the first is {} × {}", pages.len(), page.width, page.height))
 }
 
+/// Like the player, it takes the next video when one does not answer.
 async fn video(core: &Core, work: &Work, entry: &Entry) -> Result<String> {
     let stream = Stream::open(core.clone(), work, entry).await?;
     let (_, videos) = stream.first().await?;
-    let video = stream.resolve(&videos[preferred(core, &videos)]).await?;
-    let (own, name) = (core.clone(), video.title.clone());
-    blocking::unblock(move || {
-        let ask = own.http.get(&video.url);
-        // The answer is enough: what follows is the whole episode.
-        video.headers.iter().fold(ask, |ask, (name, value)| ask.header(name, value)).call().map(drop)
-    })
-    .await
-    .context("The address of the video does not answer.")?;
-    let servers = stream.hosters.len();
-    Ok(format!("{name}, from {servers} server{}", if servers == 1 { "" } else { "s" }))
+    let first = preferred(core, &videos);
+    let mut failure = None;
+    for ix in std::iter::once(first).chain((0..videos.len()).filter(|ix| *ix != first)) {
+        let title = &videos[ix].title;
+        let answered = async {
+            let (core, video) = (core.clone(), stream.resolve(&videos[ix]).await?);
+            blocking::unblock(move || downloads::answers(&core, &video)).await
+        };
+        match answered.await {
+            Ok(()) if ix == first => return Ok(format!("{title} plays, one of {}", videos.len())),
+            Ok(()) => return Ok(format!("{title} plays, {} does not", videos[first].title)),
+            Err(error) => _ = failure.get_or_insert(error),
+        }
+    }
+    Err(failure.context("The source has no video for this episode.")?.context("None of its videos answers"))
 }
 
 #[cfg(test)]

@@ -221,9 +221,11 @@ pub fn start(core: &Core) {
     }
     let core = core.clone();
     std::thread::spawn(move || {
+        let mut any = false;
         while !paused(&core)
             && let Some(next) = core.store.next_download().ok().flatten()
         {
+            any = true;
             tell_system(&core, Some(&next));
             let (work, key) = (next.work.key.clone(), next.entry.key());
             let result = block_on(fetch(&core, &next));
@@ -245,7 +247,7 @@ pub fn start(core: &Core) {
         core.queue.running.store(false, Ordering::Relaxed);
         core.queue.changed();
         tell_system(&core, None);
-        if !paused(&core) {
+        if any && !paused(&core) {
             let failed = core.store.downloads().unwrap_or_default().iter().filter(|d| d.state == State::Failed).count();
             let text = match failed {
                 0 => "Everything is downloaded.".to_owned(),
@@ -479,6 +481,12 @@ fn extension(url: &str) -> Option<String> {
 struct Web<'a> {
     core: &'a Core,
     headers: &'a HashMap<String, String>,
+}
+
+/// Whether the address of a video leads anywhere. Blocks.
+pub fn answers(core: &Core, video: &Video) -> Result<()> {
+    // The answer is enough: what follows it is the whole episode.
+    Web { core, headers: &video.headers }.ask(&video.url, None).map(drop)
 }
 
 impl Web<'_> {

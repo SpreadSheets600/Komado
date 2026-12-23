@@ -3,6 +3,7 @@ use crate::art::{ArtKey, Fit};
 use crate::core::Core;
 use crate::extensions::{self, Installed, Package, Repo};
 use crate::input::{FieldEvent, TextField};
+use crate::mascot::Pose;
 use crate::model::{Kind, Work};
 use crate::pages::{
     browse::field,
@@ -58,6 +59,7 @@ enum Row {
     Heading(String),
     Installed(Box<Installed>, Option<Package>),
     Available(Package),
+    Nothing,
     Bottom,
 }
 
@@ -102,7 +104,15 @@ impl Extensions {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let store = &Core::get(cx).store;
         self.repos = store.repos().unwrap_or_default();
+        let first = self.rows.is_empty();
         self.installed = store.extensions().unwrap_or_default();
+        // Opens on a kind there is something of.
+        if first
+            && self.repos.is_empty()
+            && let Some(any) = self.installed.first()
+        {
+            self.kind = any.package.kind;
+        }
         self.arrange(cx);
     }
 
@@ -140,6 +150,9 @@ impl Extensions {
             rows.push(Row::Heading("Available".into()));
         }
         rows.extend(available.into_iter().map(Row::Available));
+        if rows.len() == 1 {
+            rows.push(Row::Nothing);
+        }
         rows.push(Row::Bottom);
         self.list.splice(0..self.list.item_count(), rows.len());
         self.rows = rows;
@@ -298,6 +311,16 @@ impl Extensions {
             Row::Heading(text) => heading(text, cx).pt(px(26.)).pb(px(12.)),
             Row::Installed(extension, newer) => self.installed(*extension, newer, window, cx).mb(px(8.)),
             Row::Available(package) => self.available(package, window, cx).mb(px(8.)),
+            Row::Nothing => {
+                let kind = self.kind.shelf().to_lowercase();
+                let (title, text) = if self.filter.read(cx).text().is_empty() {
+                    let text = "Paste the link of a repository above, and what it offers is listed here.";
+                    (format!("No {kind} extensions yet"), text)
+                } else {
+                    (format!("No {kind} extension by that name"), "Check the spelling, or add another repository.")
+                };
+                notice(Pose::Sleep, title, text, cx).pt(px(36.))
+            }
             Row::Bottom => div().h(safe_bottom(window)),
         };
         div().pl(left).pr(right).child(row.w_full().max_w(px(860.))).into_any_element()
@@ -401,8 +424,8 @@ impl Extensions {
         }
         let going = self.trials.values().flatten().any(|trial| !trial.ended);
         let unit = self.kind.unit().to_lowercase();
-        let files = if self.kind == Kind::Anime { "its video plays" } else { "its pages open" };
-        let about = format!("Looks a title up in each extension, then checks that its cover, {unit}s and {files}.");
+        let files = if self.kind == Kind::Anime { "video" } else { "pages" };
+        let about = format!("Looks a title up in each extension, then opens its cover, {unit}s and {files}.");
         let test = button("test", "Test all", Some("flask-conical"), Tone::Primary, cx)
             .h(px(50.))
             .on_click(cx.listener(|page, _, _, cx| page.test(None, false, cx)));

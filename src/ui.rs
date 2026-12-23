@@ -124,7 +124,7 @@ pub fn button(
         .rounded_full()
         .bg(bg)
         .when(tone == Tone::Primary, |el| {
-            el.shadow(vec![BoxShadow::new(px(0.), px(6.), colors.accent.opacity(0.32)).blur_radius(px(22.))])
+            el.shadow(vec![BoxShadow::new(px(0.), px(6.), colors.accent.opacity(0.26)).blur_radius(px(16.))])
         })
         .hover(|s| s.bg(bg.blend(colors.text.opacity(0.1))))
         .active(|s| s.opacity(0.8))
@@ -206,7 +206,6 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
             .aria_selected(on)
             .relative()
             .flex()
-            .flex_1()
             .items_center()
             .justify_center()
             .h(px(36.))
@@ -229,13 +228,16 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         )
     });
     div()
+        .flex()
         .flex_none()
+        .items_center()
         .p(px(3.))
         .rounded_full()
         .bg(colors.raised)
         .border_1()
         .border_color(colors.line)
-        .child(div().relative().flex().children(pill).children(buttons))
+        // A grid, for its columns are all as wide as the widest.
+        .child(div().relative().w_full().grid().grid_cols(choices.len() as u16).children(pill).children(buttons))
 }
 
 /// A short fact in a pill of its own.
@@ -866,7 +868,8 @@ pub fn loading(id: impl Into<ElementId>, cx: &App) -> Div {
                 .child(wind)
                 .child(div().absolute().top_0().left(px(ROOM / 2. - 62.)).child(koma(Pose::Run, 148.))),
         )
-        .child(div().font_family(DISPLAY).text_size(px(13.)).text_color(colors.muted).child("読み込み中 · Loading"))
+        .child(div().font_family(DISPLAY).text_size(px(22.)).line_height(px(26.)).child("読み込み中"))
+        .child(div().text_size(px(13.)).text_color(colors.muted).child("Loading"))
 }
 
 /// For something that takes a moment inside a row.

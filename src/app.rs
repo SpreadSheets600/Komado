@@ -680,7 +680,8 @@ fn wallpaper(word: &'static str, narrow: bool, cx: &App) -> Div {
                 .text_size(px(size))
                 .line_height(relative(1.))
                 .whitespace_nowrap()
-                .text_color(colors.text.opacity(0.055))
+                // Solid, or the dots behind make it hard to read.
+                .text_color(colors.bg.blend(colors.accent.opacity(0.13)))
                 .child(word),
         )
 }

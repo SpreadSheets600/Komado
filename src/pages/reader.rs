@@ -960,7 +960,7 @@ pub fn top_bar(work: &Work, entry: &Entry, window: &Window, cx: &App) -> Div {
         .left_0()
         .right_0()
         .occlude()
-        .pt(window.insets().safe_area.top + px(12.))
+        .pt(safe_top(window) + px(if has_titlebar(window) { 2. } else { 12. }))
         .pb(px(30.))
         .px(bar_side(window))
         .bg(shade(180., cx))

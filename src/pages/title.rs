@@ -837,8 +837,8 @@ impl TitlePage {
                     .right_0()
                     .h(height)
                     .child(art)
-                    .child(scrim(0., colors.bg, if narrow { 1. } else { 0.85 }).top(relative(0.1)))
-                    .when(!narrow, |el| el.child(scrim(90., colors.bg, 0.85)))
+                    .child(scrim(0., colors.bg, if narrow { 1. } else { 0.9 }).top(relative(0.1)))
+                    .when(!narrow, |el| el.child(scrim(90., colors.bg, 0.95)))
                     .child(div().absolute().left_0().right_0().bottom_0().h(height * 0.3).child(halftone(
                         colors.bg,
                         if narrow { 8. } else { 11. },
@@ -998,7 +998,7 @@ impl TitlePage {
         );
         let row = div().flex().flex_wrap().items_center().gap(px(10.));
         let row = if related { row.child(parts) } else { row.child(heading(entries, cx).pr(px(8.))) };
-        let page = div().pl(left).pr(right).pt(px(34.)).pb(px(12.)).flex().flex_col().gap(px(16.));
+        let page = div().w_full().pl(left).pr(right).pt(px(34.)).pb(px(12.)).flex().flex_col().gap(px(16.));
         if self.part == Part::Related {
             return page.child(row);
         }
