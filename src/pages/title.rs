@@ -485,8 +485,8 @@ impl TitlePage {
                     }
                     Some(error) if !page.looked && !stays => page.look(Some(error), cx),
                     Some(error) if !empty => {
+                        page.listed(Vec::new(), cx);
                         page.stage = Stage::Failed(error);
-                        cx.notify();
                     }
                     _ => page.listed(Vec::new(), cx),
                 }
