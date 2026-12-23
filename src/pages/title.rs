@@ -23,16 +23,22 @@ use crate::theme::{DISPLAY, palette};
 use crate::trackers;
 use crate::ui::*;
 use anyhow::Result;
-use futures::stream::{FuturesUnordered, StreamExt};
+use futures::{
+    FutureExt,
+    future::{Either, pending, select},
+    stream::{FuturesUnordered, StreamExt},
+};
 use gpui::{prelude::*, *};
 use serde_json::json;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
+    time::Duration,
 };
 
 const DETAILS_FRESH: i64 = 6 * 3600;
 const MAX_SOURCES: usize = 12;
+const PATIENCE: Duration = Duration::from_secs(4);
 
 type Act = Box<dyn Fn(&mut TitlePage, &mut Context<TitlePage>)>;
 
@@ -317,22 +323,51 @@ impl TitlePage {
         }
         let work = self.work.clone();
         self.search = cx.spawn(async move |this, cx| {
-            let mut asked: FuturesUnordered<_> =
-                sources.iter().map(|(extension, source)| find(&core, &work, extension, source)).collect();
+            let (core, work) = (&core, &work);
+            let ask = async |rank: usize| {
+                let (extension, source) = &sources[rank];
+                (rank, find(core, work, extension, source).await)
+            };
+            let mut asked: FuturesUnordered<_> = (0..sources.len()).map(&ask).collect();
+            let mut waiting: HashSet<usize> = (0..sources.len()).collect();
+            let mut first: Option<(usize, Link)> = None;
+            let mut patience = pending().boxed_local();
             let mut best: Option<(f32, Link)> = None;
             let mut error = failure.clone();
-            while let Some(found) = asked.next().await {
-                match found {
-                    Ok(Some((score, link))) if score > 0.95 => {
-                        this.update(cx, |page, cx| page.found(link, cx)).ok();
+            loop {
+                let late = match select(asked.next(), &mut patience).await {
+                    Either::Left((None, _)) => break,
+                    Either::Left((Some((rank, found)), _)) => {
+                        waiting.remove(&rank);
+                        match found {
+                            Ok(Some((score, link))) if score > 0.95 => {
+                                this.update(cx, |page, cx| page.found(link.clone(), cx)).ok();
+                                if first.is_none() {
+                                    patience = cx.background_executor().timer(PATIENCE).boxed_local();
+                                }
+                                if first.as_ref().is_none_or(|(top, _)| rank < *top) {
+                                    first = Some((rank, link));
+                                }
+                            }
+                            Ok(Some((score, link))) if best.as_ref().is_none_or(|(top, _)| score > *top) => {
+                                best = Some((score, link));
+                            }
+                            Ok(_) => {}
+                            Err(problem) => {
+                                error.get_or_insert(problem.to_string());
+                            }
+                        }
+                        false
                     }
-                    Ok(Some((score, link))) if best.as_ref().is_none_or(|(top, _)| score > *top) => {
-                        best = Some((score, link));
+                    Either::Right(_) => {
+                        patience = pending().boxed_local();
+                        true
                     }
-                    Ok(_) => {}
-                    Err(problem) => {
-                        error.get_or_insert(problem.to_string());
-                    }
+                };
+                if let Some((rank, link)) = &first
+                    && (late || waiting.iter().all(|other| other > rank))
+                {
+                    this.update(cx, |page, cx| page.settle_on(link, cx)).ok();
                 }
             }
             this.update(cx, |page, cx| {
@@ -351,11 +386,22 @@ impl TitlePage {
     }
 
     fn found(&mut self, link: Link, cx: &mut Context<Self>) {
-        if matches!(self.stage, Stage::Looking | Stage::Failed(_)) {
+        if matches!(self.stage, Stage::Failed(_)) && !Core::get(cx).store.stays(&self.work) {
             return self.choose(link, cx);
         }
         self.remember(link, cx);
         cx.notify();
+    }
+
+    fn settle_on(&mut self, link: &Link, cx: &mut Context<Self>) {
+        if matches!(self.stage, Stage::Looking) {
+            self.choose(link.clone(), cx);
+        }
+    }
+
+    fn stay_with(&mut self, link: Link, cx: &mut Context<Self>) {
+        self.arrange("source", "1", cx);
+        self.choose(link, cx);
     }
 
     fn remember(&mut self, link: Link, cx: &mut Context<Self>) {
@@ -394,8 +440,8 @@ impl TitlePage {
 
     fn load_entries(&mut self, cx: &mut Context<Self>) {
         let (core, kind) = (Core::get(cx), self.work.kind);
-        let mut links = self.links.clone();
-        links.sort_by_key(|link| !self.work.link.as_ref().is_some_and(|own| own.same_source(link)));
+        let links = core.store.tries(&self.work).unwrap_or_default();
+        let stays = core.store.stays(&self.work);
         self.stage = Stage::Loading;
         self.swapped = None;
         if !self.entries.is_empty() {
@@ -411,10 +457,8 @@ impl TitlePage {
                     Ok(entries) => {
                         let link = link.clone();
                         let swapped = (link != links[0]).then(|| {
-                            format!(
-                                "{} did not work just now. This is from {}.",
-                                links[0].source_name, link.source_name
-                            )
+                            let why = if empty { "has nothing of this" } else { "did not work just now" };
+                            format!("{} {why}. This is from {}.", links[0].source_name, link.source_name)
                         });
                         this.update(cx, |page, cx| {
                             page.swapped = swapped;
@@ -430,7 +474,8 @@ impl TitlePage {
                 }
             }
             this.update(cx, |page, cx| {
-                if let Some(new) = page.links.iter().find(|link| !links.contains(link)).cloned() {
+                let new = page.links.iter().find(|link| !stays && !links.contains(link));
+                if let Some(new) = new.cloned() {
                     return page.choose(new, cx);
                 }
                 match failure {
@@ -438,7 +483,7 @@ impl TitlePage {
                         page.swapped = Some(format!("This list is from last time. {error}"));
                         cx.notify();
                     }
-                    Some(error) if !page.looked => page.look(Some(error), cx),
+                    Some(error) if !page.looked && !stays => page.look(Some(error), cx),
                     Some(error) if !empty => {
                         page.stage = Stage::Failed(error);
                         cx.notify();
@@ -932,7 +977,7 @@ impl TitlePage {
             .map(|(ix, item)| {
                 let link = extension.link(source, item);
                 card(("match", ix), &extension.work(source, item), Some(String::new()), None, px(112.), window, cx)
-                    .on_click(cx.listener(move |page, _, _, cx| page.choose(link.clone(), cx)))
+                    .on_click(cx.listener(move |page, _, _, cx| page.stay_with(link.clone(), cx)))
             })
             .collect();
         let empty = found.is_empty();
@@ -1203,7 +1248,7 @@ impl TitlePage {
                 let on = own.is_some_and(|own| own.same_source(link));
                 let link = link.clone();
                 chip(("known", ix), link.source_name.clone(), on, cx)
-                    .on_click(cx.listener(move |page, _, _, cx| page.choose(link.clone(), cx)))
+                    .on_click(cx.listener(move |page, _, _, cx| page.stay_with(link.clone(), cx)))
             })
             .collect();
         let swapped = self.swapped.clone().map(|why| div().text_size(px(14.)).text_color(colors.muted).child(why));
@@ -1244,13 +1289,22 @@ impl TitlePage {
                 if page.work.title.is_empty() { page.load_details(cx) } else { page.connect(cx) }
             }))
         };
+        let add = |cx: &App| {
+            button("add", "Add extensions", Some("plus"), Tone::Primary, cx)
+                .on_click(|_, window, cx| go(Route::Tab(Tab::Extensions), window, cx))
+        };
         let (note, action) = match &self.stage {
             Stage::Looking | Stage::Loading => return Some(loading("entries-loading", cx).into_any_element()),
             Stage::Ready if self.order.is_empty() && !self.entries.is_empty() => {
                 (notice(Pose::Sleep, "Nothing to show", "Take a filter off the list to see the others.", cx), None)
             }
             Stage::Ready if self.entries.is_empty() => (
-                notice(Pose::Sleep, format!("No {unit}s here"), "This source has the title but nothing in it yet.", cx),
+                notice(
+                    Pose::Sleep,
+                    format!("No {unit}s here"),
+                    "This source has the title but nothing in it. Choose another one above.",
+                    cx,
+                ),
                 None,
             ),
             Stage::Ready => return None,
@@ -1261,14 +1315,16 @@ impl TitlePage {
                     format!("Add the link of an extension repository, install from it, and its {unit}s show up here."),
                     cx,
                 ),
-                Some(
-                    button("add", "Add extensions", Some("plus"), Tone::Primary, cx)
-                        .on_click(|_, window, cx| go(Route::Tab(Tab::Extensions), window, cx)),
-                ),
+                Some(add(cx)),
             ),
             Stage::NotFound => (
-                notice(Pose::Worry, "Not in your sources", "Choose a source above to look for it by another name.", cx),
-                None,
+                notice(
+                    Pose::Worry,
+                    "Not in your sources",
+                    "Choose a source above to look for it by another name, or add an extension that has it.",
+                    cx,
+                ),
+                Some(add(cx)),
             ),
             Stage::Failed(error) => {
                 let error = error.clone();

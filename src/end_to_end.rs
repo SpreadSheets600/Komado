@@ -258,8 +258,12 @@ fn extensions_give_pages_and_video() {
             let pages: Vec<Value> = core.host.source(&extension, &link.source, "pages", params).await?;
             anyhow::Ok((link.pkg.clone(), pages.len()))
         };
-        let found = from_any(&core, &elsewhere, &gone, ask).await.unwrap();
+        let found = from_any(&core, &elsewhere, &gone, &ask).await.unwrap();
         assert_eq!(found, (extension.package.pkg.clone(), 8));
+        let stays = format!("title.source:{}", work.key);
+        core.store.set_setting(&stays, "1").unwrap();
+        assert!(from_any(&core, &elsewhere, &gone, &ask).await.is_err(), "a chosen source stays");
+        core.store.set_setting(&stays, "0").unwrap();
         let ask = async |work: &Work, _: &Entry| {
             let own = work.link == elsewhere.link;
             if own { std::future::pending().await } else { anyhow::Ok(work.link.clone()) }

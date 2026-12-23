@@ -10,8 +10,10 @@ macro_rules! icons {
 }
 
 icons![
+    "arrow-down",
     "arrow-left",
     "arrow-right",
+    "arrow-up",
     "arrow-up-down",
     "book-open",
     "bookmark",
@@ -36,6 +38,7 @@ icons![
     "flask-conical",
     "folder",
     "folder-open",
+    "grip-vertical",
     "hash",
     "history",
     "house",

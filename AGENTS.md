@@ -80,8 +80,10 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
 
 ## Rules
 
-- Komado ships one source, MangaDex, through the public API it has for apps (`assets/sources/mangadex.js`). It
-  names no other: people add their own extension repositories.
+- Komado ships three sources (`assets/sources/`), each through what the site offers to apps: MangaDex, Project
+  Gutenberg, and what the Internet Archive has of free animation. It names no other, and none that shows what it has
+  no right to: people add their own extension repositories.
+- A source someone chose for a title stays (`store.stays`): nothing falls back to another one, also not when it fails.
 - Everything asked of AniList goes through `anilist::ask`, with what it costs. AniList allows 30 a minute and
   counts every list in a question and every title saved, not requests.
 - Network and file work goes through `blocking::unblock`, never on the UI thread. Single SQLite rows
