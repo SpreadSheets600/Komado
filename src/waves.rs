@@ -14,14 +14,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The side of a square.
+/// The side of a square, and how many dots of the picture that is. The graphics card makes it larger, and
+/// two are enough to keep the edges.
 const CELL: f32 = 3.;
+const DOTS: usize = 2;
 const SHADES: usize = 3;
 /// Between two pictures: an old game's pace while they only drift, and more under a hand.
-const DRIFT: Duration = Duration::from_millis(110);
+const DRIFT: Duration = Duration::from_millis(140);
 const QUICK: Duration = Duration::from_millis(45);
 /// Without a hand on anything for this long, nothing moves any more.
-const REST: Duration = Duration::from_secs(45);
+const REST: Duration = Duration::from_secs(30);
 /// How long the dent of the pointer and a ring last.
 const DENT: f32 = 0.9;
 const RING: f32 = 1.1;
@@ -68,6 +70,8 @@ pub struct Waves {
     stepped: Instant,
     began: Option<Instant>,
     active: bool,
+    /// Where the pointer was last seen. Its events come again whenever something is drawn.
+    pointer: Option<Point<Pixels>>,
     trail: Vec<(Point<Pixels>, Instant)>,
     rings: Vec<(Point<Pixels>, Instant)>,
     /// Something is to be drawn even at rest.
@@ -88,6 +92,7 @@ impl Waves {
             stepped: now,
             began: None,
             active: true,
+            pointer: None,
             trail: Vec::new(),
             rings: Vec::new(),
             stale: true,
@@ -175,16 +180,13 @@ impl Waves {
             self.time += since(self.stepped).min(0.2);
         }
         self.stepped = now;
-        // Dense screens get a square of the screen's dots for each of ours, which nobody can tell.
-        let dot = if self.scale >= 2. { self.scale.floor() } else { 1. };
-        let dots = (CELL * self.scale / dot).round().max(1.);
-        let cell = dots * dot / self.scale;
+        // As many whole dots of the screen for each.
+        let cell = (CELL * self.scale).round().max(1.) / self.scale;
         let place = |at: Point<Pixels>| (f32::from(at.x) / cell, f32::from(at.y) / cell);
         let grain = if look.motion == Motion::Still { 0. } else { coming.max(0.) * 4. };
         let sketch = Sketch {
             columns: (f32::from(self.room.width) / cell).ceil() as usize,
             rows: (f32::from(self.room.height) / cell).ceil() as usize,
-            dots: dots as usize,
             cell,
             wide: look.wide / cell,
             time: self.time,
@@ -197,6 +199,9 @@ impl Waves {
     }
 
     fn pointed(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if self.pointer.replace(at) == Some(at) {
+            return;
+        }
         let far = |last: &(Point<Pixels>, Instant)| (last.0 - at).magnitude() > 14.;
         if self.look.is_some_and(|look| look.motion == Motion::Moving) && self.trail.last().is_none_or(far) {
             self.trail.push((at, Instant::now()));
@@ -264,8 +269,7 @@ fn bytes(color: Hsla) -> [u8; 4] {
 struct Sketch {
     columns: usize,
     rows: usize,
-    /// Dots of the picture along a square, and how long that is on screen.
-    dots: usize,
+    /// How long a square is on screen.
     cell: f32,
     wide: f32,
     time: f32,
@@ -306,8 +310,8 @@ impl Sketch {
 
     fn draw(&self) -> Arc<RenderImage> {
         let shades = self.shades();
-        let line = self.columns * self.dots * 4;
-        let mut dots = Vec::with_capacity(line * self.rows * self.dots);
+        let line = self.columns * DOTS * 4;
+        let mut dots = Vec::with_capacity(line * self.rows * DOTS);
         for row in 0..self.rows {
             let start = dots.len();
             let from = row / self.grain * self.grain * self.columns;
@@ -316,15 +320,15 @@ impl Sketch {
                     0 => [0; 4],
                     shade => self.shades[shade - 1],
                 };
-                for _ in 0..self.dots {
+                for _ in 0..DOTS {
                     dots.extend_from_slice(&color);
                 }
             }
-            for _ in 1..self.dots {
+            for _ in 1..DOTS {
                 dots.extend_from_within(start..start + line);
             }
         }
-        let (width, height) = (self.columns * self.dots, self.rows * self.dots);
+        let (width, height) = (self.columns * DOTS, self.rows * DOTS);
         let image = RgbaImage::from_raw(width as u32, height as u32, dots).expect("as many dots as it is large");
         Arc::new(RenderImage::new(smallvec![Frame::new(image)]))
     }
@@ -407,7 +411,6 @@ mod tests {
         Sketch {
             columns: 480,
             rows: 300,
-            dots: 3,
             cell: 3.,
             wide: 370.,
             time: 40.,
@@ -447,7 +450,7 @@ mod tests {
     fn a_picture_is_as_large_as_its_squares() {
         for grain in [1, 4, 16] {
             let image = Sketch { grain, ..sketch() }.draw();
-            assert_eq!((image.size(0).width.0, image.size(0).height.0), (1440, 900));
+            assert_eq!((image.size(0).width.0, image.size(0).height.0), (960, 600));
         }
     }
 }

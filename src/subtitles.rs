@@ -43,7 +43,7 @@ pub const EDGE_COLORS: [(&str, &str); 5] = [
     ("#ffffff", "White"),
 ];
 pub const EDGES: [(Edge, &str); 4] =
-    [(Edge::None, "None"), (Edge::Outline, "Outline"), (Edge::Thick, "Thick"), (Edge::Shadow, "Shadow")];
+    [(Edge::None, "None"), (Edge::Outline, "Thin"), (Edge::Thick, "Thick"), (Edge::Shadow, "Shadow")];
 /// How dark the box behind them is, in percent.
 pub const GROUNDS: [(u8, &str); 4] = [(0, "None"), (45, "Faint"), (70, "Dark"), (100, "Solid")];
 /// The smallest and the largest, of what is usual.

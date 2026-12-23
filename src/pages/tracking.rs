@@ -91,7 +91,7 @@ fn anilist(all: bool, window: &Window, cx: &mut Context<Settings>) -> Vec<Row> {
     let (sign, text) = match (&error, synced(&core)) {
         _ if running => (None, "Looking at both sides".to_owned()),
         (Some(error), _) => (Some("triangle-alert"), error.clone()),
-        (None, Some(when)) => (Some("circle-check"), format!("Alike since {when}")),
+        (None, Some(when)) => (Some("circle-check"), format!("Both alike as of {when}")),
         (None, None) => (Some("clock"), "Not compared yet".into()),
     };
     let state = div()

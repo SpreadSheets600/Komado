@@ -138,13 +138,14 @@ fn crumble(color: Hsla, cell: f32, share: fn(f32) -> f32) -> impl IntoElement {
     })
 }
 
-/// Squares of one colour, from none on the left to all on the right, as the waves mix theirs.
+/// Squares of one colour, from none on the left to all on the right, as the waves mix theirs. They mix in
+/// the middle fifth only, so that what is written over them can be read.
 pub fn dawn(color: Hsla, cell: f32) -> impl IntoElement {
     painted(move |bounds, window| {
         let columns = (f32::from(bounds.size.width) / cell).ceil() as usize;
         for row in 0..(f32::from(bounds.size.height) / cell).ceil() as usize {
             for column in 0..columns {
-                if column as f32 / columns as f32 > ORDER[row % 8][column % 8] {
+                if (column as f32 / columns as f32 - 0.4) * 5. > ORDER[row % 8][column % 8] {
                     let part = square(bounds.origin, column as f32 * cell, row as f32 * cell, cell, cell);
                     window.paint_quad(fill(part.intersect(&bounds), color));
                 }

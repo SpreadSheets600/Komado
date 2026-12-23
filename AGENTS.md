@@ -50,6 +50,7 @@ those images after any UI change.
 | `src/overlay.rs` | Menus, small forms and messages over the pages |
 | `src/ahead.rs` | The next chapter or episode, got ready while this one is on screen |
 | `src/video.rs` | From an episode to an address a player can open |
+| `src/subtitles.rs` | How subtitles look, for both players, and the fonts they come in. The only other file with colours |
 | `src/mpv.rs` | libmpv, loaded at run time (desktop) |
 | `src/android.rs` | Android's entry point, and the bridge to its player |
 | `src/end_to_end.rs` | Real extensions through the real host, against `tests/site` (CI only) |
@@ -85,8 +86,10 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
 - Network and file work goes through `blocking::unblock`, never on the UI thread. Single SQLite rows
   are fine where they are needed.
 - Every screen has to work at 390 px and at 1440 px wide, and with a keyboard.
-- `KOMADO_OPEN=welcome|home|manga|anime|library|calendar|activity|downloads|browse|extensions|settings|title:<anilist id>|resume:<work key>` opens a
-  screen directly and
+- `KOMADO_OPEN=welcome|home|manga|anime|library|calendar|activity|downloads|browse|extensions|settings|opening|title:<anilist id>|resume:<work key>` opens a
+  screen directly (`settings:watching` a part of the settings, `settings:subtitles` and `settings:connect` a dialog) and
   `KOMADO_SIZE=390x844` sets the window size. `KOMADO_FRAME=own` draws the title bar Windows has, where the
   system would. CI uses all three for screenshots.
+- `tests/site/anilist.py <port>` stands in for AniList, and `KOMADO_ANILIST=http://127.0.0.1:<port>` makes Komado
+  ask it. Two-way sync is tested against it, never against someone's account.
 - GPL-3.0-or-later, because the host comes from SCANCORE.

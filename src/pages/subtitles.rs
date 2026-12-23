@@ -34,28 +34,20 @@ pub fn sample(high: Pixels, cx: &App) -> Div {
     subtitles::show(cx);
     let style = cx.global::<Style>();
     let colors = palette(cx);
-    let [night, .., glow] = colors.waves();
+    let [night, ..] = colors.waves();
     let size = f32::from(high) * 0.085 * style.size;
     let lines = ["We said we would meet again", "when the last train had gone."];
-    div()
-        .relative()
-        .h(high)
-        .w_full()
-        .overflow_hidden()
-        .bg(night)
-        .child(dawn(glow, 6.))
-        .child(div().absolute().top_0().bottom_0().right_0().w(relative(0.6)).child(dawn(colors.text, 6.)))
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(high * (0.06 + style.height as f32 / 100.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .children(lines.map(|text| line(text, style, size))),
-        )
+    div().relative().h(high).w_full().overflow_hidden().bg(night).child(dawn(colors.text, 4.)).child(
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(high * (0.06 + style.height as f32 / 100.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .children(lines.map(|text| line(text, style, size))),
+    )
 }
 
 /// Letters with an edge: the same ones around them, in its colour.
@@ -117,7 +109,7 @@ fn swatches(
             .on_click(move |_, _, cx| change(cx, |style| set(style, hex.to_string())))
     });
     div().flex().flex_wrap().items_center().gap(px(6.)).children(shown).child(
-        chip((id, all.len()), if own { now.to_owned() } else { "Another".into() }, own, cx).on_click(
+        chip((id, all.len()), if own { now.to_owned() } else { "Your own".into() }, own, cx).on_click(
             move |_, window, cx| {
                 let ask = vec![Ask { text: kept.clone(), ..Ask::new("#ffcc00") }];
                 form("A colour of your own", "As six letters and digits, like #ffcc00.", ask, "Use it", window, cx, {
@@ -287,6 +279,7 @@ impl Render for Look {
                     .on_click(|_, _, cx| change(cx, |style| style.italic = !style.italic)),
             );
         let pair = || div().flex().gap(px(if narrow { 20. } else { 32. })).when(narrow, |el| el.flex_col());
+        let wrapping = || div().flex().flex_wrap().gap_x(px(32.)).gap_y(px(20.));
         let half = |el: Div| if narrow { el } else { el.flex_1().min_w_0() };
         let all = div()
             .flex()
@@ -314,35 +307,35 @@ impl Render for Look {
             .track_scroll(&self.scroll)
             .child(part("Font", cx).child(self.fonts(&style.font, cx)))
             .child(pair().child(half(size)).child(half(height)))
-            .child(pair().child(half(part("Letters", cx).child(letters))).child(half(
-                part("Colour", cx).child(swatches("color", &COLORS, &style.color, cx, |style, hex| style.color = hex)),
-            )))
             .child(
-                pair()
-                    .child(half(part("Edge", cx).child(div().flex().child(segmented(
-                        "edge",
-                        &EDGES,
-                        style.edge,
-                        cx,
-                        |edge, _, cx| change(cx, |style| style.edge = *edge),
-                    )))))
+                part("Colour", cx).child(swatches("color", &COLORS, &style.color, cx, |style, hex| style.color = hex)),
+            )
+            .child(
+                wrapping()
+                    .child(part("Edge", cx).child(segmented("edge", &EDGES, style.edge, cx, |edge, _, cx| {
+                        change(cx, |style| style.edge = *edge)
+                    })))
                     .when(matches!(style.edge, Edge::Outline | Edge::Thick), |el| {
-                        el.child(half(part("Colour of the edge", cx).child(swatches(
+                        el.child(part("Colour of the edge", cx).child(swatches(
                             "edge-color",
                             &EDGE_COLORS,
                             &style.edge_color,
                             cx,
                             |style, hex| style.edge_color = hex,
-                        ))))
+                        )))
                     }),
             )
-            .child(part("Box behind them", cx).child(div().flex().child(segmented(
-                "ground",
-                &GROUNDS,
-                style.ground,
-                cx,
-                |ground, _, cx| change(cx, |style| style.ground = *ground),
-            ))))
+            .child(
+                wrapping()
+                    .child(part("Box behind them", cx).child(segmented(
+                        "ground",
+                        &GROUNDS,
+                        style.ground,
+                        cx,
+                        |ground, _, cx| change(cx, |style| style.ground = *ground),
+                    )))
+                    .child(part("Letters", cx).child(letters)),
+            )
             .child(all);
         let foot = div()
             .flex()
@@ -370,7 +363,7 @@ impl Render for Look {
                     .relative()
                     .p(px(LARGE))
                     .child(block(colors.line, LARGE))
-                    .child(sample(px(if narrow { 170. } else { 230. }), cx)),
+                    .child(sample(px(if narrow { 150. } else { 190. }), cx)),
             )
             .child(body)
             .child(foot)
