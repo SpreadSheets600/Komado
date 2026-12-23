@@ -1,5 +1,6 @@
 /target/
 /runtime/
+/dist/
 build/
 .gradle/
 .kotlin/

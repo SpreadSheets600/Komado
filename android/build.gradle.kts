@@ -13,7 +13,8 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        // The one the Rust library was built for: others would install and not start.
+        ndk { abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a") }
     }
     sourceSets["main"].java.directories += "../vendor/gpui-mobile/src/android/java"
     compileOptions {
