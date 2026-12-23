@@ -49,7 +49,7 @@ fn save(cx: &mut App) {
         let folders = directories::UserDirs::new();
         let home = folders.as_ref().map(|dirs| dirs.document_dir().unwrap_or(dirs.home_dir()));
         let asked = cx.prompt_for_new_path(home.unwrap_or(std::path::Path::new(".")), Some(&name));
-        async move { Ok::<_, anyhow::Error>(asked.await??) }
+        async move { asked.await? }
     };
     #[cfg(target_os = "android")]
     let chosen = {
