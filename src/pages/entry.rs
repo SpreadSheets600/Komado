@@ -1,6 +1,6 @@
 //! Where someone is with a title, all of it in one dialog: the library, AniList, and the other sites.
 
-use crate::anilist::{self, civil};
+use crate::anilist::civil;
 use crate::anilist_sync::{self, Date, Rest};
 use crate::app::refresh;
 use crate::art::{ArtKey, Fit};
@@ -28,7 +28,7 @@ pub fn edit(work: Work, window: &mut Window, cx: &mut App) {
 
 /// What is typed in, in the order of `Editor::fields`.
 #[derive(Clone, Copy)]
-enum Box {
+enum Blank {
     Progress,
     Volumes,
     Repeat,
@@ -76,7 +76,7 @@ impl Editor {
         let mut make = |hint: &'static str| cx.new(|cx| TextField::new(hint, cx));
         let fields = ["0", "0", "0", "Year-month-day", "Year-month-day", "Only you see these", "Name of a new list"]
             .map(&mut make);
-        let typed = cx.subscribe_in(&fields[Box::List as usize], window, |editor, _, event, window, cx| {
+        let typed = cx.subscribe_in(&fields[Blank::List as usize], window, |editor, _, event, window, cx| {
             if matches!(event, FieldEvent::Submitted) {
                 editor.add_list(window, cx);
             }
@@ -103,23 +103,23 @@ impl Editor {
             _typed: typed,
             work,
         };
-        editor.set(Box::Progress, mark.map_or(progress, |mark| mark.progress.max(progress)).to_string(), window, cx);
+        editor.set(Blank::Progress, mark.map_or(progress, |mark| mark.progress.max(progress)).to_string(), window, cx);
         if signed_in {
             editor.look(window, cx);
         }
         editor
     }
 
-    fn text(&self, of: Box, cx: &App) -> String {
+    fn text(&self, of: Blank, cx: &App) -> String {
         self.fields[of as usize].read(cx).text().trim().to_owned()
     }
 
-    fn number(&self, of: Box, cx: &App) -> Result<u32> {
+    fn number(&self, of: Blank, cx: &App) -> Result<u32> {
         let text = self.text(of, cx);
         if text.is_empty() { Ok(0) } else { text.parse().map_err(|_| anyhow!("“{text}” is not a number.")) }
     }
 
-    fn set(&self, of: Box, text: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn set(&self, of: Blank, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.fields[of as usize].update(cx, |field, cx| field.set_text(text, window, cx));
     }
 
@@ -138,18 +138,18 @@ impl Editor {
                 match found {
                     Ok(Some((track, mark, rest))) => {
                         if let Some(mark) = &mark {
-                            let here = editor.number(Box::Progress, cx).unwrap_or(0);
+                            let here = editor.number(Blank::Progress, cx).unwrap_or(0);
                             editor.status = Some(mark.status);
                             editor.score = mark.score;
                             editor.total = mark.total.max(editor.total);
-                            editor.set(Box::Progress, mark.progress.max(here).to_string(), window, cx);
+                            editor.set(Blank::Progress, mark.progress.max(here).to_string(), window, cx);
                         }
                         editor.private = rest.private;
-                        editor.set(Box::Volumes, rest.volumes.to_string(), window, cx);
-                        editor.set(Box::Repeat, rest.repeat.to_string(), window, cx);
-                        editor.set(Box::Started, written(rest.started), window, cx);
-                        editor.set(Box::Finished, written(rest.finished), window, cx);
-                        editor.set(Box::Notes, rest.notes.clone(), window, cx);
+                        editor.set(Blank::Volumes, rest.volumes.to_string(), window, cx);
+                        editor.set(Blank::Repeat, rest.repeat.to_string(), window, cx);
+                        editor.set(Blank::Started, written(rest.started), window, cx);
+                        editor.set(Blank::Finished, written(rest.finished), window, cx);
+                        editor.set(Blank::Notes, rest.notes.clone(), window, cx);
                         editor.there = Some((track, mark, rest));
                     }
                     Ok(None) => editor.error = Some("AniList has no title by this name. It is kept here only.".into()),
@@ -166,15 +166,15 @@ impl Editor {
     fn choose(&mut self, status: Status, window: &mut Window, cx: &mut Context<Self>) {
         self.status = Some(status);
         let today = written(today(cx));
-        if status != Status::Planned && self.text(Box::Started, cx).is_empty() && self.starts() {
-            self.set(Box::Started, today.clone(), window, cx);
+        if status != Status::Planned && self.text(Blank::Started, cx).is_empty() && self.starts() {
+            self.set(Blank::Started, today.clone(), window, cx);
         }
         if status == Status::Completed {
             if self.total > 0 {
-                self.set(Box::Progress, self.total.to_string(), window, cx);
+                self.set(Blank::Progress, self.total.to_string(), window, cx);
             }
-            if self.text(Box::Finished, cx).is_empty() {
-                self.set(Box::Finished, today, window, cx);
+            if self.text(Blank::Finished, cx).is_empty() {
+                self.set(Blank::Finished, today, window, cx);
             }
         }
         cx.notify();
@@ -185,15 +185,15 @@ impl Editor {
         self.there.as_ref().is_some_and(|(_, mark, _)| mark.as_ref().is_none_or(|m| m.status == Status::Planned))
     }
 
-    fn step(&mut self, of: Box, by: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let most = if matches!(of, Box::Progress) && self.total > 0 { self.total } else { 99_999 };
+    fn step(&mut self, of: Blank, by: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let most = if matches!(of, Blank::Progress) && self.total > 0 { self.total } else { 99_999 };
         let to = (i64::from(self.number(of, cx).unwrap_or(0)) + by).clamp(0, most.into());
         self.set(of, to.to_string(), window, cx);
         cx.notify();
     }
 
     fn add_list(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.text(Box::List, cx);
+        let name = self.text(Blank::List, cx);
         if name.is_empty() {
             return;
         }
@@ -204,7 +204,7 @@ impl Editor {
             },
             Err(error) => self.error = Some(error.to_string()),
         }
-        self.set(Box::List, String::new(), window, cx);
+        self.set(Blank::List, String::new(), window, cx);
         cx.notify();
     }
 
@@ -212,7 +212,7 @@ impl Editor {
     fn filled(&self, cx: &App) -> Result<(Mark, Rest)> {
         let mark = Mark {
             status: self.status.unwrap_or(Status::Planned),
-            progress: self.number(Box::Progress, cx)?,
+            progress: self.number(Blank::Progress, cx)?,
             score: self.score,
             total: self.total,
         };
@@ -224,11 +224,11 @@ impl Editor {
         );
         let rest = Rest {
             entry: self.there.as_ref().and_then(|(.., rest)| rest.entry),
-            started: date(&self.text(Box::Started, cx))?,
-            finished: date(&self.text(Box::Finished, cx))?,
-            volumes: self.number(Box::Volumes, cx)?,
-            repeat: self.number(Box::Repeat, cx)?,
-            notes: self.text(Box::Notes, cx),
+            started: date(&self.text(Blank::Started, cx))?,
+            finished: date(&self.text(Blank::Finished, cx))?,
+            volumes: self.number(Blank::Volumes, cx)?,
+            repeat: self.number(Blank::Repeat, cx)?,
+            notes: self.text(Blank::Notes, cx),
             private: self.private,
         };
         Ok((mark, rest))
@@ -370,7 +370,7 @@ impl Editor {
             )
     }
 
-    fn stepper(&self, name: &'static str, of: Box, note: Option<String>, cx: &mut Context<Self>) -> Div {
+    fn stepper(&self, name: &'static str, of: Blank, note: Option<String>, cx: &mut Context<Self>) -> Div {
         let raised = palette(cx).raised;
         let by = |id: &'static str, label: &'static str, by: i64| {
             filled_icon_button((id, of as usize), id, format!("{label} {}", name.to_lowercase()), raised, cx)
@@ -382,7 +382,7 @@ impl Editor {
         part(name, cx).child(div().flex().items_center().gap(px(8.)).child(less).child(box_.children(note)).child(more))
     }
 
-    fn day(&self, name: &'static str, of: Box, cx: &mut Context<Self>) -> Div {
+    fn day(&self, name: &'static str, of: Blank, cx: &mut Context<Self>) -> Div {
         part(name, cx).child(
             div()
                 .flex()
@@ -400,9 +400,9 @@ impl Editor {
 
     /// What only AniList has.
     fn rest(&self, wide: bool, cx: &mut Context<Self>) -> Div {
-        let dates = pair(wide, self.day("Started", Box::Started, cx), self.day("Finished", Box::Finished, cx));
+        let dates = pair(wide, self.day("Started", Blank::Started, cx), self.day("Finished", Blank::Finished, cx));
         let again = if self.work.kind == Kind::Anime { "Rewatches" } else { "Rereads" };
-        let again = self.stepper(again, Box::Repeat, None, cx);
+        let again = self.stepper(again, Blank::Repeat, None, cx);
         let private = part("Shown to others", cx).child(div().flex().child(segmented(
             "private",
             &[(false, "On AniList"), (true, "Private")],
@@ -413,7 +413,7 @@ impl Editor {
                 cx.notify();
             }),
         )));
-        let notes = part("Notes", cx).child(field("pencil", &self.fields[Box::Notes as usize], cx));
+        let notes = part("Notes", cx).child(field("pencil", &self.fields[Blank::Notes as usize], cx));
         div().flex().flex_col().gap(px(20.)).child(dates).child(pair(wide, again, private)).child(notes)
     }
 
@@ -546,7 +546,7 @@ impl Render for Editor {
         });
         let statuses = part("Status", cx).child(div().flex().flex_wrap().gap(px(8.)).children(statuses));
         let of = (self.total > 0).then(|| format!("of {}", self.total));
-        let progress = self.stepper(if kind == Kind::Anime { "Episodes" } else { "Chapters" }, Box::Progress, of, cx);
+        let progress = self.stepper(if kind == Kind::Anime { "Episodes" } else { "Chapters" }, Blank::Progress, of, cx);
         let editor = cx.weak_entity();
         let track = slider("score", "Score", self.score / 10., cx, move |to, _, cx| {
             editor
@@ -571,7 +571,7 @@ impl Render for Editor {
         let body = match kind {
             Kind::Anime => div().child(pair(wide, progress, score)),
             Kind::Manga => {
-                let volumes = self.there.is_some().then(|| self.stepper("Volumes", Box::Volumes, None, cx));
+                let volumes = self.there.is_some().then(|| self.stepper("Volumes", Blank::Volumes, None, cx));
                 let volumes = volumes.unwrap_or_else(div);
                 div().flex().flex_col().gap(px(20.)).child(pair(wide, progress, volumes)).child(score)
             }
@@ -588,7 +588,7 @@ impl Render for Editor {
         let own = div().flex().flex_wrap().gap(px(8.)).children(own);
         let lists = part("Your own lists", cx)
             .when(!self.lists.is_empty(), |el| el.child(own))
-            .child(field("plus", &self.fields[Box::List as usize], cx).max_w(px(360.)));
+            .child(field("plus", &self.fields[Blank::List as usize], cx).max_w(px(360.)));
         let rest = self.there.is_some().then(|| self.rest(wide, cx));
         let waiting = self.loading.then(|| {
             let text = div().text_size(px(14.)).text_color(colors.muted).child("Looking at your AniList entry");

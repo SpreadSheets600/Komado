@@ -3,12 +3,12 @@
 use crate::anilist_sync;
 use crate::app::refresh;
 use crate::core::Core;
-use crate::model::{Entry, Work};
+use crate::model::Work;
 use crate::overlay::{Ask, Item, form, menu, say};
 use crate::pages::settings::Settings;
 use crate::store::now;
 use crate::theme::palette;
-use crate::trackers::{self, Account, Mark, Service, Status, Track, Way};
+use crate::trackers::{self, Account, Mark, Service, Track, Way};
 use crate::ui::*;
 use anyhow::Result;
 use gpui::{prelude::*, *};

@@ -183,7 +183,7 @@ impl Library {
         });
         let new = chip("new-category", "New list", false, cx)
             .child(icon("plus", 24., colors.muted))
-            .on_click(|_, window, cx| new_category(None, window, cx));
+            .on_click(|_, window, cx| new_category(window, cx));
         div()
             .pb(px(24.))
             .flex()
@@ -283,19 +283,14 @@ fn category_menu(id: i64, name: String, at: Point<Pixels>, window: &Window, cx: 
     });
 }
 
-/// Makes a list, with `work` in it from the start.
-fn new_category(work: Option<Work>, window: &Window, cx: &mut App) {
+fn new_category(window: &Window, cx: &mut App) {
     let about = "Lists keep part of the library together, such as what to read next.";
     form("New list", about, vec![Ask::new("Name")], "Make it", window, cx, move |texts, _, cx| {
         let store = &Core::get(cx).store;
         if texts[0].is_empty() {
             return;
         }
-        let made = store.add_category(&texts[0]).and_then(|id| match &work {
-            Some(work) => store.set_in_library(work, true).and_then(|()| store.set_category(&work.key, id, true)),
-            None => Ok(()),
-        });
-        if let Err(error) = made {
+        if let Err(error) = store.add_category(&texts[0]) {
             log::error!("making a list: {error}");
         }
         refresh(cx);
