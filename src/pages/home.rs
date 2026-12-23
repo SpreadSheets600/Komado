@@ -145,7 +145,7 @@ impl Home {
                 let core = core.clone();
                 async move { fetch(&core, &cover).await }
             });
-            let mut fetched = stream::iter(fetched).buffer_unordered(4);
+            let mut fetched = stream::iter(fetched).buffer_unordered(10);
             while let Some(done) = fetched.next().await {
                 if let Err(error) = done {
                     log::debug!("a cover: {error}");

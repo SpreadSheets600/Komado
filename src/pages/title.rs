@@ -819,7 +819,7 @@ impl TitlePage {
             backdrop(&self.work, window, cx)
         };
         let width = px(if narrow { 164. } else { 224. });
-        let key = ArtKey::cover(&self.work, Fit::Thumb);
+        let key = ArtKey::cover(&self.work, Fit::Cover);
         let cover = div()
             .flex_none()
             .w(width)

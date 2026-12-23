@@ -1,6 +1,6 @@
 //! The parts every screen is built from.
 
-use crate::art::{Art, ArtKey, Fit, Loaded, art};
+use crate::art::{Art, ArtKey, Fit, soonest};
 use crate::mascot::{Pose, cat};
 use crate::model::Work;
 use crate::pixel::{self, LARGE, STEP, block, framed, stepped};
@@ -401,16 +401,18 @@ fn filling(art: &Arc<Art>, fit: ObjectFit, radius: Pixels) -> Img {
 pub fn picture(key: Option<&ArtKey>, radius: Pixels, placeholder: Hsla, window: &mut Window, cx: &mut App) -> Div {
     let frame = div().relative().size_full().rounded(radius);
     let light = palette(cx).text;
-    let loaded: Option<Loaded> = key.and_then(|key| art(key, window, cx));
+    let (loaded, new) = key.map_or((None, false), |key| soonest(key, window, cx));
     match loaded {
-        // It comes out from behind squares.
+        // One that was waited for comes out from behind squares.
         Some(Ok(art)) => {
-            let veil = div().absolute().inset_0().with_animation(
-                ElementId::Integer(art.slices[0].id.0 as u64),
-                Animation::new(Duration::from_millis(420)),
-                move |el, t| if t < 1. { el.child(pixel::veil(placeholder, t)) } else { el },
-            );
-            frame.overflow_hidden().child(filling(&art, ObjectFit::Cover, radius)).child(veil)
+            let veil = new.then(|| {
+                div().absolute().inset_0().with_animation(
+                    ElementId::Integer(art.slices[0].id.0 as u64),
+                    Animation::new(Duration::from_millis(320)),
+                    move |el, t| if t < 1. { el.child(pixel::veil(placeholder, t)) } else { el },
+                )
+            });
+            frame.overflow_hidden().child(filling(&art, ObjectFit::Cover, radius)).children(veil)
         }
         None if key.is_some() => frame.bg(placeholder).overflow_hidden().child(pixel::waiting(light)),
         _ => frame.bg(placeholder),
@@ -581,7 +583,8 @@ pub fn card(
 ) -> Stateful<Div> {
     let colors = palette(cx);
     let own = palette_of(tint(work), cx);
-    let key = ArtKey::cover(work, Fit::Thumb);
+    let large = f32::from(width) * window.scale_factor() > 240.;
+    let key = ArtKey::cover(work, if large { Fit::Cover } else { Fit::Thumb });
     let note = note.or_else(|| Some(work.facts.iter().take(2).cloned().collect::<Vec<_>>().join(" · ")));
     let id = id.into();
     // Several shelves can have the same title.
