@@ -95,8 +95,8 @@ for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321" \
     choose look.theme
     choose look.accent
 done
+shoot desktop-opening 1440x900 opening 1.2
 choose look.folded 1
-shoot desktop-opening 1440x900 opening 2
 shoot desktop-folded 1440x900 home 12
 shoot desktop-folded-library 1440x900 library 8
 exit $failed
