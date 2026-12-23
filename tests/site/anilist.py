@@ -60,13 +60,19 @@ def answer(query, variables):
         return {"DeleteMediaListEntry": {"deleted": True}}
     if "SaveMediaListEntry" in query and "$id" in query:
         score = variables["score"] / 10
-        return {"SaveMediaListEntry": edit(variables["id"], status=variables.get("status"), score=score, progress=variables["progress"])}
+        return {
+            "SaveMediaListEntry": edit(
+                variables["id"], status=variables.get("status"), score=score, progress=variables["progress"]
+            )
+        }
     if "SaveMediaListEntry" in query:
         saved = {}
         for name, text in re.findall(r"(m\d+): SaveMediaListEntry\(([^)]*)\)", query):
             asked = dict(re.findall(r"(\w+): (\w+)", text))
             number = int(asked["mediaId"])
-            saved[name] = edit(number, status=asked.get("status"), progress=int(asked["progress"])) if number in TITLES else None
+            saved[name] = (
+                edit(number, status=asked.get("status"), progress=int(asked["progress"])) if number in TITLES else None
+            )
         return saved
     if "Media(id" in query:
         return {"Media": media(variables["id"])}

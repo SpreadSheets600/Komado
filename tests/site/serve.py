@@ -41,8 +41,7 @@ STORY = (
 
 def numbered(kind: str, name: str) -> list[dict]:
     return [
-        {"url": f"/{kind}/{n}", "name": f"{name} {n}", "number": n, "date": f"2026-01-{n:02}"}
-        for n in range(12, 0, -1)
+        {"url": f"/{kind}/{n}", "name": f"{name} {n}", "number": n, "date": f"2026-01-{n:02}"} for n in range(12, 0, -1)
     ]
 
 

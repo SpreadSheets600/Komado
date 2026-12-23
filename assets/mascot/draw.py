@@ -45,8 +45,7 @@ def ellipse(x, y, rx, ry, fill, width=LINE):
 
 def box(x, y, w, h, r, fill, width=LINE):
     return (
-        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" '
-        f'stroke="{INK}" stroke-width="{width}"/>'
+        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{r}" fill="{fill}" stroke="{INK}" stroke-width="{width}"/>'
     )
 
 
@@ -184,7 +183,9 @@ def note(x, y, turn, color, double, opacity, scale):
     heads = [(-7, 1)] + ([(15, -5)] if double else [])
     dots = "".join(ellipse(a, b, 9, 7, color) for a, b in heads)
     line = path(flag, width=12) + path(flag, stroke=color, width=5)
-    return group(dots + line + "".join(ellipse(a, b, 8, 6, color, width=0) for a, b in heads), x, y, turn, scale, opacity)
+    return group(
+        dots + line + "".join(ellipse(a, b, 8, 6, color, width=0) for a, b in heads), x, y, turn, scale, opacity
+    )
 
 
 def play(at):
@@ -226,9 +227,9 @@ def wait(at):
 
 def sleep(at):
     breath = wave(at)
-    back = path(f"M206 330 C210 {240 - breath * 3} 262 {212 - breath * 4} 306 246 C340 274 346 306 344 334 Z", SHIRT) + flat(
-        f"M222 326 C230 {262 - breath * 3} 262 {238 - breath * 3} 296 256 C326 278 334 304 334 328 Z", SHIRT_DARK
-    )
+    back = path(
+        f"M206 330 C210 {240 - breath * 3} 262 {212 - breath * 4} 306 246 C340 274 346 306 344 334 Z", SHIRT
+    ) + flat(f"M222 326 C230 {262 - breath * 3} 262 {238 - breath * 3} 296 256 C326 278 334 304 334 328 Z", SHIRT_DARK)
     out = tail(0.4 * breath) + back + keyboard(down=(3, 4, 5, 6))
     out += group(head(1.0), 160, 246 - breath * 2, -10)
     out += path("M296 292 Q262 322 232 322", width=38) + path("M296 292 Q262 322 232 322", stroke=SHIRT, width=28)
@@ -251,8 +252,10 @@ def worry(at):
     shake = 1.8 * wave(at, 3)
     jump = abs(wave(at, 0.5))
     x = key_x(6)
-    spring = "M0 0 " + " ".join(f"L{8 if ix % 2 else -8} {-(ix + 1) * (4 + 4 * jump):.1f}" for ix in range(6)) + (
-        f" L0 {-7 * (4 + 4 * jump):.1f}"
+    spring = (
+        "M0 0 "
+        + " ".join(f"L{8 if ix % 2 else -8} {-(ix + 1) * (4 + 4 * jump):.1f}" for ix in range(6))
+        + (f" L0 {-7 * (4 + 4 * jump):.1f}")
     )
     out = tail(0.5 * wave(at)) + body()
     out += group(head(0.0, "wavy", ears=1.0, wide=True), 200 + shake, 138)
@@ -269,9 +272,7 @@ POSES = {"play": (play, 24), "wait": (wait, 16), "sleep": (sleep, 16), "worry": 
 
 
 def frame(inside):
-    svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SIZE} {SIZE}" shape-rendering="crispEdges">{inside}</svg>'
-    )
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SIZE} {SIZE}" shape-rendering="crispEdges">{inside}</svg>'
     wide = SQUARES * DOTS
     drawn = Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=wide, height=wide))))
     dots = np.asarray(drawn.convert("RGBA")).astype(int)

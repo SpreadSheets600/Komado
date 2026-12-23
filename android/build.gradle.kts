@@ -10,7 +10,7 @@ android {
         minSdk = 28
         targetSdk = 36
         versionCode = providers.environmentVariable("GITHUB_RUN_NUMBER").getOrElse("1").toInt()
-        versionName = "0.3.0"
+        versionName = file("../Cargo.toml").readLines().first { it.startsWith("version") }.split('"')[1]
         ndk { abiFilters += providers.gradleProperty("abi").getOrElse("arm64-v8a") }
     }
     val keystore = providers.environmentVariable("KOMADO_KEYSTORE").orNull

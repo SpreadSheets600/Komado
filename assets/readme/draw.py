@@ -50,7 +50,9 @@ def waves(turn):
     push = folds(x + dx, y + dy)
     height = (folds(x + push, y + push) - 0.12) / 0.42
     height += np.linspace(-0.55, 0.25, WIDE)[None, :]
-    shade = np.clip(np.floor(height * 3 + (np.tile(order(), (HIGH // 8 + 1, WIDE // 8 + 1))[:HIGH, :WIDE] + 0.5) / 64), 0, 3)
+    shade = np.clip(
+        np.floor(height * 3 + (np.tile(order(), (HIGH // 8 + 1, WIDE // 8 + 1))[:HIGH, :WIDE] + 0.5) / 64), 0, 3
+    )
     return Image.fromarray((GROUND + (ACCENT - GROUND) * 0.42 * shade[..., None] / 3).astype(np.uint8))
 
 
