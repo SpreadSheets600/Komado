@@ -81,7 +81,7 @@ shoot reader-controls 1
 launch
 tap 286 850
 shoot library 5
-tap 80 290
+tap 80 380
 shoot entries 8
 # Its second source, a Mangayomi script.
 tap 275 671

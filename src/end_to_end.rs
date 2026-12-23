@@ -4,10 +4,12 @@
 //! extensions installed and a chapter and an episode half finished in the app's own folders, for
 //! the screenshots taken after it.
 
+use crate::anilist::{self, listings};
 use crate::art::{ArtKey, Fit, Origin, load};
 use crate::core::Core;
 use crate::extensions::{Installed, Item, Items, Package, entries, find, from_any, install, sources, uninstall};
 use crate::model::{Entry, Kind, Progress, Work};
+use crate::updates::look;
 use crate::video::Stream;
 use futures::executor::block_on;
 use serde_json::{Value, json};
@@ -93,6 +95,19 @@ async fn half_finish(core: &Core, kind: Kind, title: &str, method: &str) -> (Wor
     (work, entry)
 }
 
+/// More titles for the pictures, when AniList answers.
+fn fill_library(core: &Core) {
+    let list = core.store.add_category("Weekend").unwrap();
+    core.store.add_category("Read next").unwrap();
+    for kind in [Kind::Anime, Kind::Manga] {
+        let Ok((works, _)) = anilist::browse(core, listings(kind).nth(2).unwrap(), 1) else { return };
+        for (ix, work) in works.iter().take(9).enumerate() {
+            core.store.set_in_library(work, true).unwrap();
+            core.store.set_category(&work.key, list, ix % 3 == 0).unwrap();
+        }
+    }
+}
+
 #[test]
 fn extensions_give_pages_and_video() {
     let Some(root) = std::env::var_os("KOMADO_TEST_EXTENSIONS").map(PathBuf::from) else { return };
@@ -168,5 +183,16 @@ fn extensions_give_pages_and_video() {
         let video = stream.resolve(&videos[0]).await.unwrap();
         assert!(video.url.ends_with("/video/index.m3u8"), "{}", video.url);
         uninstall(core.clone(), extension).await.unwrap();
+
+        // The chapters that came since the library last looked.
+        let work = core.store.work(&saved).unwrap().unwrap();
+        let mut known = entries(&core, Kind::Manga, work.link.as_ref().unwrap()).await.unwrap();
+        known.drain(..2);
+        core.store.save_entries(&saved, &known).unwrap();
+        let new = look(&core, &work).await.unwrap();
+        assert_eq!(new.iter().map(|entry| entry.number).collect::<Vec<_>>(), [12., 11.]);
+        assert_eq!(core.store.found(9).unwrap().len(), 2);
+        assert_eq!(core.store.library().unwrap()[0].left(), 12);
+        fill_library(&core);
     });
 }
