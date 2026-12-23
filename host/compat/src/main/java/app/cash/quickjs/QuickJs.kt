@@ -1,6 +1,7 @@
 // SCANCORE: QuickJS's Java API (what Mihon gives extensions) on the real
 // QuickJS engine, through quickjs-kt (Apache-2.0), whose jar carries the
-// engine for Windows, Linux and macOS. Rhino stood in before; it could not
+// engine for Windows, Linux and macOS, and its Android library the one for
+// phones. Rhino stood in before; it could not
 // parse what extensions now ship (for...of with const, classes, async).
 // Values come back as Mihon's QuickJS returns them: Integer, Long or Double,
 // Boolean, String, arrays of those, or null.
@@ -15,6 +16,8 @@ import java.io.Closeable
 import java.lang.reflect.Modifier
 import com.dokar.quickjs.QuickJs as Engine
 import com.dokar.quickjs.QuickJsException as EngineException
+
+class QuickJsException @JvmOverloads constructor(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 class QuickJs : Closeable {
     private var engine: Engine? = Engine.create(Dispatchers.Default).apply {

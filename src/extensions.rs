@@ -2,7 +2,7 @@
 //! their sources.
 
 use crate::core::Core;
-use crate::model::{Kind, Link, Work};
+use crate::model::{Entry, Kind, Link, Work, number_in};
 use anyhow::{Context as _, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use url::Url;
 
 const MAX_INDEX: u64 = 32 << 20;
-const MAX_APK: u64 = 64 << 20;
+const MAX_FILE: u64 = 64 << 20;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Repo {
@@ -28,11 +28,15 @@ pub struct Package {
     pub code: i64,
     pub lang: String,
     pub adult: bool,
+    /// Where its file is: an APK, or a script for one of Mangayomi's.
     pub apk: String,
     pub icon: String,
     pub kind: Kind,
     /// SHA-256 of the certificate the repository says it signs with. The host refuses others.
     pub signer: Option<String>,
+    /// What the index says about a Mangayomi extension, which its script reads.
+    #[serde(default)]
+    pub script: Option<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -110,6 +114,9 @@ pub fn fetch_repo(core: &Core, address: &str) -> Result<Repo> {
     if let Some(path) = url.path().strip_suffix(".pb").map(|path| format!("{path}.json")) {
         url.set_path(&path);
     }
+    if let Some(raw) = github_index(&url) {
+        url = raw;
+    }
     let body = core.get(url.as_str(), MAX_INDEX)?;
     let index: Value = serde_json::from_slice(&body).context("That link is not an extension repository.")?;
 
@@ -122,15 +129,70 @@ pub fn fetch_repo(core: &Core, address: &str) -> Result<Repo> {
         let list_body = core.get(list.as_str(), MAX_INDEX)?;
         return parse_index(&serde_json::from_slice(&list_body)?, Some(meta), &list, url.as_str());
     }
-    if index.is_array() {
+    if let Some(rows) = index.as_array() {
         let meta = url
             .join("repo.json")
             .ok()
             .and_then(|meta| core.get(meta.as_str(), MAX_INDEX).ok())
             .and_then(|body| serde_json::from_slice::<Value>(&body).ok());
+        if rows.iter().all(|row| row["pkg"].is_null()) {
+            return mangayomi_repo(core, &url, meta.as_ref());
+        }
         return parse_index(&index, meta.as_ref().map(|m| &m["meta"]), &url, url.as_str());
     }
     parse_index(&index, None, &url, url.as_str())
+}
+
+/// The index of a repository given as its page on GitHub.
+fn github_index(url: &Url) -> Option<Url> {
+    let path = url.path().trim_matches('/');
+    (url.host_str() == Some("github.com") && path.split('/').count() == 2)
+        .then(|| Url::parse(&format!("https://raw.githubusercontent.com/{path}/HEAD/index.json")).ok())?
+}
+
+/// Mangayomi's repositories list manga and anime in two files beside each other.
+fn mangayomi_repo(core: &Core, url: &Url, meta: Option<&Value>) -> Result<Repo> {
+    let mut packages = Vec::new();
+    for file in ["index.json", "anime_index.json"] {
+        let from = url.join(file)?;
+        let Ok(body) = core.get(from.as_str(), MAX_INDEX) else { continue };
+        let index: Value = serde_json::from_slice(&body)?;
+        packages.extend(index.as_array().into_iter().flatten().filter_map(|row| mangayomi_package(row, &from)));
+    }
+    ensure!(!packages.is_empty(), "There is nothing in this repository that Komado can use.");
+    packages.sort_by_key(|p| p.name.to_lowercase());
+    let name = meta.and_then(|meta| text(&meta["name"]));
+    let name = name.unwrap_or_else(|| url.host_str().unwrap_or("Repository").to_owned());
+    Ok(Repo { url: url.to_string(), name, signer: None, packages })
+}
+
+/// None for novels, and for extensions written in Dart.
+fn mangayomi_package(row: &Value, from: &Url) -> Option<Package> {
+    let kind = match (row["itemType"].as_i64(), row["isManga"].as_bool()) {
+        (Some(0), _) | (None, Some(true)) => Kind::Manga,
+        (Some(1), _) | (None, Some(false)) => Kind::Anime,
+        _ => return None,
+    };
+    if row["sourceCodeLanguage"].as_i64() != Some(1) {
+        return None;
+    }
+    let lang = text(&row["lang"])?;
+    let version = text(&row["version"])?;
+    Some(Package {
+        // One extension can be listed once for each language, under one number.
+        pkg: format!("mangayomi.{}.{lang}", row["id"].as_i64()?).replace('-', "_"),
+        name: text(&row["name"])?,
+        code: version.split('.').fold(0, |code, part| code * 1000 + part.parse::<i64>().unwrap_or(0).min(999)),
+        version,
+        lang,
+        adult: row["isNsfw"].as_bool().unwrap_or_default(),
+        apk: link(from, row["sourceCodeUrl"].as_str()?)?,
+        icon: row["iconUrl"].as_str().and_then(|icon| link(from, icon)).unwrap_or_default(),
+        kind,
+        signer: None,
+        script: Some(row.clone()),
+    })
+    .filter(|package| valid_pkg(&package.pkg))
 }
 
 fn parse_index(index: &Value, meta: Option<&Value>, from: &Url, address: &str) -> Result<Repo> {
@@ -187,6 +249,7 @@ fn legacy_package(row: &Value, from: &Url) -> Option<Package> {
         icon: link(from, &format!("icon/{pkg}.png"))?,
         kind: kind_of(&pkg),
         signer: None,
+        script: None,
         pkg,
     })
 }
@@ -207,6 +270,7 @@ fn store_package(row: &Value, from: &Url) -> Option<Package> {
         icon: row["resources"]["iconUrl"].as_str().and_then(|icon| link(from, icon)).unwrap_or_default(),
         kind: kind_of(&pkg),
         signer: None,
+        script: None,
         pkg,
     })
 }
@@ -219,10 +283,16 @@ pub async fn install(core: Core, package: Package) -> Result<Installed> {
         blocking::unblock(move || -> Result<PathBuf> {
             let dir = core.data.join("extensions");
             std::fs::create_dir_all(&dir)?;
-            let path = dir.join(format!("{}-{}.apk", package.pkg, package.code));
+            let kind = if package.script.is_some() { "js" } else { "apk" };
+            let path = dir.join(format!("{}-{}.{kind}", package.pkg, package.code));
             if !path.exists() {
+                let mut file = core.get(&package.apk, MAX_FILE)?;
+                if let Some(entry) = &package.script {
+                    // Where the host looks for it.
+                    file.splice(0..0, format!("//{entry}\n").into_bytes());
+                }
                 let part = path.with_extension("part");
-                std::fs::write(&part, core.get(&package.apk, MAX_APK)?)?;
+                std::fs::write(&part, file)?;
                 std::fs::rename(part, &path)?;
             }
             Ok(path)
@@ -312,6 +382,35 @@ pub async fn find(core: &Core, work: &Work, extension: &Installed, source: &Sour
     Ok(best.filter(|(score, _)| *score >= 0.6))
 }
 
+/// A title's episodes or chapters in a source, as the source orders them.
+pub async fn entries(core: &Core, kind: Kind, link: &Link) -> Result<Vec<Entry>> {
+    let extension = core.store.extension(&link.pkg)?;
+    let params = json!({ "url": link.url, "title": link.title });
+    let ask = |method: &'static str, params| core.host.source(&extension, &link.source, method, params);
+    if kind == Kind::Manga || !link.seasons {
+        let method = if kind == Kind::Manga { "chapters" } else { "episodes" };
+        let mut entries: Vec<Entry> = ask(method, params).await?;
+        for entry in entries.iter_mut().filter(|entry| entry.number < 0.) {
+            entry.number = number_in(&entry.name, &link.title).unwrap_or(-1.);
+        }
+        return Ok(entries);
+    }
+    let seasons: Vec<Item> = core.host.source(&extension, &link.source, "seasons", params).await?;
+    let mut entries = Vec::new();
+    // Newest first, like the episodes inside each.
+    for season in seasons.iter().rev() {
+        let params = json!({ "url": season.url, "title": season.title });
+        let episodes: Vec<Entry> = ask("episodes", params).await?;
+        entries.extend(episodes.into_iter().map(|episode| Entry {
+            name: format!("{} · {}", season.title, episode.name),
+            // Every season starts at 1 again.
+            number: -1.,
+            ..episode
+        }));
+    }
+    Ok(entries)
+}
+
 /// How alike two titles are: shared letter pairs, ignoring case and punctuation.
 fn similarity(a: &str, b: &str) -> f32 {
     let normal = |s: &str| s.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<Vec<_>>();
@@ -373,6 +472,29 @@ mod tests {
         assert_eq!(repo.packages[0].name, "Site");
         assert_eq!(repo.packages[0].apk, "https://example.org/repo/apk/s.apk");
         assert_eq!(repo.name, "example.org");
+    }
+
+    #[test]
+    fn reads_mangayomi_entries() {
+        let from = Url::parse("https://example.org/repo/index.json").unwrap();
+        let row = json!({
+            "name": "Site", "id": 12, "lang": "pt-br", "itemType": 1, "isManga": false, "version": "1.12.3",
+            "sourceCodeUrl": "https://example.org/site.js", "sourceCodeLanguage": 1, "isNsfw": true
+        });
+        let package = mangayomi_package(&row, &from).unwrap();
+        assert_eq!((package.pkg.as_str(), package.kind, package.code), ("mangayomi.12.pt_br", Kind::Anime, 1012003));
+        assert!(package.adult);
+        assert_eq!(package.script.as_ref(), Some(&row));
+        let refused = [("itemType", json!(2)), ("sourceCodeLanguage", json!(0)), ("sourceCodeUrl", json!("file:///a"))];
+        for (key, value) in refused {
+            let mut row = row.clone();
+            row[key] = value;
+            assert_eq!(mangayomi_package(&row, &from), None, "{key}");
+        }
+        let page = Url::parse("https://github.com/someone/extensions/").unwrap();
+        let index = github_index(&page).unwrap();
+        assert_eq!(index.as_str(), "https://raw.githubusercontent.com/someone/extensions/HEAD/index.json");
+        assert_eq!(github_index(&from), None);
     }
 
     #[test]

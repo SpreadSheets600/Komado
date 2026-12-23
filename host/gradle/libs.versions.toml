@@ -48,9 +48,10 @@ sqlite-jdbc = "org.xerial:sqlite-jdbc:3.53.4.0"
 slf4j-api = "org.slf4j:slf4j-api:2.0.20"
 slf4j-nop = "org.slf4j:slf4j-nop:2.0.20"
 rhino = "org.mozilla:rhino:1.9.1"
-# Real QuickJS for desktop extensions (app.cash.quickjs in compat), its
-# engine built for Windows, Linux and macOS inside the jar.
+# Real QuickJS (app.cash.quickjs in compat, and Mangayomi's extensions), its
+# engine for Windows, Linux and macOS inside the jar, for Android in the AAR.
 quickjs-jvm = "io.github.dokar3:quickjs-kt-jvm:1.0.18"
+quickjs-android = "io.github.dokar3:quickjs-kt-android:1.0.18"
 # Aniyomi's local video servers (HttpServer is a NanoHTTPD server).
 nanohttpd = "org.nanohttpd:nanohttpd:2.3.1"
 junit = "junit:junit:4.13.2"
@@ -63,9 +64,6 @@ media3-hls = { module = "androidx.media3:media3-exoplayer-hls", version.ref = "m
 media3-dash = { module = "androidx.media3:media3-exoplayer-dash", version.ref = "media3" }
 media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3" }
 androidx-preference = "androidx.preference:preference-ktx:1.2.1"
-# zhanghai's fork of app.cash.quickjs (Apache-2.0), as Mihon uses: the same
-# API, built for 16 KB memory pages.
-quickjs-android = "com.github.zhanghai.quickjs-java:quickjs-android:547f5b1597"
 androidx-test-runner = "androidx.test:runner:1.6.2"
 androidx-test-junit = "androidx.test.ext:junit:1.2.1"
 # CloudStream's library (cloudstream/, GPL-3.0) and what it is built with,

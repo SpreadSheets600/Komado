@@ -135,6 +135,29 @@ impl Entry {
     }
 }
 
+/// The number in a name such as "Vol.2 Ch.10.5 - The Second Visit". Many sources leave finding it
+/// to the app.
+pub fn number_in(name: &str, title: &str) -> Option<f64> {
+    let name = name.to_lowercase();
+    let mut rest = name.strip_prefix(&title.to_lowercase()).unwrap_or(&name);
+    let mut first = None;
+    while let Some(at) = rest.find(|c: char| c.is_ascii_digit()) {
+        let before = rest[..at].trim_end_matches(|c: char| !c.is_alphabetic());
+        let word = before.rsplit(|c: char| !c.is_alphabetic()).next().unwrap_or_default();
+        let digits = &rest[at..];
+        let end = digits.find(|c: char| !c.is_ascii_digit() && c != '.').unwrap_or(digits.len());
+        let number = digits[..end].trim_end_matches('.').parse().ok();
+        if matches!(word, "c" | "ch" | "chap" | "chapter" | "e" | "ep" | "episode") && number.is_some() {
+            return number;
+        }
+        if !matches!(word, "v" | "vol" | "volume" | "s" | "season") {
+            first = first.or(number);
+        }
+        rest = &digits[end..];
+    }
+    first
+}
+
 /// Sources send numbers as 32-bit floats: 10.1 arrives as 10.100000381.
 pub fn trim_number(number: f64) -> String {
     format!("{}", (number * 100.).round() / 100.)
@@ -227,6 +250,18 @@ mod tests {
         assert_eq!(neighbour(&entries, 1, true), Some(0));
         assert_eq!(neighbour(&entries, 0, true), None);
         assert_eq!(neighbour(&entries, 2, false), Some(3));
+    }
+
+    #[test]
+    fn finds_numbers_in_names() {
+        let of = |name| number_in(name, "Mob Psycho 100");
+        assert_eq!(of("Chapter 12"), Some(12.));
+        assert_eq!(of("Vol.2 Ch.10.5 - 3 Visits"), Some(10.5));
+        assert_eq!(of("S2 E05"), Some(5.));
+        assert_eq!(of("Mob Psycho 100 #7"), Some(7.));
+        assert_eq!(of("Season 2 - 04 (1080p)"), Some(4.));
+        assert_eq!(of("第5話"), Some(5.));
+        assert_eq!(of("Extra"), None);
     }
 
     #[test]

@@ -2,7 +2,7 @@ use crate::anilist::{self, Details};
 use crate::app::{Route, Tab, back, go};
 use crate::art::{self, ArtKey, Fit};
 use crate::core::Core;
-use crate::extensions::{Installed, Item, Items, Source, find, sources};
+use crate::extensions::{Installed, Item, Items, Source, entries, find, sources};
 use crate::input::{FieldEvent, TextField};
 use crate::model::{Entry, Kind, Link, Progress, Work, resume_index, story_order};
 use crate::pages::{
@@ -260,7 +260,7 @@ impl TitlePage {
         self.stage = Stage::Loading;
         cx.notify();
         self.work_task = cx.spawn(async move |this, cx| {
-            let found = fetch_entries(&core, kind, &link).await;
+            let found = entries(&core, kind, &link).await;
             this.update(cx, |page, cx| match found {
                 Ok(entries) => page.show_entries(entries, cx),
                 Err(error) => {
@@ -798,32 +798,6 @@ async fn best_match(core: &Core, work: &Work, sources: &[(Installed, Source)]) -
         (None, Some(error)) => Err(error),
         (None, None) => Ok(None),
     }
-}
-
-async fn fetch_entries(core: &Core, kind: Kind, link: &Link) -> Result<Vec<Entry>> {
-    let extension = core.store.extension(&link.pkg)?;
-    let params = json!({ "url": link.url, "title": link.title });
-    let ask = |method: &'static str, params| core.host.source(&extension, &link.source, method, params);
-    if kind == Kind::Manga {
-        return ask("chapters", params).await;
-    }
-    if !link.seasons {
-        return ask("episodes", params).await;
-    }
-    let seasons: Vec<Item> = core.host.source(&extension, &link.source, "seasons", params).await?;
-    let mut entries = Vec::new();
-    // Newest first, like the episodes inside each.
-    for season in seasons.iter().rev() {
-        let params = json!({ "url": season.url, "title": season.title });
-        let episodes: Vec<Entry> = ask("episodes", params).await?;
-        entries.extend(episodes.into_iter().map(|episode| Entry {
-            name: format!("{} · {}", season.title, episode.name),
-            // Every season starts at 1 again.
-            number: -1.,
-            ..episode
-        }));
-    }
-    Ok(entries)
 }
 
 impl Render for TitlePage {
