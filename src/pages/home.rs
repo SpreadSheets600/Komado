@@ -5,7 +5,7 @@ use crate::core::Core;
 use crate::model::{Kind, Progress, Work};
 use crate::pages::library::work_menu;
 use crate::store::now;
-use crate::theme::{Palette, palette};
+use crate::theme::{DISPLAY, Palette, palette};
 use crate::ui::*;
 use gpui::{prelude::*, *};
 use std::time::Duration;

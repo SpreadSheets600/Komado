@@ -33,6 +33,9 @@ those images after any UI change.
 | `src/host.rs` | Client for the extension host |
 | `src/extensions.rs` | Extension repositories, installing, title matching |
 | `src/store.rs` | SQLite: library, progress, settings |
+| `src/updates.rs` | Looking for new episodes and chapters |
+| `src/downloads.rs` | Episodes and chapters kept on the device |
+| `src/overlay.rs` | Menus, small forms and messages over the pages |
 | `src/video.rs` | From an episode to an address a player can open |
 | `src/mpv.rs` | libmpv, loaded at run time (desktop) |
 | `src/android.rs` | Android's entry point, and the bridge to its player |
@@ -47,7 +50,7 @@ those images after any UI change.
 - Network and file work goes through `blocking::unblock`, never on the UI thread. Single SQLite rows
   are fine where they are needed.
 - Every screen has to work at 390 px and at 1440 px wide, and with a keyboard.
-- `KOMADO_OPEN=home|comics|shows|library|browse|extensions|settings|title:<anilist id>|resume:<work key>` opens a
+- `KOMADO_OPEN=home|comics|shows|library|activity|downloads|browse|extensions|settings|title:<anilist id>|resume:<work key>` opens a
   screen directly and
   `KOMADO_SIZE=390x844` sets the window size. CI uses both for screenshots.
 - GPL-3.0-or-later, because the host comes from SCANCORE.

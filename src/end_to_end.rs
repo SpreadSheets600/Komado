@@ -7,6 +7,7 @@
 use crate::anilist::{self, listings};
 use crate::art::{ArtKey, Fit, Origin, load};
 use crate::core::Core;
+use crate::downloads::{self, State};
 use crate::extensions::{Installed, Item, Items, Package, entries, find, from_any, install, sources, uninstall};
 use crate::model::{Entry, Kind, Progress, Work};
 use crate::updates::look;
@@ -95,6 +96,39 @@ async fn half_finish(core: &Core, kind: Kind, title: &str, method: &str) -> (Wor
     (work, entry)
 }
 
+/// Downloads an episode or a chapter, and reads it from the device.
+fn download(core: &Core, work: &Work, entry: &Entry) {
+    downloads::add(core, work, &[entry]).unwrap();
+    let kept = (0..240).find_map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let now = core.store.download(&work.key, &entry.key()).unwrap().unwrap();
+        assert_ne!(now.state, State::Failed, "{:?}", now.error);
+        (now.state == State::Done).then_some(now)
+    });
+    let kept = kept.expect("the download ends");
+    assert!(kept.bytes > 0 && kept.done == kept.total, "{kept:?}");
+    match work.kind {
+        Kind::Manga => {
+            let pages = downloads::pages(core, work, entry).unwrap();
+            assert_eq!(pages.len(), 8);
+            assert!(pages[0].ends_with("0001.png") || pages[0].ends_with("0001.jpg"), "{:?}", pages[0]);
+            let key = ArtKey { origin: Origin::File(pages[1].clone().into()), fit: Fit::Page };
+            let page = block_on(load(core.clone(), key)).unwrap();
+            assert_eq!((page.width, page.height), (600, 980));
+        }
+        Kind::Anime => {
+            let video = downloads::video(core, work, entry).unwrap();
+            let playlist = url::Url::parse(&video.url).unwrap().to_file_path().unwrap();
+            let text = std::fs::read_to_string(&playlist).unwrap();
+            let pieces: Vec<_> = text.lines().filter(|line| !line.starts_with('#')).collect();
+            assert!(!pieces.is_empty(), "{text}");
+            for piece in pieces {
+                assert!(playlist.with_file_name(piece).metadata().unwrap().len() > 0, "{piece}");
+            }
+        }
+    }
+}
+
 /// More titles for the pictures, when AniList answers.
 fn fill_library(core: &Core) {
     let list = core.store.add_category("Weekend").unwrap();
@@ -124,6 +158,7 @@ fn extensions_give_pages_and_video() {
 
         let (work, chapter) = half_finish(&core, Kind::Manga, "Fixture One", "chapters").await;
         core.store.set_in_library(&work, true).unwrap();
+        download(&core, &work, &chapter);
         let cover = load(core.clone(), ArtKey::cover(&work, Fit::Thumb).unwrap()).await.unwrap();
         assert_eq!((cover.width, cover.height), (300, 430));
         let link = work.link.unwrap();
@@ -139,6 +174,7 @@ fn extensions_give_pages_and_video() {
         assert_eq!((page.width, page.height), (600, 980));
 
         let (work, episode) = half_finish(&core, Kind::Anime, "Fixture Anime", "episodes").await;
+        download(&core, &work, &episode);
         let stream = Stream::open(core.clone(), &work, &episode).await.unwrap();
         let (_, videos) = stream.first().await.unwrap();
         assert_eq!(videos.len(), 2);

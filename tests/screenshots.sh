@@ -49,6 +49,7 @@ for view in "desktop 1440x900 340 300 420 140" "phone 390x844 80 340 200 119"; d
     shoot "$kind-library" "$size" library 8
     shoot "$kind-menu" "$size" library 8 "mousemove $card_x $card_y click 3"
     shoot "$kind-activity" "$size" activity 6
+    shoot "$kind-downloads" "$size" downloads 6
     shoot "$kind-extensions" "$size" extensions 5
     shoot "$kind-settings" "$size" settings 5
     shoot "$kind-reader" "$size" "resume:$manga" 14 "click 1"
