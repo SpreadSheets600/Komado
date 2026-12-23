@@ -1,6 +1,6 @@
 # Komado
 
-Anime player and manga reader in Rust and GPUI, for Linux, Windows, macOS and Android.
+Anime player, and manga and novel reader, in Rust and GPUI, for Linux, Windows, macOS and Android.
 
 ## Builds run on GitHub, never on this machine
 
@@ -32,7 +32,7 @@ those images after any UI change.
 | `src/waves.rs` | The dithered waves behind every page, and the rule that nothing moves when nobody is there |
 | `src/opening.rs` | What Komado opens with |
 | `src/mascot.rs` | The cat that plays while something loads. Drawn by `assets/mascot/draw.py` |
-| `src/art.rs` | Images: disk cache, decoding, memory budget |
+| `src/art.rs` | Images: disk cache, decoding, how much memory they take, and what goes once nobody is there |
 | `src/anilist.rs` | Discovery (AniList GraphQL), and the limit on what is asked of AniList |
 | `src/anilist_sync.rs` | The library and someone's AniList list, kept alike |
 | `src/host.rs` | Client for the extension host |
@@ -54,7 +54,7 @@ those images after any UI change.
 | `src/mpv.rs` | libmpv, loaded at run time (desktop) |
 | `src/android.rs` | Android's entry point, and the bridge to its player |
 | `src/end_to_end.rs` | Real extensions through the real host, against `tests/site` (CI only) |
-| `host/` | The Kotlin host that runs Mihon, Aniyomi and Mangayomi extensions. From SCANCORE, see its README |
+| `host/` | The Kotlin host that runs Mihon, Aniyomi, Mangayomi and LNReader extensions. From SCANCORE, see its README |
 | `android/` | The APK: manifest, icons, Media3 player. A module of the Gradle build in `host/` |
 | `vendor/gpui-mobile` | GPUI's Android backend, a pinned submodule |
 | `android/gpui-mobile.patch` | What Komado changes in it, applied by CI: the volume buttons |
