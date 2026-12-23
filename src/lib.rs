@@ -44,7 +44,7 @@ use gpui::{
 
 /// Everything after the platform is there: fonts, keys and the window.
 fn start(core: Core, cx: &mut App) {
-    if let Err(error) = cx.text_system().add_fonts(assets::fonts()) {
+    if let Err(error) = cx.text_system().add_fonts(assets::fonts().map(Into::into).into()) {
         log::error!("loading fonts: {error}");
     }
     art::keep_within(&core);
