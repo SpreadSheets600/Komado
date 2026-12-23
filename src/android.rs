@@ -184,8 +184,8 @@ async fn follow(
                         && let Some(next) = neighbour(&entries, ix, true)
                     {
                         prepared = true;
-                        let next = video::prepare(core.clone(), work.clone(), entries[next].clone());
-                        std::thread::spawn(move || block_on(next));
+                        let (core, work, next) = (core.clone(), work.clone(), entries[next].clone());
+                        std::thread::spawn(move || block_on(video::prepare(core, work, next)));
                     }
                     if let Err(error) = core.store.set_progress(&work, &progress) {
                         log::error!("saving progress: {error}");
