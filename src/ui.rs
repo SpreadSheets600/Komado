@@ -248,7 +248,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
             .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
             .text_color(if on { colors.on_accent } else { colors.muted })
-            .when(!on, |el| el.hover(|s| s.text_color(colors.text)))
+            .hover(|s| s.text_color(if on { colors.on_accent } else { colors.text }))
             .child(*label)
             .on_click(move |_, window, cx| on_pick(&value, window, cx))
     });

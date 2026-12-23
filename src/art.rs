@@ -27,7 +27,7 @@ use std::{
 };
 
 const MAX_DOWNLOAD: u64 = 48 << 20;
-const MEMORY_BUDGET: usize = if cfg!(target_os = "android") { 110 << 20 } else { 160 << 20 };
+const MEMORY_BUDGET: usize = if cfg!(target_os = "android") { 100 << 20 } else { 120 << 20 };
 const DISK_BUDGET: u64 = 1 << 30;
 /// GPUs refuse textures beyond a size, and strip chapters come as very tall images.
 const SLICE: u32 = 2048;
