@@ -12,6 +12,7 @@ mkdir -p "$out"
 adb root
 adb wait-for-device
 adb shell setenforce 0
+adb shell settings put secure immersive_mode_confirmations confirmed
 echo "127.0.0.1 localhost fixture.test" >hosts
 adb push hosts /data/local/tmp/hosts
 adb shell mount -o bind /data/local/tmp/hosts /system/etc/hosts
@@ -64,13 +65,17 @@ adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
 shoot continue 4
 tap 100 510
 shoot player 20
+tap 450 200
+shoot player-controls 1
 launch
 adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
 sleep 3
 tap 360 510
 shoot reader 15
+tap 206 450
+shoot reader-controls 1
 launch
-tap 206 840
+tap 206 862
 shoot library 5
 tap 80 290
 shoot entries 8

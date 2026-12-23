@@ -143,9 +143,13 @@ class TestSource :
             // JavaScript, as some extensions run to unpack data.
             description =
                 o["description"]!!.jsonPrimitive.content + " " +
-                QuickJs.create().use { it.evaluate("['js', 6 * 7].join('-')") as String }
+                quickJs().use { it.evaluate("['js', 6 * 7].join('-')") as String }
         }
     }
+
+    // The static method extensions are compiled against. Kotlin would call the
+    // desktop class's companion instead, which Android's class does not have.
+    private fun quickJs() = QuickJs::class.java.getMethod("create").invoke(null) as QuickJs
 
     // Reads the title, as MangaDex's extension does: the host must set it
     // (Mihon always has one), or this throws "lateinit property title has
