@@ -51,7 +51,7 @@ choose own.removed 1
 manga=$(cat "$KOMADO_TEST_EXTENSIONS/Manga.key")
 anime=$(cat "$KOMADO_TEST_EXTENSIONS/Anime.key")
 # The last six are where the first saved cover, the search field and the field for trying extensions are.
-for view in "desktop 1440x900 340 300 420 140 500 420" "phone 390x844 80 340 200 119 200 480"; do
+for view in "desktop 1440x900 340 300 420 140 500 420" "phone 390x844 80 340 200 119 200 505"; do
     read -r kind size card_x card_y field_x field_y test_x test_y <<<"$view"
     shoot "$kind-home" "$size" home 14
     shoot "$kind-manga" "$size" manga 12
