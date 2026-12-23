@@ -5,8 +5,9 @@ use crate::downloads;
 use crate::extensions::from_fastest;
 use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour, story_order};
-use crate::overlay::{Item, menu, say};
+use crate::overlay::{Ask, Item, form, menu, say};
 use crate::pages::stay_awake;
+use crate::store::Bookmark;
 use crate::theme::{Backdrop, WARMTH, palette};
 use crate::ui::{self, *};
 use anyhow::{Result, ensure};
@@ -101,6 +102,8 @@ struct Look {
     width: u8,
     taps: Taps,
     trim: bool,
+    /// One half of a wide page after the other.
+    split: bool,
     grey: bool,
     /// Percent taken off the brightness.
     dim: u8,
@@ -158,15 +161,30 @@ impl Pull {
     }
 }
 
+/// A chapter in the strip. Those read before stay above, and the next one follows.
+struct Part {
+    ix: usize,
+    /// The row of its first page. After the last comes one that says it is over.
+    base: usize,
+    pages: Vec<ArtKey>,
+}
+
 pub struct Reader {
     pub focus: FocusHandle,
     work: Work,
     entries: Arc<Vec<Entry>>,
     ix: usize,
     pages: Vec<ArtKey>,
-    loading: bool,
+    parts: Vec<Part>,
+    /// Which of them is being read.
+    part: usize,
+    loading: Option<Task<()>>,
     error: Option<String>,
     at: usize,
+    /// The page to open next, instead of the one reached before.
+    start: Option<usize>,
+    /// The second half of a wide page is shown.
+    second: bool,
     layout: Layout,
     /// Nobody chose a layout for this title, so its first pages may.
     undecided: bool,
@@ -197,12 +215,16 @@ pub struct Reader {
     list: ListState,
     /// The end was reached.
     done: bool,
+    /// The chapters left that way.
+    finished: HashSet<usize>,
+    bookmarks: Vec<Bookmark>,
     _closed: Subscription,
     _awake: Task<()>,
 }
 
 impl Reader {
-    pub fn new(work: Work, entries: Arc<Vec<Entry>>, ix: usize, _: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `start` is the page to open, instead of the one reached before.
+    pub fn new(work: Work, entries: Arc<Vec<Entry>>, ix: usize, start: Option<usize>, cx: &mut Context<Self>) -> Self {
         let store = &Core::get(cx).store;
         let either = |name: &str| {
             let own = store.setting(&format!("reader.{name}:{}", work.key));
@@ -215,11 +237,13 @@ impl Reader {
         list.set_scroll_handler({
             let reader = cx.weak_entity();
             move |event, _, cx| {
-                let (range, scrolled) = (event.visible_range.clone(), event.is_scrolled);
+                if !event.is_scrolled {
+                    return;
+                }
                 // Deferred: jumping to a page scrolls the list from inside an update.
                 let reader = reader.clone();
                 cx.defer(move |cx| {
-                    reader.update(cx, |reader, cx| reader.scrolled(range, scrolled, cx)).ok();
+                    reader.update(cx, |reader, cx| reader.scrolled(cx)).ok();
                 });
             }
         });
@@ -230,13 +254,18 @@ impl Reader {
             right_to_left: either("direction").as_deref() != Some("ltr"),
             look: look.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default(),
             own,
+            bookmarks: store.bookmarks(&work.key).unwrap_or_default(),
             work,
             entries,
             ix,
             pages: Vec::new(),
-            loading: false,
+            parts: Vec::new(),
+            part: 0,
+            loading: None,
             error: None,
             at: 0,
+            start,
+            second: false,
             wide: HashSet::new(),
             zoom: 1.,
             pan: Point::default(),
@@ -252,11 +281,8 @@ impl Reader {
             ahead: None,
             list,
             done: false,
-            _closed: cx.on_release(|reader, cx| {
-                if reader.done {
-                    Core::get(cx).finished(&reader.work, &reader.entries, reader.ix);
-                }
-            }),
+            finished: HashSet::new(),
+            _closed: cx.on_release(|reader, cx| reader.leave(cx)),
             _awake: stay_awake("Reading", cx),
         };
         reader.load(cx);
@@ -276,24 +302,19 @@ impl Reader {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
-        self.loading = true;
+        self.loading = None;
         self.error = None;
         cx.notify();
         let core = Core::get(cx);
         let (work, entry) = (self.work.clone(), self.entry().clone());
-        if let Some(pages) = downloads::pages(&core, &work, &entry) {
-            self.loading = false;
-            return self.show(pages.into_iter().map(|path| Origin::File(path.into())).collect(), cx);
-        }
-        if let Some(pages) = core.pages.take(&work, &entry) {
-            self.loading = false;
+        if let Some(pages) = downloaded(&core, &work, &entry).or_else(|| core.pages.take(&work, &entry)) {
             return self.show(pages, cx);
         }
-        cx.spawn(async move |this, cx| {
+        self.loading = Some(cx.spawn(async move |this, cx| {
             let ask = async |work: &Work, entry: &Entry| fetch_pages(&core, work, entry).await;
             let found = from_fastest(&core, &work, &entry, ask).await;
             this.update(cx, |reader, cx| {
-                reader.loading = false;
+                reader.loading = None;
                 match found {
                     Ok(pages) => reader.show(pages, cx),
                     Err(error) => reader.error = Some(error.to_string()),
@@ -301,36 +322,57 @@ impl Reader {
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     /// The next chapter's pages, and the pictures of its first ones.
     fn prepare_next(&self, cx: &mut Context<Self>) -> Option<Task<()>> {
-        let (core, work, fit) = (Core::get(cx), self.work.clone(), self.fit());
-        let entry = self.entries[neighbour(&self.entries, self.ix, true)?].clone();
-        if downloads::pages(&core, &work, &entry).is_some() {
-            return Some(Task::ready(()));
-        }
-        Some(cx.spawn(async move |_, cx| {
+        let (core, work) = (Core::get(cx), self.work.clone());
+        let ix = neighbour(&self.entries, self.ix, true)?;
+        let entry = self.entries[ix].clone();
+        Some(cx.spawn(async move |this, cx| {
             let ask = async |work: &Work, entry: &Entry| fetch_pages(&core, work, entry).await;
-            let Ok(pages) = from_fastest(&core, &work, &entry, ask).await else { return };
-            cx.update(|cx| {
-                for origin in pages.iter().take(2) {
-                    art::preload(&ArtKey { origin: origin.clone(), fit }, cx);
-                }
-            });
-            core.pages.keep(&work, &entry, pages);
+            let pages = match downloaded(&core, &work, &entry) {
+                Some(pages) => Ok(pages),
+                None => from_fastest(&core, &work, &entry, ask).await,
+            };
+            let Ok(pages) = pages else { return };
+            this.update(cx, |reader, cx| reader.prepared(ix, pages, cx)).ok();
         }))
+    }
+
+    /// The next chapter follows in the strip. In the other layouts it waits for its turn.
+    fn prepared(&mut self, ix: usize, pages: Vec<Origin>, cx: &mut Context<Self>) {
+        let keys = self.keys(&pages);
+        for key in keys.iter().take(2) {
+            art::preload(key, cx);
+        }
+        if !self.strip() {
+            return Core::get(cx).pages.keep(&self.work, &self.entries[ix], pages);
+        }
+        let base = self.list.item_count();
+        // The row before says something else now.
+        self.list.splice(base - 1..base, keys.len() + 2);
+        self.parts.push(Part { ix, base, pages: keys });
+        cx.notify();
+    }
+
+    fn keys(&self, pages: &[Origin]) -> Vec<ArtKey> {
+        let fit = self.fit();
+        pages.iter().map(|origin| ArtKey { origin: origin.clone(), fit }).collect()
     }
 
     fn show(&mut self, pages: Vec<Origin>, cx: &mut Context<Self>) {
         let progress = Core::get(cx).store.progress(&self.work.key).unwrap_or_default();
         let left = progress.get(&self.entry().key()).filter(|p| !p.done).map_or(0, |p| p.position as usize);
-        let fit = self.fit();
-        self.pages = pages.into_iter().map(|origin| ArtKey { origin, fit }).collect();
+        self.pages = self.keys(&pages);
+        self.parts = vec![Part { ix: self.ix, base: 0, pages: self.pages.clone() }];
+        self.part = 0;
         self.list.reset(self.pages.len() + 1);
-        self.turn_to(left.saturating_sub(1), cx);
+        let start = self.start.take().unwrap_or(left.saturating_sub(1));
+        self.turn_to(start, cx);
+        // Turned back to.
+        self.second = start >= self.pages.len();
         self.hide_soon(cx);
     }
 
@@ -341,7 +383,9 @@ impl Reader {
 
     fn turn_to(&mut self, page: usize, cx: &mut Context<Self>) {
         let page = page.min(self.pages.len().saturating_sub(1));
-        self.list.scroll_to(ListOffset { item_ix: page, offset_in_item: px(0.) });
+        let row = self.parts.get(self.part).map_or(0, |part| part.base) + page;
+        self.list.scroll_to(ListOffset { item_ix: row, offset_in_item: px(0.) });
+        self.second = false;
         if !self.strip() {
             self.zoom = 1.;
             // Pages read from the right start there. Drawing keeps it within the page.
@@ -351,17 +395,53 @@ impl Reader {
         self.reached(*shown.start(), !self.strip() && *shown.end() + 1 >= self.pages.len(), cx);
     }
 
-    fn scrolled(&mut self, range: std::ops::Range<usize>, scrolled: bool, cx: &mut Context<Self>) {
-        if !self.strip() || !scrolled || self.pages.is_empty() {
+    fn scrolled(&mut self, cx: &mut Context<Self>) {
+        if !self.strip() || self.pages.is_empty() {
             return;
         }
         if self.controls && !self.settings && self.auto.is_none() {
             self.controls = false;
+            cx.notify();
         }
-        // The end of the chapter is the item after its last page.
-        let end = range.end > self.pages.len();
-        let page = if end { self.pages.len() - 1 } else { range.start.min(self.pages.len() - 1) };
-        self.reached(page, end, cx);
+        self.passed(cx);
+    }
+
+    /// Notes where the strip was scrolled to.
+    fn passed(&mut self, cx: &mut Context<Self>) {
+        let top = self.list.logical_scroll_top().item_ix;
+        let part = self.parts.iter().rposition(|part| part.base <= top).unwrap_or(0);
+        if part != self.part {
+            if part > self.part {
+                self.reached(self.pages.len() - 1, true, cx);
+            }
+            self.enter(part, cx);
+        }
+        let (base, count) = (self.parts[part].base, self.pages.len());
+        let over = self.list.bounds_for_item(base + count);
+        let end = over.is_some_and(|row| row.top() < self.list.viewport_bounds().bottom());
+        let page = if end { count - 1 } else { (top - base).min(count - 1) };
+        // This happens with every frame, and writes to the disk.
+        if page != self.at || end && !self.done {
+            self.reached(page, end, cx);
+        }
+    }
+
+    /// Goes on in another chapter of the strip.
+    fn enter(&mut self, part: usize, cx: &mut Context<Self>) {
+        self.leave(cx);
+        self.part = part;
+        self.ix = self.parts[part].ix;
+        self.pages = self.parts[part].pages.clone();
+        self.at = usize::MAX;
+        self.wide.clear();
+        self.ahead = None;
+    }
+
+    /// What follows from having read a chapter, once.
+    fn leave(&mut self, cx: &App) {
+        if std::mem::take(&mut self.done) && self.finished.insert(self.ix) {
+            Core::get(cx).finished(&self.work, &self.entries, self.ix);
+        }
     }
 
     fn reached(&mut self, page: usize, end: bool, cx: &mut Context<Self>) {
@@ -371,7 +451,7 @@ impl Reader {
         for key in self.pages.iter().skip(page).take(AHEAD) {
             art::preload(key, cx);
         }
-        if page + NEAR_END >= self.pages.len() && self.ahead.is_none() {
+        if page + NEAR_END >= self.pages.len() && self.ahead.is_none() && self.part + 1 == self.parts.len() {
             self.ahead = self.prepare_next(cx);
         }
         let progress = Progress {
@@ -389,11 +469,7 @@ impl Reader {
 
     fn scroll_strip(&mut self, distance: Pixels, cx: &mut Context<Self>) {
         self.list.scroll_by(distance);
-        let page = self.list.logical_scroll_top().item_ix.min(self.pages.len() - 1);
-        let end = self.list.is_scrolled_to_end() == Some(true);
-        if page != self.at || end && !self.done {
-            self.reached(page, end, cx);
-        }
+        self.passed(cx);
         cx.notify();
     }
 
@@ -403,12 +479,21 @@ impl Reader {
             if forward && self.list.is_scrolled_to_end() == Some(true) {
                 return self.open_beside(true, window, cx);
             }
+            let top = self.list.logical_scroll_top();
+            if !forward && top.item_ix == 0 && top.offset_in_item <= px(0.) {
+                return self.open_beside(false, window, cx);
+            }
             let distance = window.viewport_size().height * 0.85;
             return self.scroll_strip(if forward { distance } else { -distance }, cx);
         }
         let shown = self.together(self.at);
         self.from = if forward == self.right_to_left { -1. } else { 1. };
         self.turns += 1;
+        if self.splits(self.at) && self.second != forward {
+            self.second = forward;
+            self.pan = point(if self.right_to_left { px(1e6) } else { px(0.) }, px(0.));
+            return cx.notify();
+        }
         if forward && *shown.end() + 1 >= self.pages.len() {
             self.open_beside(true, window, cx);
         } else if forward {
@@ -417,7 +502,13 @@ impl Reader {
             self.open_beside(false, window, cx);
         } else {
             self.turn_to(*shown.start() - 1, cx);
+            self.second = true;
         }
+    }
+
+    /// Whether this page is shown one half after the other.
+    fn splits(&self, page: usize) -> bool {
+        self.look.split && self.layout == Layout::Page && self.wide.contains(&page)
     }
 
     /// Down a page that is taller than the window, then on to the next.
@@ -434,14 +525,34 @@ impl Reader {
 
     fn open_beside(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         match neighbour(&self.entries, self.ix, forward) {
-            Some(ix) => self.open(ix, window, cx),
+            // Going back is for reading on from there.
+            Some(ix) => self.open(ix, (!forward).then_some(usize::MAX), cx),
             None if forward => back(window, cx),
             None => {}
         }
     }
 
-    fn open(&self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
-        swap(Route::Entry { work: self.work.clone(), entries: self.entries.clone(), ix }, window, cx);
+    /// Changes to another chapter without leaving the reader.
+    fn open(&mut self, ix: usize, start: Option<usize>, cx: &mut Context<Self>) {
+        if let Some(gap) = gap(&self.entries, self.ix, ix) {
+            say(gap, cx);
+        }
+        self.controls = true;
+        self.pull = Pull::new(Instant::now());
+        if let Some(part) = self.parts.iter().position(|part| part.ix == ix) {
+            self.enter(part, cx);
+            self.turn_to(start.unwrap_or(0), cx);
+            return self.hide_soon(cx);
+        }
+        self.leave(cx);
+        self.ix = ix;
+        self.start = start;
+        self.pages.clear();
+        self.at = 0;
+        self.zoom = 1.;
+        self.wide.clear();
+        self.ahead = None;
+        self.load(cx);
     }
 
     fn zoom_to(&mut self, zoom: f32, at: Point<Pixels>, cx: &mut Context<Self>) {
@@ -552,7 +663,8 @@ impl Reader {
         if look.trim != self.look.trim {
             self.look.trim = look.trim;
             let fit = self.fit();
-            self.pages.iter_mut().for_each(|page| page.fit = fit);
+            let parts = self.parts.iter_mut().flat_map(|part| &mut part.pages);
+            self.pages.iter_mut().chain(parts).for_each(|page| page.fit = fit);
         }
         self.look = look;
         let text = json!(self.look).to_string();
@@ -657,6 +769,7 @@ impl Reader {
             "p" => self.open_beside(false, window, cx),
             "f" => window.toggle_fullscreen(),
             "a" => self.toggle_auto(window, cx),
+            "b" => self.toggle_bookmark(cx),
             "s" => {
                 self.settings = !self.settings;
                 self.show_controls(true, cx);
@@ -698,25 +811,79 @@ impl Reader {
         let Some(key) = self.pages.get(self.at).cloned() else { return };
         let name = format!("{} {} page {}", self.work.title, self.entry().label(self.work.kind), self.at + 1);
         let reader = cx.weak_entity();
+        let (work, entries, any) = (self.work.clone(), self.entries.clone(), !self.bookmarks.is_empty());
         menu(format!("Page {}", self.at + 1), at, window, cx, move |_| {
-            let (saved, again) = (key.clone(), key.clone());
-            let (name, reader) = (name.clone(), reader.clone());
-            vec![
-                Item::new("Save this picture", "download", move |_, cx| save(&saved, &name, cx)),
-                Item::new("Load it again", "refresh-cw", move |_, cx| {
-                    art::retry(&again, cx);
-                    reader.update(cx, |_, cx| cx.notify()).ok();
-                }),
-            ]
+            let (saved, again, copied) = (key.clone(), key.clone(), key.clone());
+            let (name, reader, noted) = (name.clone(), reader.clone(), reader.clone());
+            let mut items = vec![Item::new("Save this picture", "download", move |_, cx| save(&saved, &name, cx))];
+            // Android copies text only.
+            if !cfg!(target_os = "android") {
+                items.push(Item::new("Copy it", "layers", move |_, cx| copy(&copied, cx)));
+            }
+            items.push(Item::new("Bookmark it with a note", "pencil", move |window, cx| {
+                noted.update(cx, |reader, cx| reader.write_note(window, cx)).ok();
+            }));
+            if any {
+                let (work, entries) = (work.clone(), entries.clone());
+                items.push(Item::new("All bookmarks", "bookmark", move |window, cx| {
+                    bookmarks_menu(&work, &entries, at, swap, window, cx)
+                }));
+            }
+            items.push(Item::new("Load it again", "refresh-cw", move |_, cx| {
+                art::retry(&again, cx);
+                reader.update(cx, |_, cx| cx.notify()).ok();
+            }));
+            items
+        });
+    }
+
+    fn bookmark(&self) -> Option<&Bookmark> {
+        let key = self.entry().key();
+        self.bookmarks.iter().find(|mark| mark.entry == key && mark.page == self.at)
+    }
+
+    fn toggle_bookmark(&mut self, cx: &mut Context<Self>) {
+        match self.bookmark().is_some() {
+            true => self.set_bookmark(None, cx),
+            false => self.set_bookmark(Some(String::new()), cx),
+        }
+    }
+
+    /// Marks the page on screen, or takes its mark away.
+    fn set_bookmark(&mut self, note: Option<String>, cx: &mut Context<Self>) {
+        let store = &Core::get(cx).store;
+        let mark = Bookmark {
+            entry: self.entry().key(),
+            label: self.entry().label(self.work.kind),
+            page: self.at,
+            note: note.clone().unwrap_or_default(),
+        };
+        let saved = match note {
+            Some(_) => store.set_bookmark(&self.work, &mark),
+            None => store.remove_bookmark(&self.work.key, &mark),
+        };
+        if let Err(error) = saved {
+            say(format!("That was not saved. {error}"), cx);
+        }
+        self.bookmarks = store.bookmarks(&self.work.key).unwrap_or_default();
+        cx.notify();
+    }
+
+    fn write_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.bookmark().map(|mark| mark.note.clone()).unwrap_or_default();
+        let asks = vec![Ask { text, ..Ask::new("A note, if you like") }];
+        let reader = cx.weak_entity();
+        form(format!("Bookmark page {}", self.at + 1), "", asks, "Save", window, cx, move |texts, _, cx| {
+            let note = texts.into_iter().next().unwrap_or_default();
+            reader.update(cx, |reader, cx| reader.set_bookmark(Some(note), cx)).ok();
         });
     }
 
     // Drawing
 
     /// A page at the given width, or what stands in for it.
-    fn page(&mut self, ix: usize, width: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Div {
+    fn page(&mut self, key: ArtKey, ix: usize, width: Pixels, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
-        let key = self.pages[ix].clone();
         let blank = div().w(width).h(width / USUAL_RATIO).flex().items_center().justify_center().bg(colors.surface);
         match art::art(&key, window, cx) {
             Some(Ok(art)) => stack(&art, width, self.look.grey),
@@ -758,10 +925,12 @@ impl Reader {
         }
     }
 
-    fn strip_row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn strip_row(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let room = window.viewport_size().width;
-        let row = div().w_full().flex().justify_center();
-        if ix < self.pages.len() {
+        let at = self.parts.iter().rposition(|part| part.base <= row).unwrap_or(0);
+        let part = &self.parts[at];
+        let (chapter, ix) = (part.ix, row - part.base);
+        if let Some(key) = part.pages.get(ix).cloned() {
             let width = match self.look.width {
                 0 => room.min(px(860.)),
                 percent => room * (percent as f32 / 100.),
@@ -771,7 +940,7 @@ impl Reader {
             self.pan.x = self.pan.x.clamp(px(0.), over);
             let left = if over > px(0.) { -self.pan.x } else { (room - width) / 2. };
             self.drawn = Bounds::new(point(left, px(0.)), size(width, px(0.)));
-            let page = self.page(ix, width, window, cx).flex_none();
+            let page = self.page(key, ix, width, window, cx).flex_none();
             return div()
                 .w_full()
                 .overflow_hidden()
@@ -779,6 +948,22 @@ impl Reader {
                 .pl(left.max(px(0.)))
                 .when(ix > 0, |el| el.pt(px(self.look.gap as f32)))
                 .child(page.ml(left.min(px(0.))))
+                .into_any_element();
+        }
+        let row = div().w_full().flex().justify_center();
+        if let Some(next) = self.parts.get(at + 1) {
+            let colors = palette(cx);
+            let label = self.entries[next.ix].label(self.work.kind);
+            return row
+                .flex_col()
+                .items_center()
+                .gap(px(8.))
+                .py(px(56.))
+                .child(heading(label, cx))
+                .children(
+                    gap(&self.entries, chapter, next.ix)
+                        .map(|gap| div().text_size(px(14.)).text_color(colors.muted).child(gap)),
+                )
                 .into_any_element();
         }
         row.py(px(90.))
@@ -790,8 +975,11 @@ impl Reader {
                     .flex_col()
                     .items_center()
                     .gap(px(16.))
-                    .child(heading(format!("End of {}", self.entry().label(self.work.kind).to_lowercase()), cx))
-                    .child(chapter_end(&self.work, &self.entries, self.ix, cx).on_click(cx.listener(
+                    .child(heading(
+                        format!("End of {}", self.entries[chapter].label(self.work.kind).to_lowercase()),
+                        cx,
+                    ))
+                    .child(chapter_end(&self.work, &self.entries, chapter, cx).on_click(cx.listener(
                         |reader, _, window, cx| {
                             cx.stop_propagation();
                             reader.open_beside(true, window, cx);
@@ -827,7 +1015,8 @@ impl Reader {
             shown.reverse();
             shapes.reverse();
         }
-        let shape: f32 = shapes.iter().sum();
+        let split = self.splits(self.at);
+        let shape = shapes.iter().sum::<f32>() / if split { 2. } else { 1. };
         let whole = room.height.min(room.width / shape);
         let height = match self.look.size {
             Size::Screen => whole,
@@ -846,14 +1035,28 @@ impl Reader {
         let pages: Vec<_> = shown
             .iter()
             .zip(&shapes)
-            .map(|(ix, shape)| self.page(*ix, height * *shape, window, cx).flex_none().h(height))
+            .map(|(ix, shape)| {
+                let key = self.pages[*ix].clone();
+                self.page(key, *ix, height * *shape, window, cx).flex_none().h(height)
+            })
             .collect();
+        // The other half is outside of it.
+        let away = if split && self.second != self.right_to_left { -width } else { px(0.) };
         let from = self.from;
         div()
             .size_full()
             .overflow_hidden()
             .relative()
-            .child(div().absolute().left(left).top(top).flex().children(pages))
+            .child(
+                div()
+                    .absolute()
+                    .left(left)
+                    .top(top)
+                    .w(width)
+                    .h(height)
+                    .overflow_hidden()
+                    .child(div().absolute().left(away).top_0().flex().children(pages)),
+            )
             .with_animation(
                 ("turn", self.turns),
                 Animation::new(Duration::from_millis(if self.turns == 0 { 1 } else { 220 }))
@@ -960,6 +1163,11 @@ impl Reader {
             .child(self.choices("Cut off empty borders", &onoff, look.trim, cx, |reader, trim, cx| {
                 reader.set_look(Look { trim, ..reader.look.clone() }, cx)
             }))
+            .when(self.layout == Layout::Page, |el| {
+                el.child(self.choices("Wide pages", &[(false, "Whole"), (true, "In halves")], look.split, cx, {
+                    |reader, split, cx| reader.set_look(Look { split, ..reader.look.clone() }, cx)
+                }))
+            })
             .child(self.choices("Black and white", &onoff, look.grey, cx, |reader, grey, cx| {
                 reader.set_look(Look { grey, ..reader.look.clone() }, cx)
             }))
@@ -996,7 +1204,16 @@ impl Reader {
             (first, last) if first == last || self.strip() => format!("{first} / {count}"),
             (first, last) => format!("{first}-{last} / {count}"),
         };
+        let marked = self.bookmark().is_some();
+        let (mark, label) =
+            if marked { ("bookmark-check", "Remove the bookmark") } else { ("bookmark", "Bookmark this page") };
         let top = top_bar(&self.work, self.entry(), window, cx)
+            .when(count > 0, |el| {
+                el.child(
+                    icon_button("bookmark", mark, label, cx)
+                        .on_click(cx.listener(|reader, _, _, cx| reader.toggle_bookmark(cx))),
+                )
+            })
             .child(icon_button("chapters", "list", "Chapters", cx).on_click(cx.listener(
                 |reader, event: &ClickEvent, window, cx| {
                     chapters_menu(&reader.work, &reader.entries, reader.ix, event.position(), window, cx)
@@ -1055,10 +1272,33 @@ pub fn chapters_menu(
         let item = |ix: &usize| {
             let entry = &entries[*ix];
             let label = if entry.name.is_empty() { entry.label(work.kind) } else { entry.name.clone() };
-            let route = Route::Entry { work: work.clone(), entries: entries.clone(), ix: *ix };
+            let route = Route::Entry { work: work.clone(), entries: entries.clone(), ix: *ix, page: None };
             Item::choice(label, *ix == now, move |window, cx| swap(route.clone(), window, cx))
         };
         near.iter().map(item).collect()
+    });
+}
+
+/// The bookmarked pages of a title. `show` opens one of them.
+pub fn bookmarks_menu(
+    work: &Work,
+    entries: &Arc<Vec<Entry>>,
+    at: Point<Pixels>,
+    show: fn(Route, &Window, &mut App),
+    window: &Window,
+    cx: &mut App,
+) {
+    let marks = Core::get(cx).store.bookmarks(&work.key).unwrap_or_default();
+    let (work, entries) = (work.clone(), entries.clone());
+    menu("Bookmarks", at, window, cx, move |_| {
+        let item = |mark: &Bookmark| {
+            let ix = entries.iter().position(|entry| entry.key() == mark.entry)?;
+            let place = format!("{}, page {}", mark.label, mark.page + 1);
+            let label = if mark.note.is_empty() { place } else { format!("{place}: {}", mark.note) };
+            let route = Route::Entry { work: work.clone(), entries: entries.clone(), ix, page: Some(mark.page) };
+            Some(Item::new(label, "bookmark", move |window, cx| show(route.clone(), window, cx)))
+        };
+        marks.iter().filter_map(item).collect()
     });
 }
 
@@ -1155,6 +1395,52 @@ fn zone(taps: Taps, strip: bool, x: f32, y: f32) -> Option<bool> {
     }
 }
 
+/// Says which chapters the source has not got between two that follow each other.
+fn gap(entries: &[Entry], ix: usize, next: usize) -> Option<String> {
+    let (from, to) = (entries[ix].number, entries[next].number);
+    let (first, last) = (from.floor() + 1., to.ceil() - 1.);
+    if from < 0. || first > last {
+        return None;
+    }
+    let missing = if first == last { format!("Chapter {first} is") } else { format!("Chapters {first} to {last} are") };
+    Some(format!("{missing} missing here."))
+}
+
+/// Puts a page on the clipboard.
+fn copy(key: &ArtKey, cx: &mut App) {
+    let path = art::file(&Core::get(cx), key);
+    cx.spawn(async move |cx| {
+        let read = blocking::unblock(move || -> Result<Image> {
+            let format = image::ImageReader::open(&path)?.with_guessed_format()?.format();
+            let bytes = std::fs::read(&path)?;
+            Ok(match format {
+                Some(image::ImageFormat::Png) => Image::from_bytes(ImageFormat::Png, bytes),
+                Some(image::ImageFormat::Jpeg) => Image::from_bytes(ImageFormat::Jpeg, bytes),
+                // Few programs paste the other kinds.
+                _ => {
+                    let mut png = std::io::Cursor::new(Vec::new());
+                    image::load_from_memory(&bytes)?.write_to(&mut png, image::ImageFormat::Png)?;
+                    Image::from_bytes(ImageFormat::Png, png.into_inner())
+                }
+            })
+        })
+        .await;
+        cx.update(|cx| match read {
+            Ok(picture) => {
+                cx.write_to_clipboard(ClipboardItem::new_image(&picture));
+                say("Copied.", cx)
+            }
+            Err(error) => say(format!("The page was not copied. {error}"), cx),
+        });
+    })
+    .detach();
+}
+
+fn downloaded(core: &Core, work: &Work, entry: &Entry) -> Option<Vec<Origin>> {
+    let pages = downloads::pages(core, work, entry)?;
+    Some(pages.into_iter().map(|path| Origin::File(path.into())).collect())
+}
+
 /// Copies a page to where pictures go.
 fn save(key: &ArtKey, name: &str, cx: &mut App) {
     let from = art::file(&Core::get(cx), key);
@@ -1228,7 +1514,7 @@ impl Render for Reader {
                 .p(px(24.))
                 .child(notice(Pose::Worry, "This chapter did not load", error, cx).child(again))
                 .into_any_element()
-        } else if self.loading {
+        } else if self.loading.is_some() {
             let waiting = loading("pages-loading", cx);
             div().size_full().flex().items_center().justify_center().child(waiting).into_any_element()
         } else if self.strip() {
@@ -1285,7 +1571,8 @@ impl Render for Reader {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pull, Taps, spread, zone};
+    use super::{Pull, Taps, gap, spread, zone};
+    use crate::model::Entry;
     use gpui::{point, px};
     use std::collections::HashSet;
     use std::time::{Duration, Instant};
@@ -1316,6 +1603,16 @@ mod tests {
             pull.turns(down(72.), true, at(6000 + n * 100))
         });
         assert_eq!(turned.count(), 5);
+    }
+
+    #[test]
+    fn missing_chapters_are_named() {
+        let entries = [5., 5.5, 6., 7., 9., 13.5].map(Entry::numbered);
+        let after = |ix: usize| gap(&entries, ix, ix + 1);
+        assert_eq!((after(0), after(1), after(2)), (None, None, None));
+        assert_eq!(after(3).unwrap(), "Chapter 8 is missing here.");
+        assert_eq!(after(4).unwrap(), "Chapters 10 to 13 are missing here.");
+        assert_eq!(gap(&entries, 5, 0), None, "going back");
     }
 
     #[test]

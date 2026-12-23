@@ -13,6 +13,7 @@ use crate::pages::{
     browse::field,
     entry::edit,
     home::{save_button, works},
+    reader::bookmarks_menu,
     source::check_button,
 };
 use crate::pixel::{self, stepped};
@@ -60,6 +61,8 @@ pub struct TitlePage {
     newest_first: bool,
     /// Hides what is finished.
     unfinished: bool,
+    /// Some pages have a bookmark.
+    bookmarked: bool,
     /// Groups whose uploads are hidden.
     hidden: Vec<String>,
     progress: HashMap<String, Progress>,
@@ -108,6 +111,7 @@ impl TitlePage {
         let mut page = Self {
             newest_first: work.kind == Kind::Manga,
             unfinished: false,
+            bookmarked: false,
             hidden: Vec::new(),
             work,
             details: Details::default(),
@@ -145,6 +149,7 @@ impl TitlePage {
         let downloads = store.downloads_of(&self.work.key).unwrap_or_default();
         self.downloads = downloads.into_iter().map(|download| (download.entry.key(), download)).collect();
         self.saved = store.in_library(&self.work.key).unwrap_or_default();
+        self.bookmarked = store.bookmarks(&self.work.key).is_ok_and(|marks| !marks.is_empty());
         if self.unfinished {
             self.sort();
         }
@@ -481,7 +486,7 @@ impl TitlePage {
     }
 
     fn route(&self, ix: usize) -> Route {
-        Route::Entry { work: self.work.clone(), entries: self.entries.clone(), ix }
+        Route::Entry { work: self.work.clone(), entries: self.entries.clone(), ix, page: None }
     }
 
     fn toggle_saved(&mut self, cx: &mut Context<Self>) {
@@ -615,6 +620,12 @@ impl TitlePage {
                         }))
                     }));
                 }
+            }
+            if page.bookmarked {
+                let (work, entries) = (page.work.clone(), page.entries.clone());
+                items.push(MenuItem::new("Bookmarks", "bookmark", move |window, cx| {
+                    bookmarks_menu(&work, &entries, at, go, window, cx)
+                }));
             }
             let left = page.to_download().len();
             let mut counts = vec![5, 10, left];

@@ -211,7 +211,7 @@ fn line(
 fn open(work: &Work, key: &str, window: &Window, cx: &mut App) {
     let entries = Core::get(cx).store.entries(&work.key).unwrap_or_default();
     let route = match entries.iter().position(|entry| entry.key() == key) {
-        Some(ix) => Route::Entry { work: work.clone(), entries: Arc::new(entries), ix },
+        Some(ix) => Route::Entry { work: work.clone(), entries: Arc::new(entries), ix, page: None },
         None => Route::Title { work: work.clone(), resume: false },
     };
     go(route, window, cx);

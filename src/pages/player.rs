@@ -317,7 +317,7 @@ impl Player {
 
     fn open_beside(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ix) = neighbour(&self.entries, self.ix, forward) {
-            swap(Route::Entry { work: self.work.clone(), entries: self.entries.clone(), ix }, window, cx);
+            swap(Route::Entry { work: self.work.clone(), entries: self.entries.clone(), ix, page: None }, window, cx);
         }
     }
 

@@ -54,6 +54,8 @@ pub enum Route {
         work: Work,
         entries: Arc<Vec<Entry>>,
         ix: usize,
+        /// Instead of the one reached before.
+        page: Option<usize>,
     },
 }
 
@@ -293,8 +295,8 @@ impl Root {
             Route::Title { work, resume } => {
                 self.stack.push(Page::Title(cx.new(|cx| TitlePage::new(work, resume, window, cx))));
             }
-            Route::Entry { work, entries, ix } => match work.kind {
-                Kind::Manga => self.stack.push(Page::Reader(cx.new(|cx| Reader::new(work, entries, ix, window, cx)))),
+            Route::Entry { work, entries, ix, page } => match work.kind {
+                Kind::Manga => self.stack.push(Page::Reader(cx.new(|cx| Reader::new(work, entries, ix, page, cx)))),
                 #[cfg(not(target_os = "android"))]
                 Kind::Anime => {
                     let player = cx.new(|cx| Player::new(work, entries, ix, window, cx));

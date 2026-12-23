@@ -42,6 +42,15 @@ const SCHEMA: &str = "
         PRIMARY KEY (work, entry)
     );
     CREATE INDEX IF NOT EXISTS progress_recent ON progress(updated_at DESC);
+    CREATE TABLE IF NOT EXISTS bookmarks (
+        work TEXT NOT NULL REFERENCES works(key) ON DELETE CASCADE,
+        entry TEXT NOT NULL,
+        label TEXT NOT NULL,
+        page INTEGER NOT NULL,
+        note TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (work, entry, page)
+    );
     CREATE TABLE IF NOT EXISTS links (
         work TEXT NOT NULL,
         pkg TEXT NOT NULL,
@@ -110,6 +119,16 @@ impl Saved {
     pub fn left(&self) -> usize {
         self.total.saturating_sub(self.done)
     }
+}
+
+/// A page someone wants to find again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bookmark {
+    pub entry: String,
+    pub label: String,
+    /// From 0.
+    pub page: usize,
+    pub note: String,
 }
 
 /// An episode or chapter that appeared since a title was first looked at.
@@ -411,6 +430,38 @@ impl Store {
         let mut statement = db.prepare("SELECT entry, label, position, total, done FROM progress WHERE work = ?1")?;
         let rows = statement.query_map([work], progress_row)?;
         rows.map(|row| row.map(|p| (p.entry.clone(), p)).map_err(Into::into)).collect()
+    }
+
+    /// Newest first.
+    pub fn bookmarks(&self, work: &str) -> Result<Vec<Bookmark>> {
+        let db = self.db();
+        let sql = "SELECT entry, label, page, note FROM bookmarks WHERE work = ?1 ORDER BY at DESC, rowid DESC";
+        let mut statement = db.prepare(sql)?;
+        let rows = statement.query_map([work], |row| {
+            Ok(Bookmark {
+                entry: row.get(0)?,
+                label: row.get(1)?,
+                page: row.get::<_, i64>(2)? as usize,
+                note: row.get(3)?,
+            })
+        })?;
+        rows.map(|row| row.map_err(Into::into)).collect()
+    }
+
+    pub fn set_bookmark(&self, work: &Work, mark: &Bookmark) -> Result<()> {
+        self.save_work(work)?;
+        self.db().execute(
+            "INSERT INTO bookmarks (work, entry, label, page, note, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(work, entry, page) DO UPDATE SET note = excluded.note",
+            params![work.key, mark.entry, mark.label, mark.page as i64, mark.note, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_bookmark(&self, work: &str, mark: &Bookmark) -> Result<()> {
+        let sql = "DELETE FROM bookmarks WHERE work = ?1 AND entry = ?2 AND page = ?3";
+        self.db().execute(sql, params![work, mark.entry, mark.page as i64])?;
+        Ok(())
     }
 
     /// The titles last watched or read, newest first, each with its latest entry.
@@ -1020,6 +1071,19 @@ mod tests {
         store.save_track(&a, &Track { off: true, ..track }).unwrap();
         store.await_track(&a, service, 6).unwrap();
         assert!(store.awaiting().unwrap().is_empty(), "not while it is off");
+    }
+
+    #[test]
+    fn pages_are_marked_once() {
+        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
+        let mark =
+            |page, note: &str| Bookmark { entry: "n1".into(), label: "Chapter 1".into(), page, note: note.into() };
+        for one in [mark(3, ""), mark(9, "the sword"), mark(3, "the hat")] {
+            store.set_bookmark(&work("al:1"), &one).unwrap();
+        }
+        assert_eq!(store.bookmarks("al:1").unwrap(), [mark(9, "the sword"), mark(3, "the hat")]);
+        store.remove_bookmark("al:1", &mark(9, "")).unwrap();
+        assert_eq!(store.bookmarks("al:1").unwrap().len(), 1);
     }
 
     #[test]
