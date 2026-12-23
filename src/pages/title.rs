@@ -673,6 +673,12 @@ impl TitlePage {
         cx.notify();
     }
 
+    /// Whether something was being chosen until now.
+    pub fn stop_choosing(&mut self, cx: &mut Context<Self>) -> bool {
+        cx.notify();
+        self.chosen.take().is_some()
+    }
+
     /// Everything shown between this one and the nearest that is chosen.
     fn pick_to(&mut self, ix: usize, cx: &mut Context<Self>) {
         let Some(chosen) = &mut self.chosen else { return };
@@ -1073,7 +1079,9 @@ impl TitlePage {
             .h(width * 1.5)
             .rounded(PANEL)
             .shadow(vec![lift(&colors)])
-            .child(picture(key.as_ref(), PANEL, colors.raised, window, cx));
+            .relative()
+            .child(picture(key.as_ref(), PANEL, colors.raised, window, cx))
+            .children(no_cover(&self.work, 64., cx));
         let info = self.info(window, cx);
         div()
             .relative()
@@ -1134,7 +1142,8 @@ impl TitlePage {
             let ix = self.next_up();
             let entry = &self.entries[ix];
             let started = self.progress.values().any(|p| p.done || p.position > 0.);
-            let verb = if started { "Continue" } else { self.work.kind.verb() };
+            let again = self.progress.get(&entry.key()).is_some_and(|p| p.done);
+            let verb = if started && !again { "Continue" } else { self.work.kind.verb() };
             let label = if entry.number >= 0. {
                 format!("{verb} {}", entry.label(self.work.kind).to_lowercase())
             } else {

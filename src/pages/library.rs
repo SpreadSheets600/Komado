@@ -167,6 +167,12 @@ impl Library {
         self.saved.iter().map(|saved| &saved.work).filter(|work| chosen.contains(&work.key)).cloned().collect()
     }
 
+    /// Whether something was being chosen until now.
+    pub fn stop_choosing(&mut self, cx: &mut Context<Self>) -> bool {
+        cx.notify();
+        self.chosen.take().is_some()
+    }
+
     /// What can be done with those chosen.
     fn bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let count = self.chosen.as_ref()?.len();
@@ -444,9 +450,20 @@ fn some(count: usize) -> String {
 fn picked(width: Pixels, cx: &App) -> Div {
     let colors = palette(cx);
     let mark = div().absolute().right(px(8.)).top(px(8.)).size(px(34.)).flex().items_center().justify_center();
-    div().absolute().top_0().left_0().w(width).h(width * 1.5).rounded(RADIUS).shadow(vec![ring(colors.accent)]).child(
-        mark.child(crate::pixel::block(colors.accent, crate::pixel::STEP)).child(icon("check", 24., colors.on_accent)),
-    )
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .w(width)
+        .h(width * 1.5)
+        .rounded(RADIUS)
+        .border_3()
+        .border_color(colors.accent)
+        .child(mark.child(crate::pixel::block(colors.accent, crate::pixel::STEP)).child(icon(
+            "check",
+            24.,
+            colors.on_accent,
+        )))
 }
 
 /// Every episode or chapter known of a title.

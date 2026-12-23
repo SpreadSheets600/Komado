@@ -365,7 +365,8 @@ impl Render for Overlay {
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(safe_bottom(window) - px(if narrow { 6. } else { 16. }))
+                // Over the bar for choosing and the controls of what is read or watched.
+                .bottom(safe_bottom(window) + px(56.))
                 .flex()
                 .justify_center()
                 .px(px(20.))

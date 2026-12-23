@@ -442,6 +442,12 @@ pub fn picture(key: Option<&ArtKey>, radius: Pixels, placeholder: Hsla, window: 
     }
 }
 
+/// What stands where a title has no cover.
+pub fn no_cover(work: &Work, size: f32, cx: &App) -> Option<Div> {
+    let mark = || icon(work.kind.icon(), size, palette(cx).muted.opacity(0.5));
+    work.cover.is_none().then(|| div().absolute().inset_0().flex().items_center().justify_center().child(mark()))
+}
+
 /// A picture lifted off the page.
 pub fn lift(colors: &Palette) -> BoxShadow {
     BoxShadow::new(px(0.), px(14.), colors.shadow).blur_radius(px(36.))
@@ -650,6 +656,7 @@ pub fn card(
         .rounded(RADIUS)
         .bg(own.surface)
         .child(picture(key.as_ref(), RADIUS, own.raised, window, cx))
+        .children(no_cover(work, 48., cx))
         .children(badge)
         .with_spring("lift", SpringAnimation::new(SNAPPY).to(if on { 1f32 } else { 0. }), move |el, t| {
             let t = t.clamp(0., 1.2);

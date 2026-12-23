@@ -936,6 +936,14 @@ impl Render for Root {
                 if root.overlay.update(cx, |overlay, cx| overlay.close(window, cx)) {
                     return;
                 }
+                let choosing = match root.stack.last() {
+                    Some(Page::Title(page)) => page.update(cx, |page, cx| page.stop_choosing(cx)),
+                    None if root.tab == Tab::Library => root.library.update(cx, |page, cx| page.stop_choosing(cx)),
+                    _ => false,
+                };
+                if choosing {
+                    return;
+                }
                 if !root.pop(window, cx) {
                     cx.propagate();
                 }

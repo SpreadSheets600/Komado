@@ -606,7 +606,8 @@ impl Reader {
                 self.pull.from_end = at_end;
             }
             self.pull.far.y = if at_end && self.pull.from_end { self.pull.far.y - delta.y } else { px(0.) };
-            if self.pull.far.y > PAST_END && !std::mem::replace(&mut self.pull.spent, true) {
+            let more = neighbour(&self.entries, self.ix, true).is_some();
+            if more && self.pull.far.y > PAST_END && !std::mem::replace(&mut self.pull.spent, true) {
                 self.open_beside(true, window, cx);
             }
             return cx.notify();
