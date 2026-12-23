@@ -345,6 +345,7 @@ impl Render for Overlay {
                 .px(px(20.))
                 .child(
                     surface(div())
+                        .id("said")
                         .role(Role::Status)
                         .max_w(px(520.))
                         .rounded(px(22.))
