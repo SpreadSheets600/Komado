@@ -25,6 +25,8 @@ const DETAILS_FRESH: i64 = 6 * 3600;
 /// Enough to find a title without asking every site someone has installed.
 const MAX_SOURCES: usize = 12;
 
+type Act = Box<dyn Fn(&mut TitlePage, &mut Context<TitlePage>)>;
+
 enum Stage {
     /// Looking for the title in the installed sources.
     Looking,
@@ -535,7 +537,7 @@ impl TitlePage {
         menu(title, at, window, cx, move |cx| {
             let Some(page) = this.upgrade() else { return Vec::new() };
             let page = page.read(cx);
-            let act = |act: Box<dyn Fn(&mut Self, &mut Context<Self>)>| {
+            let act = |act: Act| {
                 let this = this.clone();
                 move |_: &mut Window, cx: &mut App| {
                     this.update(cx, |page, cx| act(page, cx)).ok();

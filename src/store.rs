@@ -70,7 +70,6 @@ const SCHEMA: &str = "
 #[derive(Clone, Debug)]
 pub struct Saved {
     pub work: Work,
-    pub added: i64,
     /// When it was last read or watched, 0 for never.
     pub opened: i64,
     /// When something new was last found for it, 0 for never.
@@ -157,7 +156,7 @@ impl Store {
     pub fn library(&self) -> Result<Vec<Saved>> {
         let db = self.db();
         let mut statement = db.prepare(
-            "SELECT w.body, w.saved_at,
+            "SELECT w.body,
                 (SELECT max(updated_at) FROM progress p WHERE p.work = w.key),
                 (SELECT max(found_at) FROM entries e WHERE e.work = w.key),
                 (SELECT count(DISTINCT key) FROM entries e WHERE e.work = w.key),
@@ -170,14 +169,13 @@ impl Store {
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
             let Ok(work) = serde_json::from_str(&row.get::<_, String>(0)?) else { continue };
-            let categories: Option<String> = row.get(6)?;
+            let categories: Option<String> = row.get(5)?;
             out.push(Saved {
                 work,
-                added: row.get(1)?,
-                opened: row.get::<_, Option<i64>>(2)?.unwrap_or(0),
-                found: row.get::<_, Option<i64>>(3)?.unwrap_or(0),
-                total: row.get::<_, i64>(4)? as usize,
-                done: row.get::<_, i64>(5)? as usize,
+                opened: row.get::<_, Option<i64>>(1)?.unwrap_or(0),
+                found: row.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                total: row.get::<_, i64>(3)? as usize,
+                done: row.get::<_, i64>(4)? as usize,
                 categories: categories.iter().flat_map(|ids| ids.split(',')).flat_map(str::parse).collect(),
             });
         }
