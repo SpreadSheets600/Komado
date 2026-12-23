@@ -881,9 +881,17 @@ impl TitlePage {
                 verb.to_owned()
             };
             button("start", label, Some(self.work.kind.icon()), Tone::Primary, cx)
+                .when(narrow, |el| el.flex_1())
                 .on_click(cx.listener(move |page, _, window, cx| go(page.route(ix), window, cx)))
         });
-        let save = save_button(self.saved, cx).on_click(cx.listener(|page, _, _, cx| page.toggle_saved(cx)));
+        // Phones have no room for its name beside the first.
+        let save = if narrow && start.is_some() {
+            let name = if self.saved { "bookmark-check" } else { "bookmark" };
+            icon_button("save", name, "Keep in library", cx).aria_selected(self.saved).bg(colors.raised)
+        } else {
+            save_button(self.saved, cx)
+        };
+        let save = save.on_click(cx.listener(|page, _, _, cx| page.toggle_saved(cx)));
         let lists = icon_button("lists", "tag", "Lists it is in", cx).bg(colors.raised).on_click(cx.listener(
             |page, event: &ClickEvent, window, cx| lists_menu(page.work.clone(), event.position(), window, cx),
         ));
