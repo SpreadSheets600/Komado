@@ -144,7 +144,7 @@ fn base36(mut number: u64) -> String {
 #[serde(default)]
 pub struct Account {
     pub name: String,
-    user: String,
+    pub user: String,
     token: String,
     refresh: String,
     /// When the token stops working. 0 for one that does not.
