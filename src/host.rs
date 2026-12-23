@@ -23,7 +23,7 @@ pub const USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36";
 
 /// How long the host may do nothing before it is stopped.
-const UNUSED: Duration = Duration::from_secs(5 * 60);
+const UNUSED: Duration = Duration::from_secs(90);
 
 /// A site that wants to see a browser before it answers.
 #[derive(Clone, Debug, PartialEq)]

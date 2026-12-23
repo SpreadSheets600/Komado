@@ -99,6 +99,7 @@ fn follow_downloads(cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut seen = 0;
         let mut turn = 0u64;
+        let mut rested = false;
         loop {
             turn += 1;
             cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
@@ -112,6 +113,11 @@ fn follow_downloads(cx: &mut App) {
             if turn.is_multiple_of(80) {
                 core.host.rest();
             }
+            let there = waves::awake();
+            if !there && !rested {
+                cx.update(app::rest);
+            }
+            rested = !there;
             let version = core.queue.version();
             if version != seen {
                 seen = version;

@@ -312,7 +312,8 @@ private object ScriptCipher {
 private class MangayomiManga(
     private val script: MangayomiScript,
 ) : HttpSource(),
-    ScriptSource {
+    ScriptSource,
+    TextSource {
     override val id = script.id
     override val name = script.name
     override val lang = script.lang
@@ -345,6 +346,12 @@ private class MangayomiManga(
         key: String,
         value: JsonElement,
     ) = script.save(key, value)
+
+    // A novel's chapter.
+    override suspend fun text(chapter: SChapter): JsonArray {
+        val html = (script.call("getHtmlContent", chapter.name, chapter.url) as? JsonPrimitive)?.contentOrNull.orEmpty()
+        return ChapterText.blocks(html, baseUrl)
+    }
 
     private fun found(answer: JsonElement) = MangasPage(answer.rows("list").map(::manga), answer.text("hasNextPage") == "true")
 

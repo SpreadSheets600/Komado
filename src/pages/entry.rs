@@ -594,7 +594,7 @@ impl Render for Editor {
         );
         let body = match kind {
             Kind::Anime => div().child(pair(wide, progress, score)),
-            Kind::Manga => {
+            Kind::Manga | Kind::Novel => {
                 let volumes = self.there.is_some().then(|| self.stepper("Volumes", Blank::Volumes, None, cx));
                 let volumes = volumes.unwrap_or_else(div);
                 div().flex().flex_col().gap(px(20.)).child(pair(wide, progress, volumes)).child(score)

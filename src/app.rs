@@ -11,7 +11,7 @@ use crate::overlay::Overlay;
 use crate::pages::player::Player;
 use crate::pages::{
     self, activity::Activity, browse::Browse, calendar::Calendar, downloads::Downloads, extensions::Extensions,
-    home::Home, library::Library, reader::Reader, settings::Settings, title::TitlePage, welcome::Welcome,
+    home::Home, library::Library, novel::Novel, reader::Reader, settings::Settings, title::TitlePage, welcome::Welcome,
 };
 use crate::pixel::{LARGE, STEP, block, framed, stepped};
 use crate::theme::{DISPLAY, Palette, SANS, Theme, VERMILION, palette};
@@ -24,7 +24,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-actions!(komado, [Back, Search, NextControl, PreviousControl, ShowKeys, FoldSidebar]);
+actions!(komado, [Back, Search, NextControl, PreviousControl, ShowKeys, FoldSidebar, Surprise]);
 
 const CONTEXT: &str = "Komado";
 
@@ -38,6 +38,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("?", ShowKeys, Some("Komado && !TextField")),
         KeyBinding::new(command!("f"), Search, Some(CONTEXT)),
         KeyBinding::new(command!("b"), FoldSidebar, Some(CONTEXT)),
+        KeyBinding::new(command!("r"), Surprise, Some(CONTEXT)),
     ]);
 }
 
@@ -65,6 +66,7 @@ pub enum Route {
 pub enum Tab {
     Home,
     Manga,
+    Novels,
     Anime,
     Library,
     /// When episodes air.
@@ -81,9 +83,10 @@ pub enum Tab {
 type Place = (Tab, &'static str, &'static str);
 
 /// Where the bar on phones goes.
-const TABS: [Place; 4] = [
+const TABS: [Place; 5] = [
     (Tab::Home, "Home", "house"),
     (Tab::Manga, "Manga", "book-open"),
+    (Tab::Novels, "Novels", "file-text"),
     (Tab::Anime, "Anime", "tv"),
     (Tab::Library, "Library", "library"),
 ];
@@ -156,6 +159,18 @@ pub fn refresh(cx: &mut App) {
             root.update(cx, |root, cx| root.refresh(cx));
         }
     });
+}
+
+/// Nobody is there: memory is given back, unless a video goes on without them.
+pub fn rest(cx: &mut App) {
+    #[cfg(not(target_os = "android"))]
+    if let Some(root) = cx.global::<Nav>().root.upgrade() {
+        let root = root.read(cx);
+        if root.small.is_some() || matches!(root.stack.last(), Some(Page::Player(_))) {
+            return;
+        }
+    }
+    crate::art::rest(cx);
 }
 
 /// The right number was given.
@@ -269,6 +284,7 @@ enum Page {
     Welcome(Entity<Welcome>),
     Title(Entity<TitlePage>),
     Reader(Entity<Reader>),
+    Novel(Entity<Novel>),
     #[cfg(not(target_os = "android"))]
     Player(Entity<Player>),
 }
@@ -278,6 +294,7 @@ pub struct Root {
     tab: Tab,
     home: Entity<Home>,
     manga: Entity<Home>,
+    novels: Entity<Home>,
     anime: Entity<Home>,
     browse: Entity<Browse>,
     library: Entity<Library>,
@@ -347,6 +364,7 @@ impl Root {
             tab: Tab::Home,
             home: cx.new(|_| Home::new(None)),
             manga: cx.new(|_| Home::new(Some(Kind::Manga))),
+            novels: cx.new(|_| Home::new(Some(Kind::Novel))),
             anime: cx.new(|_| Home::new(Some(Kind::Anime))),
             browse: cx.new(|cx| Browse::new(window, cx)),
             library: cx.new(Library::new),
@@ -404,8 +422,11 @@ impl Root {
         root
     }
 
-    /// `settings:watching`, or one of the dialogs behind them.
+    /// `settings:watching`, or one of the dialogs.
     fn open_part(&mut self, screen: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if screen == "surprise" {
+            return pages::surprise::open(window, cx);
+        }
         match screen.strip_prefix("settings:") {
             Some("subtitles") => pages::subtitles::edit(window, cx),
             Some("connect") => pages::connect::open(Service::AniList, window, cx),
@@ -447,6 +468,7 @@ impl Root {
             }
             Route::Entry { work, entries, ix, page } => match work.kind {
                 Kind::Manga => self.stack.push(Page::Reader(cx.new(|cx| Reader::new(work, entries, ix, page, cx)))),
+                Kind::Novel => self.stack.push(Page::Novel(cx.new(|cx| Novel::new(work, entries, ix, cx)))),
                 #[cfg(not(target_os = "android"))]
                 Kind::Anime => {
                     // One video at a time.
@@ -515,7 +537,9 @@ impl Root {
             Some(Page::Title(page)) => page.update(cx, |page, cx| page.refresh(cx)),
             Some(_) => {}
             None => match self.tab {
-                Tab::Home | Tab::Manga | Tab::Anime => self.front().update(cx, |page, cx| page.refresh(cx)),
+                Tab::Home | Tab::Manga | Tab::Novels | Tab::Anime => {
+                    self.front().update(cx, |page, cx| page.refresh(cx))
+                }
                 Tab::Browse => self.browse.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Library => self.library.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Calendar => self.calendar.update(cx, |page, cx| page.refresh(cx)),
@@ -533,6 +557,7 @@ impl Root {
         }
         let focus = match self.stack.last() {
             Some(Page::Reader(page)) => page.read(cx).focus.clone(),
+            Some(Page::Novel(page)) => page.read(cx).focus.clone(),
             #[cfg(not(target_os = "android"))]
             Some(Page::Player(page)) => page.read(cx).focus.clone(),
             _ => self.focus.clone(),
@@ -560,6 +585,7 @@ impl Root {
     fn front(&self) -> Entity<Home> {
         match self.tab {
             Tab::Manga => self.manga.clone(),
+            Tab::Novels => self.novels.clone(),
             Tab::Anime => self.anime.clone(),
             _ => self.home.clone(),
         }
@@ -570,7 +596,9 @@ impl Root {
         match self.stack.last() {
             Some(Page::Title(page)) => page.read(cx).seed(),
             Some(_) => None,
-            None if matches!(self.tab, Tab::Home | Tab::Manga | Tab::Anime) => self.front().read(cx).seed(),
+            None if matches!(self.tab, Tab::Home | Tab::Manga | Tab::Novels | Tab::Anime) => {
+                self.front().read(cx).seed()
+            }
             None => None,
         }
     }
@@ -590,11 +618,12 @@ impl Root {
             Some(Page::Welcome(page)) => (shown(page, keep), true),
             Some(Page::Title(page)) => (shown(page, keep), false),
             Some(Page::Reader(page)) => (page.clone().into_any_element(), true),
+            Some(Page::Novel(page)) => (page.clone().into_any_element(), true),
             #[cfg(not(target_os = "android"))]
             Some(Page::Player(page)) => (page.clone().into_any_element(), true),
             None => {
                 let page = match self.tab {
-                    Tab::Home | Tab::Manga | Tab::Anime => shown(&self.front(), keep),
+                    Tab::Home | Tab::Manga | Tab::Novels | Tab::Anime => shown(&self.front(), keep),
                     Tab::Browse => shown(&self.browse, keep),
                     Tab::Library => shown(&self.library, keep),
                     Tab::Calendar => shown(&self.calendar, keep),
@@ -609,8 +638,12 @@ impl Root {
     }
 
     fn place(&self, (tab, label, name): Place, cx: &App) -> Stateful<Div> {
+        Self::row(label, name, self.tab == tab, cx).on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
+    }
+
+    /// A line of the sidebar.
+    fn row(label: &'static str, name: &'static str, on: bool, cx: &App) -> Stateful<Div> {
         let colors = palette(cx);
-        let on = self.tab == tab;
         let over = if on { transparent_black() } else { colors.text.opacity(0.06) };
         stepped(pressable(div().id(label), label, cx), transparent_black(), over)
             .aria_selected(on)
@@ -628,7 +661,6 @@ impl Root {
             .active(|s| s.opacity(0.7))
             .child(icon(name, 24., if on { colors.accent } else { colors.muted }))
             .child(label)
-            .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
     }
 
     fn sidebar(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -665,14 +697,15 @@ impl Root {
         let groups: [&[Place]; 3] = [&TABS, &KEEPING, &RUNNING];
         let mut top = 0.;
         let mut at = None;
-        for group in groups {
-            for place in group {
+        for (ix, group) in groups.iter().enumerate() {
+            for place in *group {
                 if place.0 == self.tab {
                     at = Some(top);
                 }
                 top += PLACE;
             }
-            top += GROUP;
+            // After the first comes a title at random.
+            top += GROUP + if ix == 0 { PLACE } else { 0. };
         }
         let mark = at.map(|at| {
             let ground = block(colors.accent.opacity(0.16), STEP);
@@ -682,15 +715,23 @@ impl Root {
                 |el, at| el.top(px(at)),
             )
         });
-        let places = div().relative().flex().flex_col().gap(px(GROUP)).children(mark).children(groups.map(|group| {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(PLACE - 42.))
-                // The space after the last place of a group is part of the group.
-                .pb(px(PLACE - 42.))
-                .children(group.iter().map(|place| self.place(*place, cx)))
-        }));
+        let places = div().relative().flex().flex_col().gap(px(GROUP)).children(mark).children(
+            groups.into_iter().enumerate().map(|(ix, group)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(PLACE - 42.))
+                    // The space after the last place of a group is part of the group.
+                    .pb(px(PLACE - 42.))
+                    .children(group.iter().map(|place| self.place(*place, cx)))
+                    .when(ix == 0, |el| {
+                        el.child(
+                            Self::row("Surprise me", "dice", false, cx)
+                                .on_click(|_, window, cx| pages::surprise::open(window, cx)),
+                        )
+                    })
+            }),
+        );
         let name = div()
             .flex()
             .flex_none()
@@ -806,13 +847,13 @@ impl Root {
     /// The floating bar of a phone. The tab one is on is wider, and says its name.
     fn bar(&self, window: &Window, cx: &App) -> impl IntoElement {
         const HEIGHT: Pixels = px(62.);
-        const NAMED: Pixels = px(116.);
+        const NAMED: Pixels = px(108.);
         const SEARCH: Tab = Tab::Browse;
         let colors = palette(cx);
         let safe = window.insets().safe_area;
         // What is left of the narrowest phones for the other tabs, and no more than fingers need.
         let room = window.viewport_size().width - safe.left - safe.right - NAMED - HEIGHT - px(48.);
-        let bare = (room / (TABS.len() - 1) as f32).clamp(px(40.), px(58.));
+        let bare = (room / (TABS.len() - 1) as f32).clamp(px(35.), px(58.));
         let float = |el: Div| {
             el.relative()
                 .h(HEIGHT)
@@ -902,8 +943,9 @@ fn search(window: &Window, cx: &mut App) {
 
 fn first_screen(name: &str, cx: &App) -> Option<Route> {
     Some(Route::Tab(match name {
-        "home" => Tab::Home,
+        "home" | "surprise" => Tab::Home,
         "manga" => Tab::Manga,
+        "novels" => Tab::Novels,
         "anime" => Tab::Anime,
         "browse" => Tab::Browse,
         "library" => Tab::Library,
@@ -997,6 +1039,12 @@ impl Render for Root {
             .capture_key_down(cx.listener(|root, _, _, cx| root.opened(cx)))
             .on_action(|_: &Search, window, cx| search(window, cx))
             .on_action(cx.listener(|root, _: &FoldSidebar, _, cx| root.fold(cx)))
+            .on_action(cx.listener(|root, _: &Surprise, window, cx| {
+                // Not over something being read or watched.
+                if matches!(root.stack.last(), None | Some(Page::Title(_))) {
+                    pages::surprise::open(window, cx);
+                }
+            }))
             .on_action(cx.listener(|root, _: &ShowKeys, window, cx| {
                 root.go(Route::Tab(Tab::Settings), window, cx);
                 root.settings.update(cx, |page, cx| page.show_named("about", window, cx));

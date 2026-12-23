@@ -379,7 +379,7 @@ impl Extensions {
                 page.arrange(cx);
             }),
         );
-        let about = "MangaDex is here from the start. For more manga, and for all anime, paste the link of a repository for Mihon, Aniyomi or Mangayomi. Extensions are programs: add only those you trust.";
+        let about = "MangaDex is here from the start. For more manga, and for all novels and anime, paste the link of a repository for Mihon, Aniyomi, Mangayomi or LNReader. Extensions are programs: add only those you trust.";
         div()
             .flex()
             .flex_col()
@@ -423,7 +423,11 @@ impl Extensions {
         }
         let going = self.trials.values().flatten().any(|trial| !trial.ended);
         let unit = self.kind.unit().to_lowercase();
-        let files = if self.kind == Kind::Anime { "video" } else { "pages" };
+        let files = match self.kind {
+            Kind::Manga => "pages",
+            Kind::Novel => "text",
+            Kind::Anime => "video",
+        };
         let about = format!("Looks a title up in each extension, then opens its cover, {unit}s and {files}.");
         let test = button("test", "Test all", Some("flask-conical"), Tone::Primary, cx)
             .on_click(cx.listener(|page, _, _, cx| page.test(None, false, cx)));

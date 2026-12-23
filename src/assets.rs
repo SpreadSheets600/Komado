@@ -24,12 +24,14 @@ icons![
     "circle-check",
     "circle-x",
     "clock",
+    "dice",
     "download",
     "ellipsis-vertical",
     "expand",
     "external-link",
     "fast-forward",
     "file-down",
+    "file-text",
     "flag",
     "flask-conical",
     "folder",
@@ -90,6 +92,15 @@ impl AssetSource for Assets {
     fn list(&self, _path: &str) -> Result<Vec<SharedString>> {
         Ok(ICONS.iter().map(|(name, _)| SharedString::from(*name)).collect())
     }
+}
+
+/// The letters novels are read in. Nothing else needs them.
+pub fn reading_fonts() -> [&'static [u8]; 3] {
+    [
+        include_bytes!("../assets/fonts/Literata-Regular.ttf"),
+        include_bytes!("../assets/fonts/Literata-Italic.ttf"),
+        include_bytes!("../assets/fonts/Literata-Bold.ttf"),
+    ]
 }
 
 pub fn fonts() -> [&'static [u8]; 5] {

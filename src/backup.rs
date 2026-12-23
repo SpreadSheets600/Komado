@@ -7,10 +7,7 @@ use crate::store::now;
 use crate::trackers;
 use anyhow::{Context as _, Result, bail, ensure};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
-use serde::{
-    Deserialize, Deserializer, Serialize,
-    de::{DeserializeOwned, Error as _},
-};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     io::{Read, Write},
@@ -40,27 +37,16 @@ const OWN: [&str; 11] = [
 pub struct Backup {
     pub komado: u32,
     pub at: i64,
-    #[serde(deserialize_with = "known")]
     pub works: Vec<Kept>,
     #[serde(default)]
     pub lists: Vec<String>,
     /// Addresses of extension repositories.
     #[serde(default)]
     pub repos: Vec<String>,
-    #[serde(default, deserialize_with = "known")]
+    #[serde(default)]
     pub extensions: Vec<Package>,
     #[serde(default)]
     pub settings: HashMap<String, String>,
-}
-
-/// Leaves out what is of a kind there is no more: what was kept before may have novels.
-pub fn known<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Vec<T>, D::Error> {
-    let rows = Vec::<serde_json::Value>::deserialize(from)?;
-    let novel = |row: &serde_json::Value| row["kind"] == "NOVEL" || row["work"]["kind"] == "NOVEL";
-    rows.into_iter()
-        .filter(|row| !novel(row))
-        .map(|row| serde_json::from_value(row).map_err(D::Error::custom))
-        .collect()
 }
 
 /// A title, and everything remembered about it.
@@ -630,16 +616,6 @@ mod tests {
         assert_eq!((show.work.key.as_str(), show.work.anilist), ("al:21", Some(21)));
         assert_eq!((show.progress[0].entry.as_str(), show.progress[0].position), ("n4", 90.));
         assert_eq!(backup.repos, ["https://repo.test/index.json"]);
-    }
-
-    #[test]
-    fn novels_of_older_backups_are_left_out() {
-        let row = |kind: &str| serde_json::json!({ "work": { "key": kind, "kind": kind, "title": "T" }, "saved_at": 1, "changed_at": 1 });
-        let file = serde_json::json!({ "komado": 1, "at": 0, "works": [row("NOVEL"), row("MANGA")] });
-        let found = unpack(file.to_string().as_bytes()).unwrap();
-        assert_eq!(found.works.iter().map(|kept| kept.work.key.as_str()).collect::<Vec<_>>(), ["MANGA"]);
-        let broken = serde_json::json!({ "komado": 1, "at": 0, "works": [row("MUSIC")] });
-        assert!(unpack(broken.to_string().as_bytes()).is_err());
     }
 
     #[test]

@@ -241,8 +241,8 @@ impl Mpv {
                 ("zimg-dither", "no"),
                 ("audio-client-name", "Komado"),
                 // Minutes of a stream, without holding hundreds of megabytes of it.
-                ("demuxer-max-bytes", "80MiB"),
-                ("demuxer-max-back-bytes", "16MiB"),
+                ("demuxer-max-bytes", "48MiB"),
+                ("demuxer-max-back-bytes", "8MiB"),
                 // Some sites name pieces of video as pictures, and downloads have keys beside them.
                 ("demuxer-lavf-o", "allowed_extensions=ALL,extension_picky=0"),
             ] {

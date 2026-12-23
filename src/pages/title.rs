@@ -816,7 +816,7 @@ impl TitlePage {
         let this = cx.weak_entity();
         let title = match self.work.kind {
             Kind::Anime => "Episodes",
-            Kind::Manga => "Chapters",
+            Kind::Manga | Kind::Novel => "Chapters",
         };
         menu(title, at, window, cx, move |cx| {
             let Some(page) = this.upgrade() else { return Vec::new() };
@@ -1233,7 +1233,7 @@ impl TitlePage {
         let (left, right) = column(window);
         let entries = match self.work.kind {
             Kind::Anime => "Episodes",
-            Kind::Manga => "Chapters",
+            Kind::Manga | Kind::Novel => "Chapters",
         };
         let more = [&self.details.related, &self.details.similar].iter().any(|works| !works.is_empty());
         let related = more || !self.details.cast.is_empty();
@@ -1405,7 +1405,7 @@ impl TitlePage {
                         div().absolute().left(px(8.)).right(px(8.)).bottom(px(8.)).child(bar(fraction, &colors))
                     }))
             }
-            Kind::Manga => div().flex_none().w(px(50.)).text_center().child(numeral(entry, 30., cx)),
+            Kind::Manga | Kind::Novel => div().flex_none().w(px(50.)).text_center().child(numeral(entry, 30., cx)),
         };
         div()
             .pl(left - px(10.))

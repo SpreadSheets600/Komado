@@ -120,10 +120,12 @@ impl Service {
     }
 }
 
+/// Shikimori keeps novels apart from manga.
 fn shikimori_word(kind: Kind) -> &'static str {
     match kind {
         Kind::Anime => "animes",
         Kind::Manga => "mangas",
+        Kind::Novel => "ranobe",
     }
 }
 
@@ -722,11 +724,11 @@ pub fn track(core: &Core, service: Service, work: &Work) -> Result<Option<Track>
             }
             let all = search(core, service, work.kind, &work.title)?;
             // A novel and the manga made from it share their name.
-            let novel = |found: &Match| found.detail.contains("NOVEL");
+            let same_kind = |found: &Match| found.detail.contains("NOVEL") == (work.kind == Kind::Novel);
             let best = all
                 .into_iter()
                 .map(|found| (near(&found), found))
-                .max_by(|a, b| a.0.total_cmp(&b.0).then(novel(&b.1).cmp(&novel(&a.1))));
+                .max_by(|a, b| a.0.total_cmp(&b.0).then(same_kind(&a.1).cmp(&same_kind(&b.1))));
             let best = best.filter(|(near, _)| *near > 0.9).map(|(_, found)| (found.id, found.title));
             if best.is_none() {
                 core.store.cache(&unmatched(service, work), &())?;

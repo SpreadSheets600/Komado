@@ -28,7 +28,7 @@ those images after any UI change.
 | `src/theme.rs` | Every colour, derived from one accent and how light the app is. No other file names a colour |
 | `src/ui.rs` | Shared components (buttons, segmented controls, cards, shelves) |
 | `src/pixel.rs` | What makes it look like Komado: stepped corners, blocks, dissolves |
-| `src/pages/` | One file per screen. `home.rs` is Home, Manga and Anime; `welcome.rs` is what someone new sees |
+| `src/pages/` | One file per screen. `home.rs` is Home, Manga, Novels and Anime; `surprise.rs` is a title at random; `welcome.rs` is what someone new sees |
 | `src/waves.rs` | The dithered waves behind every page, and the rule that nothing moves when nobody is there |
 | `src/opening.rs` | What Komado opens with |
 | `src/mascot.rs` | The cat that plays while something loads. Drawn by `assets/mascot/draw.py` |
@@ -86,7 +86,7 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
 - Network and file work goes through `blocking::unblock`, never on the UI thread. Single SQLite rows
   are fine where they are needed.
 - Every screen has to work at 390 px and at 1440 px wide, and with a keyboard.
-- `KOMADO_OPEN=welcome|home|manga|anime|library|calendar|activity|downloads|browse|extensions|settings|opening|title:<anilist id>|resume:<work key>` opens a
+- `KOMADO_OPEN=welcome|home|surprise|manga|novels|anime|library|calendar|activity|downloads|browse|extensions|settings|opening|title:<anilist id>|resume:<work key>` opens a
   screen directly (`settings:watching` a part of the settings, `settings:subtitles` and `settings:connect` a dialog) and
   `KOMADO_SIZE=390x844` sets the window size. `KOMADO_FRAME=own` draws the title bar Windows has, where the
   system would. CI uses all three for screenshots.

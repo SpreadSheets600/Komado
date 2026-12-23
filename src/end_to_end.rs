@@ -11,7 +11,8 @@ use crate::downloads::{self, State};
 use crate::extensions::{
     Installed, Item, Items, Package, entries, find, from_any, from_fastest, install, sources, uninstall,
 };
-use crate::model::{Entry, Kind, Progress, Work};
+use crate::model::{BlockKind, Entry, Kind, Progress, Work};
+use crate::pages::novel::fetch_text;
 use crate::trial;
 use crate::updates::look;
 use crate::video::{self, Stream};
@@ -74,6 +75,46 @@ fn leave_key(work: &Work) {
     std::fs::write(keys.join(format!("{}.key", work.kind.shelf())), &work.key).unwrap();
 }
 
+/// Reads a novel through an LNReader plugin, and leaves it in the middle of a chapter.
+async fn novel(core: &Core) {
+    let entry = json!({ "id": "fixture.novels", "name": "Pages", "lang": "en", "site": "http://fixture.test:8799/" });
+    let code = include_str!("../tests/site/lnreader.js");
+    let package = scripted("lnreader.fixture".into(), "Pages", Kind::Novel, entry, code, core);
+    let extension = install(core.clone(), package).await.unwrap();
+    let source = &extension.sources[0];
+    assert_eq!((source.lang.as_str(), source.supports_latest), ("en", Some(true)));
+    let ask = async |method: &str, params: Value| -> Value {
+        core.host.source(&extension, &source.id, method, params).await.unwrap()
+    };
+    let found = ask("popular", json!({ "page": 1 })).await;
+    assert_eq!((&found["items"][0]["title"], &found["hasNextPage"]), (&json!("Fixture Novel"), &json!(true)));
+    assert_eq!(ask("latest", json!({ "page": 2 })).await["hasNextPage"], false);
+    let filters = ask("filters", json!({})).await;
+    assert_eq!((&filters[0]["type"], &filters[0]["values"]), (&json!("select"), &json!(["Name", "New"])));
+    assert_eq!(ask("search", json!({ "query": "", "filters": filters })).await["items"][0]["url"], "/novel/1");
+    assert_eq!(ask("details", json!({ "url": "/novel/1" })).await["genres"], json!(["Action", "Drama"]));
+
+    let wanted = Work { title: "Fixture Novel".into(), kind: Kind::Novel, ..Work::unknown("al:3".into(), 3) };
+    let (_, link) = find(core, &wanted, &extension, source).await.unwrap().expect("the title is found");
+    let entries = entries(core, Kind::Novel, &link).await.unwrap();
+    assert_eq!((entries.len(), entries[0].number), (12, 12.), "the newest is first");
+    let chapter = entries.into_iter().find(|entry| entry.number == 3.).unwrap();
+    let item: Item = serde_json::from_value(found["items"][0].clone()).unwrap();
+    let work = extension.work(source, &item);
+    let text = fetch_text(core, &work, &chapter).await.unwrap();
+    assert_eq!((text.len(), text[0].kind), (39, BlockKind::Heading));
+    assert!(text[2].runs.iter().any(|run| run.italic && run.text == "Nobody counts lamps"), "{:?}", text[2]);
+    ask("setPreference", json!({ "key": "signed", "value": true })).await;
+    assert_eq!(ask("preferences", json!({})).await[0]["value"], true);
+    assert_eq!(fetch_text(core, &work, &chapter).await.unwrap().len(), 40, "the plugin sees its setting");
+
+    download(core, &work, &chapter).await;
+    let progress =
+        Progress { entry: chapter.key(), label: chapter.label(Kind::Novel), position: 9., total: 40., done: false };
+    core.store.set_progress(&work, &progress).unwrap();
+    leave_key(&work);
+}
+
 /// A title found through a Mangayomi script, with its third chapter or episode.
 async fn through_script(core: &Core, kind: Kind, title: &str) -> (Installed, Work, Entry) {
     let extension = install(core.clone(), script(kind, core)).await.unwrap();
@@ -127,6 +168,7 @@ async fn download(core: &Core, work: &Work, entry: &Entry) {
             let page = load(core.clone(), key).await.unwrap();
             assert_eq!((page.width, page.height), (600, 980));
         }
+        Kind::Novel => assert_eq!(downloads::text(core, work, entry).unwrap().len(), 40),
         Kind::Anime => {
             let video = downloads::video(core, work, entry).unwrap();
             let playlist = url::Url::parse(&video.url).unwrap().to_file_path().unwrap();
@@ -185,7 +227,13 @@ fn extensions_give_pages_and_video() {
         assert_eq!((page.width, page.height), (600, 980));
 
         let (work, episode) = half_finish(&core, Kind::Anime, "Fixture Anime", "episodes").await;
-        for (kind, title) in [(Kind::Manga, "Fixture One"), (Kind::Anime, "Fixture Anime"), (Kind::Manga, "Nowhere")] {
+        novel(&core).await;
+        for (kind, title) in [
+            (Kind::Manga, "Fixture One"),
+            (Kind::Novel, "Fixture Novel"),
+            (Kind::Anime, "Fixture Anime"),
+            (Kind::Manga, "Nowhere"),
+        ] {
             let (extension, source) = sources(&core, kind).remove(0);
             let wanted = Work { title: title.into(), kind, ..Work::unknown(String::new(), 0) };
             let mut told = Vec::new();

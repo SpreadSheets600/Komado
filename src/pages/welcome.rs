@@ -88,7 +88,7 @@ impl Render for Welcome {
                     bring_in(cx);
                 },
             ));
-        let about = "Manga is ready to read. Anime and more manga come from extensions, which you add from repositories other people keep: those for Mihon, Aniyomi and Mangayomi all work.";
+        let about = "Manga is ready to read. Anime, novels and more manga come from extensions, which you add from repositories other people keep: those for Mihon, Aniyomi, Mangayomi and LNReader all work.";
         div()
             .relative()
             .size_full()
@@ -116,7 +116,7 @@ impl Render for Welcome {
                                 .font_family(DISPLAY)
                                 .text_size(px(if narrow { 44. } else { 62. }))
                                 .line_height(relative(0.92))
-                                .child("All your anime and manga, in one window"),
+                                .child("All your anime, manga and novels, in one window"),
                         )
                         .child(
                             div()

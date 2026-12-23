@@ -158,6 +158,7 @@ fn kind_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Anime => "anime",
         Kind::Manga => "manga",
+        Kind::Novel => "novel",
     }
 }
 
@@ -625,10 +626,8 @@ impl Store {
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
             let text = |ix| row.get::<_, String>(ix);
-            // Novels from before are left where they are.
-            let Ok(work) = serde_json::from_str(&text(0)?) else { continue };
             out.push(Download {
-                work,
+                work: serde_json::from_str(&text(0)?)?,
                 entry: serde_json::from_str(&text(1)?)?,
                 link: serde_json::from_str(&text(2)?)?,
                 folder: text(3)?,

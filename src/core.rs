@@ -6,7 +6,7 @@ use crate::{
     art::Origin,
     downloads::{self, Queue},
     host::Host,
-    model::{Entry, Work},
+    model::{Block, Entry, Work},
     store::Store,
     trackers,
     video::Found,
@@ -25,8 +25,9 @@ pub struct Inner {
     /// Where AniList answers. `KOMADO_ANILIST` puts tests/site/anilist.py in its place.
     pub anilist: String,
     pub queue: Queue,
-    /// The next chapter's pages, and the next episode's videos.
+    /// The next chapter's pages or text, and the next episode's videos.
     pub pages: Ahead<Vec<Origin>>,
+    pub texts: Ahead<Vec<Block>>,
     pub videos: Ahead<Found>,
     pub data: PathBuf,
     pub art: PathBuf,
@@ -63,6 +64,7 @@ impl Core {
             anilist: std::env::var("KOMADO_ANILIST").unwrap_or_else(|_| anilist::API.into()),
             queue: Queue::default(),
             pages: Ahead::default(),
+            texts: Ahead::default(),
             videos: Ahead::default(),
             data,
             art,

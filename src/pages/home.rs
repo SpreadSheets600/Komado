@@ -5,7 +5,7 @@ use crate::art::{ArtKey, Fit, fetch, preload};
 use crate::core::Core;
 use crate::mascot::Pose;
 use crate::model::{Kind, Progress, Work};
-use crate::pages::library::work_menu;
+use crate::pages::{library::work_menu, surprise};
 use crate::pixel;
 use crate::store::now;
 use crate::theme::{DISPLAY, palette, palette_of};
@@ -21,10 +21,10 @@ const CACHE: &str = "discover-4";
 const HERO_TIME: Duration = Duration::from_secs(9);
 
 /// Listings shown by their place in them.
-const TOP: [&str; 2] = ["anime", "manga"];
+const TOP: [&str; 3] = ["anime", "manga", "novels"];
 
 /// The listings shown on Home, which has every kind.
-const MIXED: [&str; 6] = ["anime", "manga", "season", "manhwa", "best-anime", "best-manga"];
+const MIXED: [&str; 7] = ["anime", "manga", "novels", "season", "manhwa", "best-anime", "best-manga"];
 
 #[derive(Clone, Copy)]
 enum Section {
@@ -35,7 +35,7 @@ enum Section {
     End,
 }
 
-/// A page of shelves under one large title at a time: Home, Manga and Anime.
+/// A page of shelves under one large title at a time: Home, Manga, Novels and Anime.
 pub struct Home {
     /// The only kind shown, or all.
     kind: Option<Kind>,
@@ -160,7 +160,9 @@ impl Home {
     fn show(&mut self, discover: Discover, cx: &mut Context<Self>) {
         let ranked = |kind: Kind, count: usize| {
             let trending = listings(kind).next().map_or(&[][..], |listing| discover.list(listing));
-            let wide = |(_, work): &(usize, Work)| work.cover.is_some() && work.banner.is_some();
+            // Many novels have no other picture than their cover.
+            let wide =
+                |(_, work): &(usize, Work)| work.cover.is_some() && (work.banner.is_some() || work.kind == Kind::Novel);
             (1..).zip(trending.iter().cloned()).filter(wide).take(count).collect::<Vec<_>>()
         };
         self.heroes = match self.kind {
@@ -275,13 +277,21 @@ impl Home {
                     .child(self.kind.map_or("Komado", |kind| kind.shelf())),
             )
             .child(
-                div().relative().flex().mr(px(-8.)).child(pixel::block(colors.bg.opacity(0.55), pixel::STEP)).children(
-                    places.into_iter().map(|(label, name, tab)| {
+                div()
+                    .relative()
+                    .flex()
+                    .mr(px(-8.))
+                    .child(pixel::block(colors.bg.opacity(0.55), pixel::STEP))
+                    .child(
+                        icon_button("surprise", "dice", "Surprise me", cx)
+                            .w(px(42.))
+                            .on_click(|_, window, cx| surprise::open(window, cx)),
+                    )
+                    .children(places.into_iter().map(|(label, name, tab)| {
                         icon_button(label, name, label, cx)
                             .w(px(42.))
                             .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
-                    }),
-                ),
+                    })),
             )
     }
 
@@ -658,8 +668,8 @@ fn resume_card(
     cx: &mut App,
 ) -> AnyElement {
     let own = palette_of(tint(work), cx);
-    let banner = work.banner.as_ref().map(|url| ArtKey::url(url.clone(), Fit::Wide));
-    let art = banner.or_else(|| ArtKey::cover(work, Fit::Wide));
+    let banner = work.banner.as_ref().map(|url| ArtKey::url(url.clone(), Fit::Still));
+    let art = banner.or_else(|| ArtKey::cover(work, Fit::Still));
     let left = match work.kind {
         _ if progress.done => "Next up".to_owned(),
         kind => progress.place(kind),

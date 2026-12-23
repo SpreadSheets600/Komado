@@ -7,7 +7,8 @@ Runs Mihon (manga) and Aniyomi (anime) extensions for Komado. It is
 matching upstream; nothing loads them here.
 
 It also runs extensions that are one JavaScript file each, in QuickJS (`Scripts.kt`): Mangayomi's
-(`Mangayomi.kt`).
+(`Mangayomi.kt`) and LNReader's novel plugins (`Novels.kt`, with SCANCORE's runtime and bundled
+libraries in `core/src/main/resources/novels`).
 
 | Module | What |
 | --- | --- |

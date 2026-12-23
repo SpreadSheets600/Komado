@@ -434,6 +434,7 @@ fn keys(cx: &App) -> Div {
     let colors = palette(cx);
     let search = if cfg!(target_os = "macos") { "⌘F or /" } else { "Ctrl F or /" };
     let sidebar = if cfg!(target_os = "macos") { "⌘B" } else { "Ctrl B" };
+    let surprise = if cfg!(target_os = "macos") { "⌘R" } else { "Ctrl R" };
     let places: [(&str, &[(&str, &str)]); 3] = [
         (
             "Everywhere",
@@ -442,6 +443,7 @@ fn keys(cx: &App) -> Div {
                 ("Tab", "Next control"),
                 ("Esc", "Back"),
                 (sidebar, "Show or hide the sidebar"),
+                (surprise, "A title at random"),
                 ("?", "This list"),
                 ("Right click", "More about a title"),
             ],
@@ -579,7 +581,13 @@ fn looks(cx: &App) -> Vec<Group> {
                     "look.start",
                     "Open on",
                     "The page Komado starts with.",
-                    &[("", "Home"), ("manga", "Manga"), ("anime", "Anime"), ("library", "Library")],
+                    &[
+                        ("", "Home"),
+                        ("manga", "Manga"),
+                        ("novels", "Novels"),
+                        ("anime", "Anime"),
+                        ("library", "Library"),
+                    ],
                     "",
                     cx,
                 ),
