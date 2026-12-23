@@ -346,7 +346,8 @@ pub fn check_button<T: 'static>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Filters, chosen};
+    use serde_json::json;
 
     #[test]
     fn filters_keep_what_is_chosen() {

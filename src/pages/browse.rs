@@ -261,6 +261,7 @@ impl Browse {
             chip(("source", ix), label, self.source.as_ref() == Some(entry), cx)
                 .on_click(cx.listener(move |browse, _, _, cx| browse.show_source(Some(chosen.clone()), cx)))
         });
+        let offers = self.offers(cx);
         let listed = listings(self.kind).enumerate().map(|(ix, listing)| {
             chip(("listing", ix), listing.title, self.listing.id == listing.id, cx).on_click(cx.listener(
                 move |browse, _, _, cx| {
@@ -301,7 +302,7 @@ impl Browse {
                     .child(kinds),
             )
             .when(count > 0, |el| el.child(row("sources").child(from_anilist).children(from_sources)))
-            .when(self.source.is_some(), |el| el.child(row("offers").children(self.offers(cx))))
+            .when(self.source.is_some(), |el| el.child(row("offers").children(offers)))
             .when(self.source.is_none() && !searching, |el| el.child(row("listings").children(listed)))
     }
 
