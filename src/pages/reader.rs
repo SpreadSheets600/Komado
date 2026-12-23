@@ -1294,10 +1294,10 @@ mod tests {
     fn one_movement_turns_one_page() {
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
-        let down = |by| point(px(0.), px(-by));
+        let down = |by: f32| point(px(0.), px(-by));
         let mut pull = Pull::new(start);
         // What is left of the movement that opened the chapter.
-        let roll = |pull: &mut Pull, from: u64, count: u64, by| {
+        let roll = |pull: &mut Pull, from: u64, count: u64, by: f32| {
             let turned = (0..count).filter(|n| {
                 pull.begins(false, at(from + n * 16));
                 pull.turns(down(by), false, at(from + n * 16))
