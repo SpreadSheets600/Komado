@@ -20,6 +20,10 @@ const COMING: f32 = 0.7;
 
 static PRESENT: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
 
+pub fn cell(scale: f32) -> f32 {
+    (CELL * scale).round().max(1.) / scale
+}
+
 pub fn awake() -> bool {
     PRESENT.lock().unwrap().is_none_or(|(active, touched)| active && touched.elapsed() < REST)
 }
@@ -157,7 +161,7 @@ impl Waves {
             self.time += since(self.stepped).min(0.2);
         }
         self.stepped = now;
-        let cell = (CELL * self.scale).round().max(1.) / self.scale;
+        let cell = cell(self.scale);
         let place = |at: Point<Pixels>| (f32::from(at.x) / cell, f32::from(at.y) / cell);
         let grain = if look.motion == Motion::Still { 0. } else { coming.max(0.) * 4. };
         let sketch = Sketch {

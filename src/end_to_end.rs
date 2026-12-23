@@ -238,6 +238,15 @@ fn extensions_give_pages_and_video() {
         assert!(video.url.ends_with("/video/index.m3u8"), "{}", video.url);
         assert!(video.headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("referer")), "{:?}", video.headers);
 
+        let guest = Package { pkg: "mangayomi.Guest".into(), ..script(Kind::Manga, &core) };
+        let dir = core.data.join("visiting");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = core.data.join("extensions/mangayomi.Chapter-1.js");
+        std::fs::copy(file, dir.join("mangayomi.Guest-1.js")).unwrap();
+        let report = trial::visit(&core, &guest, dir, std::future::pending()).await;
+        assert_eq!((report.verdict, report.known), (trial::Verdict::Works, 0), "{report:?}");
+        assert!(core.store.extension(&guest.pkg).is_err(), "it was only visiting");
+
         let (extension, work, chapter) = through_script(&core, Kind::Manga, "Fixture One").await;
         core.store.save_link(&work.key, work.link.as_ref().unwrap()).unwrap();
         let elsewhere = Work { link: Some(first), ..work.clone() };

@@ -142,7 +142,7 @@ impl Surprise {
             .overflow_hidden()
             .child(div().absolute().inset_0().child(backdrop(work, window, cx)).opacity(0.75))
             .child(scrim(0., ground, 0.9))
-            .child(div().absolute().left_0().right_0().bottom_0().h(px(72.)).child(pixel::dissolve(ground, 8.)))
+            .child(div().absolute().left_0().right_0().bottom_0().h(px(72.)).child(pixel::dissolve(ground)))
             .child(
                 div()
                     .absolute()

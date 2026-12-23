@@ -6,7 +6,7 @@ use futures::future::{Either, select};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::time::Duration;
 use url::Url;
@@ -76,6 +76,14 @@ pub struct Items {
 }
 
 impl Installed {
+    pub fn speaking(&self, wanted: &str) -> Vec<&Source> {
+        let mut found: Vec<_> = self.sources.iter().filter(|source| speaks(&source.lang, wanted)).collect();
+        if found.iter().any(|source| source.lang == wanted) {
+            found.retain(|source| source.lang == wanted);
+        }
+        found
+    }
+
     pub fn link(&self, source: &Source, item: &Item) -> Link {
         Link {
             pkg: self.package.pkg.clone(),
@@ -367,42 +375,72 @@ pub async fn keep_own(core: Core) -> Result<()> {
     if known || core.flag(OWN_GONE) { Ok(()) } else { install(core, package).await.map(drop) }
 }
 
-pub async fn install(core: Core, package: Package) -> Result<Installed> {
-    let path = {
-        let (core, package) = (core.clone(), package.clone());
-        blocking::unblock(move || -> Result<PathBuf> {
-            let dir = core.data.join("extensions");
-            std::fs::create_dir_all(&dir)?;
-            let kind = if package.script.is_some() { "js" } else { "apk" };
-            let own = package.pkg == OWN;
-            let version = if own { format!("{}-{}", package.code, package.lang) } else { package.code.to_string() };
-            let path = dir.join(format!("{}-{version}.{kind}", package.pkg));
-            if !path.exists() {
-                let mut file = if own {
-                    include_bytes!("../assets/sources/mangadex.js").to_vec()
-                } else {
-                    core.get(&package.apk, MAX_FILE)?
-                };
-                if let Some(entry) = &package.script {
-                    file.splice(0..0, format!("//{entry}\n").into_bytes());
-                }
-                let part = path.with_extension("part");
-                std::fs::write(&part, file)?;
-                std::fs::rename(part, &path)?;
+pub async fn fetch(core: &Core, package: &Package, dir: PathBuf) -> Result<PathBuf> {
+    let (core, package) = (core.clone(), package.clone());
+    blocking::unblock(move || {
+        std::fs::create_dir_all(&dir)?;
+        let kind = if package.script.is_some() { "js" } else { "apk" };
+        let own = package.pkg == OWN;
+        let version = if own { format!("{}-{}", package.code, package.lang) } else { package.code.to_string() };
+        let path = dir.join(format!("{}-{version}.{kind}", package.pkg));
+        if !path.exists() {
+            let mut file = if own {
+                include_bytes!("../assets/sources/mangadex.js").to_vec()
+            } else {
+                core.get(&package.apk, MAX_FILE)?
+            };
+            if let Some(entry) = &package.script {
+                file.splice(0..0, format!("//{entry}\n").into_bytes());
             }
-            Ok(path)
-        })
-        .await?
-    };
+            let part = path.with_extension("part");
+            std::fs::write(&part, file)?;
+            std::fs::rename(part, &path)?;
+        }
+        Ok(path)
+    })
+    .await
+}
+
+async fn open(core: &Core, package: &Package, path: &Path) -> Result<Vec<Source>> {
+    let params = json!({ "pkg": package.pkg, "apk": path, "signer": package.signer });
+    core.host.call("load", params).await
+}
+
+pub struct Guest {
+    core: Core,
+    pub extension: Installed,
+}
+
+impl Guest {
+    pub async fn invite(core: &Core, package: &Package, path: PathBuf) -> Result<Self> {
+        let extension = Installed { package: package.clone(), path, sources: Vec::new() };
+        let mut guest = Self { core: core.clone(), extension };
+        guest.extension.sources = open(core, package, &guest.extension.path).await?;
+        core.store.set_guest(&package.pkg, Some(guest.extension.clone()));
+        Ok(guest)
+    }
+}
+
+impl Drop for Guest {
+    fn drop(&mut self) {
+        let (core, extension) = (self.core.clone(), self.extension.clone());
+        core.store.set_guest(&extension.package.pkg, None);
+        let leave = move || {
+            let params = json!({ "pkg": extension.package.pkg });
+            futures::executor::block_on(core.host.call::<Value>("unload", params)).ok();
+            remove_file(&extension.path);
+        };
+        blocking::unblock(leave).detach();
+    }
+}
+
+pub async fn install(core: Core, package: Package) -> Result<Installed> {
+    let path = fetch(&core, &package, core.data.join("extensions")).await?;
     let previous = core.store.extensions()?.into_iter().find(|e| e.package.pkg == package.pkg);
     if previous.is_some() {
         core.host.call::<Value>("unload", json!({ "pkg": package.pkg })).await.ok();
     }
-    let loaded = core
-        .host
-        .call::<Vec<Source>>("load", json!({ "pkg": package.pkg, "apk": path, "signer": package.signer }))
-        .await;
-    let sources = match loaded {
+    let sources = match open(&core, &package, &path).await {
         Ok(sources) => sources,
         Err(error) => {
             if previous.as_ref().is_none_or(|p| p.path != path) {
@@ -433,7 +471,7 @@ pub async fn uninstall(core: Core, extension: Installed) -> Result<()> {
 }
 
 #[allow(clippy::permissions_set_readonly_false)]
-fn remove_file(path: &std::path::Path) {
+fn remove_file(path: &Path) {
     #[cfg(windows)]
     if let Ok(metadata) = path.metadata() {
         let mut permissions = metadata.permissions();
@@ -479,11 +517,7 @@ pub fn all_sources(core: &Core, kind: impl Into<Option<Kind>>) -> Vec<(Installed
         if kind.is_some_and(|kind| extension.package.kind != kind) {
             continue;
         }
-        let mut found: Vec<_> = extension.sources.iter().filter(|source| speaks(&source.lang, &wanted)).collect();
-        if found.iter().any(|source| source.lang == wanted) {
-            found.retain(|source| source.lang == wanted);
-        }
-        out.extend(found.into_iter().map(|source| (extension.clone(), source.clone())));
+        out.extend(extension.speaking(&wanted).into_iter().map(|source| (extension.clone(), source.clone())));
     }
     out
 }

@@ -38,7 +38,7 @@ those images after any UI change.
 | `src/anilist_sync.rs` | The library and someone's AniList list, kept alike |
 | `src/host.rs` | Client for the extension host |
 | `src/extensions.rs` | Extension repositories, installing, title matching |
-| `src/trial.rs` | Trying a source out, from the search to a page or a video |
+| `src/trial.rs` | Trying a source out, from the search to a page or a video, also without installing it |
 | `src/store.rs` | SQLite: library, progress, settings |
 | `src/updates.rs` | Looking for new episodes and chapters |
 | `src/downloads.rs` | Episodes and chapters kept on the device |

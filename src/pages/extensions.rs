@@ -3,19 +3,27 @@ use crate::art::{ArtKey, Fit};
 use crate::core::Core;
 use crate::extensions::{self, Installed, Package, Repo};
 use crate::input::{FieldEvent, TextField};
+use crate::local;
 use crate::mascot::Pose;
 use crate::model::{Kind, Work};
+use crate::overlay::say;
 use crate::pages::{
     browse::field,
     source::{check_button, extension_settings},
 };
 use crate::store::now;
 use crate::theme::palette;
-use crate::trial::{self, Outcome};
+use crate::trial::{self, Outcome, Report, Verdict};
 use crate::ui::*;
 use futures::stream::{self, StreamExt};
 use gpui::{prelude::*, *};
-use std::collections::{HashMap, HashSet};
+use std::{
+    cmp::Reverse,
+    collections::{HashMap, HashSet},
+};
+
+const REPORTS: &str = "reports";
+const AT_ONCE: usize = if cfg!(target_os = "android") { 3 } else { 6 };
 
 pub struct Extensions {
     repos: Vec<Repo>,
@@ -33,6 +41,10 @@ pub struct Extensions {
     written: bool,
     trials: HashMap<String, Vec<Trial>>,
     trying: Task<()>,
+    reports: HashMap<String, Report>,
+    visiting: HashSet<String>,
+    round: Option<(usize, usize)>,
+    touring: Task<()>,
     _typed: [Subscription; 3],
 }
 
@@ -48,6 +60,7 @@ struct Trial {
 enum Row {
     Top,
     Tester,
+    Finder(usize),
     Heading(String),
     Installed(Box<Installed>, Option<Package>),
     Available(Package),
@@ -89,6 +102,10 @@ impl Extensions {
             written: true,
             trials: HashMap::new(),
             trying: Task::ready(()),
+            reports: HashMap::new(),
+            visiting: HashSet::new(),
+            round: None,
+            touring: Task::ready(()),
             _typed: typed,
         }
     }
@@ -98,6 +115,9 @@ impl Extensions {
         self.repos = store.repos().unwrap_or_default();
         let first = self.rows.is_empty();
         self.installed = store.extensions().unwrap_or_default();
+        if first {
+            self.reports = store.cached(REPORTS).map(|(reports, _)| reports).unwrap_or_default();
+        }
         if first
             && self.repos.is_empty()
             && let Some(any) = self.installed.first()
@@ -137,7 +157,9 @@ impl Extensions {
             .cloned()
             .collect();
         available.dedup_by(|a, b| a.pkg == b.pkg);
+        available.sort_by_key(|p| self.reports.get(&p.pkg).map_or((Verdict::Fails, Reverse(1), 0), Report::rank));
         if !available.is_empty() {
+            rows.push(Row::Finder(available.len()));
             rows.push(Row::Heading("Available".into()));
         }
         rows.extend(available.into_iter().map(Row::Available));
@@ -289,11 +311,133 @@ impl Extensions {
         });
     }
 
+    fn offered(&self) -> impl Iterator<Item = &Package> {
+        self.rows.iter().filter_map(|row| if let Row::Available(package) = row { Some(package) } else { None })
+    }
+
+    fn tour(&mut self, cx: &mut Context<Self>) {
+        let core = Core::get(cx);
+        let asked: Vec<_> = self.offered().cloned().collect();
+        self.round = Some((0, asked.len()));
+        cx.notify();
+        let all = core.art.with_file_name("visiting");
+        self.touring = cx.spawn(async move |this, cx| {
+            let dir = all.join(now().to_string());
+            blocking::unblock(move || std::fs::remove_dir_all(all).ok()).await;
+            let visits = asked.iter().map(|package| {
+                let (core, dir, this, mut cx) = (&core, dir.clone(), this.clone(), cx.clone());
+                async move {
+                    this.update(&mut cx, |page, cx| {
+                        page.visiting.insert(package.pkg.clone());
+                        cx.notify();
+                    })
+                    .ok();
+                    let patience = cx.background_executor().timer(trial::PATIENCE);
+                    let report = trial::visit(core, package, dir, patience).await;
+                    this.update(&mut cx, |page, cx| {
+                        page.visiting.remove(&package.pkg);
+                        page.reports.insert(package.pkg.clone(), report);
+                        page.round = page.round.map(|(done, all)| (done + 1, all));
+                        if let Err(error) = core.store.cache(REPORTS, &page.reports) {
+                            log::warn!("keeping what was found out: {error}");
+                        }
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            });
+            stream::iter(visits).buffer_unordered(AT_ONCE).collect::<Vec<_>>().await;
+            this.update(cx, |page, cx| page.end_tour(cx)).ok();
+        });
+    }
+
+    fn end_tour(&mut self, cx: &mut Context<Self>) {
+        self.round = None;
+        self.visiting.clear();
+        self.arrange(cx);
+    }
+
+    fn save_table(&self, cx: &mut Context<Self>) {
+        let core = Core::get(cx);
+        let rows = self.offered().filter_map(|package| Some((package, self.reports.get(&package.pkg)?)));
+        let table = trial::table(rows);
+        let name = format!("komado-{}-sources.csv", self.kind.shelf().to_lowercase());
+        cx.spawn(async move |_, cx| {
+            let write = move || local::hand_out(&core, &name, |path| Ok(std::fs::write(path, table)?));
+            let saved = blocking::unblock(write).await;
+            let text = saved.map_or_else(|error| error.to_string(), |place| format!("Saved in {place}."));
+            cx.update(|cx| say(text, cx));
+        })
+        .detach();
+    }
+
+    fn finder(&self, count: usize, window: &Window, cx: &mut Context<Self>) -> Div {
+        let colors = palette(cx);
+        let narrow = compact(window);
+        let found = |verdict| {
+            let of = self.offered().filter_map(|package| self.reports.get(&package.pkg));
+            of.filter(|report| report.verdict == verdict).count()
+        };
+        let found: Vec<_> = Verdict::ALL.into_iter().map(|verdict| (verdict, found(verdict))).collect();
+        let known = found.iter().any(|(_, count)| *count > 0);
+        let counts = found.into_iter().filter(|(_, count)| *count > 0);
+        let counts: Vec<_> = counts.map(|(verdict, count)| format!("{}: {count}", verdict.name())).collect();
+        let about = "Opens each one below for a moment, without installing it: looks for well-known titles, then loads a page, a text or a video. The best come first.";
+        let act = match self.round {
+            Some(_) => {
+                button("stop-tour", "Stop", Some("x"), Tone::Quiet, cx).on_click(cx.listener(|page, _, _, cx| {
+                    page.touring = Task::ready(());
+                    page.end_tour(cx);
+                }))
+            }
+            None => button("tour", format!("Try all {count}"), Some("flask-conical"), Tone::Primary, cx)
+                .on_click(cx.listener(|page, _, _, cx| page.tour(cx))),
+        };
+        let save = (known && self.round.is_none()).then(|| {
+            button("save-table", "Save as a table", Some("file-down"), Tone::Quiet, cx)
+                .on_click(cx.listener(|page, _, _, cx| page.save_table(cx)))
+        });
+        panel(cx)
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(heading("Which ones are good?", cx))
+                    .child(div().text_size(px(14.)).text_color(colors.muted).child(about)),
+            )
+            .children(self.round.map(|(done, all)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(spinner("touring", cx))
+                    .child(div().flex_1().min_w_0().child(bar(done as f32 / all.max(1) as f32, &colors)))
+                    .child(div().flex_none().text_size(px(14.)).child(format!("{done} of {all}")))
+            }))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(12.))
+                    .when(!narrow, |el| el.items_center())
+                    .when(narrow, |el| el.flex_col())
+                    .child(div().flex().flex_wrap().gap(px(12.)).child(act).children(save))
+                    .when(known, |el| {
+                        let counts = counts.join(" · ");
+                        el.child(div().min_w_0().text_size(px(14.)).text_color(colors.muted).child(counts))
+                    }),
+            )
+    }
+
     fn row(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (left, right) = column(window);
         let row = match self.rows[ix].clone() {
             Row::Top => self.top(window, cx),
             Row::Tester => self.tester(window, cx).mt(px(16.)),
+            Row::Finder(count) => self.finder(count, window, cx).mt(px(16.)),
             Row::Heading(text) => heading(text, cx).pt(px(24.)).pb(px(12.)),
             Row::Installed(extension, newer) => self.installed(*extension, newer, window, cx).mb(px(8.)),
             Row::Available(package) => self.available(package, window, cx).mb(px(8.)),
@@ -589,8 +733,9 @@ impl Extensions {
     }
 
     fn available(&self, package: Package, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let busy = self.busy.contains(&package.pkg);
+        let busy = self.busy.contains(&package.pkg) || self.visiting.contains(&package.pkg);
         let pkg = SharedString::from(package.pkg.clone());
+        let report = self.reports.get(&package.pkg).map(|report| self.report(report, cx));
         let line = self
             .line(&package, window, cx)
             .when(busy, |el| el.child(div().px(px(12.)).child(spinner(pkg.clone(), cx))))
@@ -601,7 +746,27 @@ impl Extensions {
                         .on_click(cx.listener(move |page, _, _, cx| page.install(package.clone(), cx))),
                 )
             });
-        panel(cx).p(px(12.)).child(line)
+        panel(cx).p(px(12.)).child(line).children(report)
+    }
+
+    fn report(&self, report: &Report, cx: &App) -> Div {
+        let colors = palette(cx);
+        let (name, color) = match report.verdict {
+            Verdict::Works => ("circle-check", colors.accent),
+            Verdict::Check => ("shield-check", colors.text),
+            Verdict::Partly => ("triangle-alert", colors.text),
+            Verdict::Fails => ("circle-x", colors.muted),
+        };
+        div()
+            .flex()
+            .gap(px(8.))
+            .pt(px(10.))
+            .px(px(6.))
+            .text_size(px(13.))
+            .line_height(px(18.))
+            .text_color(if report.verdict == Verdict::Works { colors.text } else { colors.muted })
+            .child(div().flex_none().size(px(18.)).child(icon(name, 18., color)))
+            .child(div().flex_1().min_w_0().line_clamp(3).text_ellipsis().child(report.text()))
     }
 }
 

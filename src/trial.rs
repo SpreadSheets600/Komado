@@ -1,13 +1,20 @@
 use crate::art::{ArtKey, Fit, load};
 use crate::core::Core;
 use crate::downloads;
-use crate::extensions::{Installed, Item, Items, Source, about, entries, similarity};
+use crate::extensions::{Guest, Installed, Item, Items, Package, Source, about, entries, fetch, similarity};
 use crate::model::{Entry, Kind, Work};
 use crate::pages::{novel::fetch_text, reader::fetch_pages};
 use crate::video::{Stream, preferred};
 use anyhow::{Context as _, Result, ensure};
+use futures::future::{Either, select};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::time::{Duration, Instant};
+use std::{
+    cmp::Reverse,
+    path::PathBuf,
+    pin::pin,
+    time::{Duration, Instant},
+};
 
 pub type Outcome = (Result<String, String>, Duration);
 
@@ -45,6 +52,144 @@ pub async fn run(core: &Core, extension: &Installed, source: &Source, wanted: &W
         Kind::Manga => pages(core, &work, &first).await,
         Kind::Novel => text(core, &work, &first).await,
     });
+}
+
+pub const PATIENCE: Duration = Duration::from_secs(90);
+
+const KNOWN: [(Kind, [&[&str]; 3]); 3] = [
+    (Kind::Anime, [&["One Piece"], &["Attack on Titan", "Shingeki no Kyojin"], &["Demon Slayer", "Kimetsu no Yaiba"]]),
+    (Kind::Manga, [&["One Piece"], &["Solo Leveling", "Na Honjaman Level Up"], &["Chainsaw Man"]]),
+    (
+        Kind::Novel,
+        [
+            &["Shadow Slave"],
+            &["Lord of the Mysteries", "Lord of Mysteries"],
+            &["Omniscient Reader's Viewpoint", "Omniscient Reader"],
+        ],
+    ),
+];
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Verdict {
+    Works,
+    Check,
+    Partly,
+    #[default]
+    Fails,
+}
+
+impl Verdict {
+    pub const ALL: [Self; 4] = [Self::Works, Self::Check, Self::Partly, Self::Fails];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Works => "Works",
+            Self::Check => "Wants a check",
+            Self::Partly => "Works in part",
+            Self::Fails => "Does not work",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Report {
+    pub verdict: Verdict,
+    pub known: usize,
+    pub seconds: f32,
+    pub site: Option<String>,
+    pub note: String,
+}
+
+impl Report {
+    pub fn rank(&self) -> (Verdict, Reverse<usize>, u32) {
+        (self.verdict, Reverse(self.known), (self.seconds * 1000.) as u32)
+    }
+
+    pub fn text(&self) -> String {
+        match self.verdict {
+            Verdict::Works => {
+                let known = format!("has {} of {} well-known titles", self.known, KNOWN[0].1.len());
+                format!("Works, {known}, opens one in {:.1} s", self.seconds)
+            }
+            verdict => format!("{}. {}", verdict.name(), self.note),
+        }
+    }
+}
+
+pub async fn visit(core: &Core, package: &Package, dir: PathBuf, patience: impl Future<Output = ()>) -> Report {
+    let mut report = Report::default();
+    let end = {
+        let tour = async {
+            let path = fetch(core, package, dir).await?;
+            let guest = Guest::invite(core, package, path).await?;
+            tour(core, &guest.extension, &mut report).await
+        };
+        match select(pin!(tour), pin!(patience)).await {
+            Either::Left((end, _)) => end,
+            Either::Right(_) => Err(anyhow::anyhow!("It took longer than {} seconds.", PATIENCE.as_secs())),
+        }
+    };
+    let Err(error) = end else { return Report { verdict: Verdict::Works, ..report } };
+    report.note = format!("{error:#}");
+    report.verdict = match core.host.check_in(&report.note) {
+        Some(_) => Verdict::Check,
+        None if report.known > 0 => Verdict::Partly,
+        None => Verdict::Fails,
+    };
+    report
+}
+
+async fn tour(core: &Core, extension: &Installed, report: &mut Report) -> Result<()> {
+    let kind = extension.package.kind;
+    let spoken = extension.speaking(&core.language());
+    let source = spoken.first().context("It has nothing in your language.")?;
+    report.site = source.base_url.clone();
+    let popular = core.host.source::<Items>(extension, &source.id, "popular", json!({ "page": 1 })).await;
+    let mut picked = None;
+    for names in KNOWN.iter().filter(|(of, _)| *of == kind).flat_map(|(_, titles)| titles) {
+        let aliases = names[1..].iter().map(|name| (*name).to_owned()).collect();
+        let wanted = Work { title: names[0].into(), aliases, kind, ..Work::unknown(String::new(), 0) };
+        match search(core, extension, source, &wanted).await {
+            Ok((work, _)) => {
+                report.known += 1;
+                picked.get_or_insert(work);
+            }
+            Err(_) if popular.is_err() => break,
+            Err(_) => {}
+        }
+    }
+    let work = match picked {
+        Some(work) => work,
+        None => extension.work(source, popular?.items.first().context("It lists nothing.")?),
+    };
+    let since = Instant::now();
+    let steps = steps(kind);
+    let (first, _) = list(core, &work).await.context(steps[2])?;
+    match kind {
+        Kind::Anime => video(core, &work, &first).await,
+        Kind::Manga => pages(core, &work, &first).await,
+        Kind::Novel => text(core, &work, &first).await,
+    }
+    .context(steps[3])?;
+    report.seconds = since.elapsed().as_secs_f32();
+    Ok(())
+}
+
+pub fn table<'a>(rows: impl Iterator<Item = (&'a Package, &'a Report)>) -> String {
+    let cell = |text: &str| {
+        let guard = if text.starts_with(['=', '+', '-', '@']) { "'" } else { "" };
+        format!("\"{guard}{}\"", text.replace('"', "\"\""))
+    };
+    let mut out = String::from("Result,Name,Language,Well-known titles,Seconds to open,Site,Trouble,Package\n");
+    for (package, report) in rows {
+        let (known, seconds) = (report.known.to_string(), format!("{:.1}", report.seconds));
+        let site = report.site.as_deref().unwrap_or_default();
+        let cells = [report.verdict.name(), &package.name, &package.lang, &known, &seconds, site, &report.note];
+        let line: Vec<_> = cells.into_iter().chain([package.pkg.as_str()]).map(cell).collect();
+        out.push_str(&line.join(","));
+        out.push('\n');
+    }
+    out
 }
 
 async fn search(core: &Core, extension: &Installed, source: &Source, wanted: &Work) -> Result<(Work, String)> {
