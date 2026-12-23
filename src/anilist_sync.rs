@@ -150,11 +150,13 @@ fn event(there: bool, work: &Work, what: impl Into<String>) -> Event {
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
+#[allow(dead_code)]
 pub fn is_running() -> bool {
     RUNNING.load(Ordering::Relaxed)
 }
 
 /// The same, with a look through the whole list, for someone who asks for it. Blocks.
+#[allow(dead_code)]
 pub fn sync_all(core: &Core) -> Result<()> {
     core.store.set_setting(WHOLE, "")?;
     sync(core)
