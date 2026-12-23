@@ -79,7 +79,7 @@ shoot reader 15
 tap 206 450
 shoot reader-controls 1
 launch
-tap 206 862
+tap 286 850
 shoot library 5
 tap 80 290
 shoot entries 8

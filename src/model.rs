@@ -15,6 +15,14 @@ impl Kind {
         }
     }
 
+    /// What the tab with these is called.
+    pub fn shelf(self) -> &'static str {
+        match self {
+            Kind::Anime => "Shows",
+            Kind::Manga => "Comics",
+        }
+    }
+
     pub fn verb(self) -> &'static str {
         match self {
             Kind::Anime => "Watch",
@@ -57,6 +65,9 @@ pub struct Work {
     pub banner: Option<String>,
     pub color: Option<String>,
     pub blurb: Option<String>,
+    /// The studio, or the author.
+    #[serde(default)]
+    pub credit: Option<String>,
     /// Short facts: format, year, score.
     #[serde(default)]
     pub facts: Vec<String>,
@@ -79,6 +90,7 @@ impl Work {
             banner: None,
             color: None,
             blurb: None,
+            credit: None,
             facts: Vec::new(),
             genres: Vec::new(),
             anilist: Some(anilist),

@@ -4,8 +4,9 @@
 use gpui::{App, Global, Hsla, Rgba, hsla};
 use std::time::Instant;
 
-pub const SANS: &str = "Zen Kaku Gothic New";
-pub const MINCHO: &str = "Zen Old Mincho";
+pub const SANS: &str = "DM Sans";
+/// Titles and headings.
+pub const DISPLAY: &str = "Space Grotesk";
 
 /// Seal-stamp vermilion, used until artwork sets another colour.
 pub const VERMILION: Hsla = hsla(0.028, 0.78, 0.58, 1.);
@@ -34,12 +35,13 @@ impl Palette {
         Self {
             accent,
             on_accent: hsla(hue, 0.5 * tint, 0.07, 1.),
-            bg: hsla(hue, 0.22 * tint, 0.045, 1.),
-            surface: hsla(hue, 0.16 * tint, 0.085, 1.),
-            raised: hsla(hue, 0.14 * tint, 0.14, 1.),
-            line: hsla(hue, 0.12 * tint, 0.92, 0.1),
-            text: hsla(hue, 0.18 * tint, 0.95, 1.),
-            muted: hsla(hue, 0.1 * tint, 0.68, 1.),
+            // Close to neutral, so only the artwork and the accent bring colour.
+            bg: hsla(hue, 0.09 * tint, 0.047, 1.),
+            surface: hsla(hue, 0.08 * tint, 0.078, 1.),
+            raised: hsla(hue, 0.07 * tint, 0.118, 1.),
+            line: hsla(hue, 0.07 * tint, 0.17, 1.),
+            text: hsla(hue, 0.1 * tint, 0.95, 1.),
+            muted: hsla(hue, 0.05 * tint, 0.66, 1.),
         }
     }
 }

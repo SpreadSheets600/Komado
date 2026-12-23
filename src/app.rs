@@ -1,5 +1,6 @@
 //! The window: navigation, and the colour the page on screen gives everything.
 
+use crate::anilist::Listing;
 use crate::core::Core;
 use crate::input::command;
 use crate::model::{Entry, Kind, Work};
@@ -9,8 +10,8 @@ use crate::pages::{
     browse::Browse, extensions::Extensions, home::Home, library::Library, reader::Reader, settings::Settings,
     title::TitlePage,
 };
-use crate::theme::{MINCHO, SANS, Theme, VERMILION, palette};
-use crate::ui::{compact, icon, pressable, scrim};
+use crate::theme::{DISPLAY, SANS, Theme, VERMILION, palette};
+use crate::ui::{SIDEBAR, compact, icon, pressable, scrim};
 use gpui::{prelude::*, *};
 use std::{sync::Arc, time::Duration};
 
@@ -32,6 +33,8 @@ pub fn bind_keys(cx: &mut App) {
 #[derive(Clone)]
 pub enum Route {
     Tab(Tab),
+    /// A whole listing, from the start of it on a shelf.
+    Listing(&'static Listing),
     /// A title's page. `resume` opens the next episode or chapter as soon as it is known.
     Title {
         work: Work,
@@ -48,19 +51,26 @@ pub enum Route {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Home,
-    Browse,
+    Comics,
+    Shows,
     Library,
+    /// Search, and everything a source or a listing has.
+    Browse,
     Extensions,
     Settings,
 }
 
-const TABS: [(Tab, &str, &str); 5] = [
+type Place = (Tab, &'static str, &'static str);
+
+/// Where the bar on phones goes, and the top of the sidebar.
+const TABS: [Place; 4] = [
     (Tab::Home, "Home", "house"),
-    (Tab::Browse, "Browse", "search"),
+    (Tab::Comics, "Comics", "book-open"),
+    (Tab::Shows, "Shows", "tv"),
     (Tab::Library, "Library", "library"),
-    (Tab::Extensions, "Extensions", "blocks"),
-    (Tab::Settings, "Settings", "settings"),
 ];
+const EXTENSIONS: Place = (Tab::Extensions, "Extensions", "puzzle");
+const SETTINGS: Place = (Tab::Settings, "Settings", "settings");
 
 struct Nav(WeakEntity<Root>);
 
@@ -104,6 +114,8 @@ pub struct Root {
     focus: FocusHandle,
     tab: Tab,
     home: Entity<Home>,
+    comics: Entity<Home>,
+    shows: Entity<Home>,
     browse: Entity<Browse>,
     library: Entity<Library>,
     extensions: Entity<Extensions>,
@@ -127,10 +139,12 @@ impl Root {
                 root.refresh(cx);
             }
         });
-        let root = Self {
+        let mut root = Self {
             focus,
             tab: Tab::Home,
-            home: cx.new(Home::new),
+            home: cx.new(|_| Home::new(None)),
+            comics: cx.new(|_| Home::new(Some(Kind::Manga))),
+            shows: cx.new(|_| Home::new(Some(Kind::Anime))),
             browse: cx.new(|cx| Browse::new(window, cx)),
             library: cx.new(Library::new),
             extensions: cx.new(|cx| Extensions::new(window, cx)),
@@ -146,6 +160,7 @@ impl Root {
                 None => log::warn!("KOMADO_OPEN names no screen: {screen}"),
             }
         }
+        root.refresh(cx);
         root
     }
 
@@ -154,6 +169,11 @@ impl Root {
             Route::Tab(tab) => {
                 self.stack.clear();
                 self.tab = tab;
+            }
+            Route::Listing(listing) => {
+                self.stack.clear();
+                self.tab = Tab::Browse;
+                self.browse.update(cx, |page, cx| page.show_listing(listing, window, cx));
             }
             Route::Title { work, resume } => {
                 self.stack.push(Page::Title(cx.new(|cx| TitlePage::new(work, resume, window, cx))));
@@ -196,7 +216,7 @@ impl Root {
             Some(Page::Title(page)) => page.update(cx, |page, cx| page.refresh(cx)),
             Some(_) => {}
             None => match self.tab {
-                Tab::Home => self.home.update(cx, |page, cx| page.refresh(cx)),
+                Tab::Home | Tab::Comics | Tab::Shows => self.front().update(cx, |page, cx| page.refresh(cx)),
                 Tab::Browse => self.browse.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Library => self.library.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Extensions => self.extensions.update(cx, |page, cx| page.refresh(cx)),
@@ -215,12 +235,21 @@ impl Root {
         window.focus(&focus, cx);
     }
 
+    /// The page of shelves for this tab.
+    fn front(&self) -> Entity<Home> {
+        match self.tab {
+            Tab::Comics => self.comics.clone(),
+            Tab::Shows => self.shows.clone(),
+            _ => self.home.clone(),
+        }
+    }
+
     /// The colour the page on screen wants, if it has one.
     fn page_seed(&self, cx: &App) -> Option<Hsla> {
         match self.stack.last() {
             Some(Page::Title(page)) => page.read(cx).seed(),
             Some(_) => None,
-            None if self.tab == Tab::Home => self.home.read(cx).seed(),
+            None if matches!(self.tab, Tab::Home | Tab::Comics | Tab::Shows) => self.front().read(cx).seed(),
             None => None,
         }
     }
@@ -233,7 +262,7 @@ impl Root {
             Some(Page::Player(page)) => (page.clone().into_any_element(), true),
             None => {
                 let page = match self.tab {
-                    Tab::Home => self.home.clone().into_any_element(),
+                    Tab::Home | Tab::Comics | Tab::Shows => self.front().into_any_element(),
                     Tab::Browse => self.browse.clone().into_any_element(),
                     Tab::Library => self.library.clone().into_any_element(),
                     Tab::Extensions => self.extensions.clone().into_any_element(),
@@ -244,89 +273,196 @@ impl Root {
         }
     }
 
-    fn tab_button(&self, (tab, label, name): (Tab, &'static str, &'static str), cx: &App) -> Stateful<Div> {
+    fn place(&self, (tab, label, name): Place, cx: &App) -> Stateful<Div> {
         let colors = palette(cx);
         let on = self.tab == tab;
-        let color = if on { colors.accent } else { colors.text.opacity(0.72) };
+        let color = if on { colors.text } else { colors.muted };
         pressable(div().id(label), label, cx)
             .aria_selected(on)
+            .relative()
             .flex()
-            .flex_col()
             .items_center()
-            .justify_center()
-            .gap(px(5.))
-            .w(px(72.))
-            .h(px(58.))
-            .rounded(px(6.))
-            .hover(|s| s.bg(colors.text.opacity(0.07)))
-            .text_size(px(11.))
-            .font_weight(FontWeight::MEDIUM)
+            .gap(px(13.))
+            .h(px(42.))
+            .px(px(12.))
+            .rounded(px(11.))
+            .text_size(px(14.))
+            .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
             .text_color(color)
-            .child(icon(name, 21., color))
+            .map(|el| if on { el.bg(colors.raised) } else { el.hover(|s| s.bg(colors.raised.opacity(0.6))) })
+            .when(on, |el| {
+                el.child(
+                    div().absolute().left(px(-14.)).top(px(9.)).w(px(3.)).h(px(20.)).rounded_full().bg(colors.accent),
+                )
+            })
+            .child(icon(name, 18., if on { colors.accent } else { colors.muted }))
             .child(label)
             .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
     }
 
-    fn rail(&self, window: &Window, cx: &App) -> impl IntoElement {
+    fn sidebar(&self, window: &Window, cx: &App) -> impl IntoElement {
         let colors = palette(cx);
         let safe = window.insets().safe_area;
-        div()
-            .absolute()
-            .left_0()
-            .top_0()
-            .bottom_0()
-            // Pages scroll underneath, and a press here is not for them.
-            .block_mouse_except_scroll()
-            .w(px(88.) + safe.left)
-            .pl(safe.left)
+        let search = pressable(div().id("search"), "Search", cx)
             .flex()
-            .flex_col()
             .items_center()
-            .py(px(22.))
-            .child(scrim(90., colors.bg, 0.8))
+            .gap(px(10.))
+            .h(px(42.))
+            .mb(px(14.))
+            .px(px(11.))
+            .rounded(px(11.))
+            .bg(colors.raised)
+            .border_1()
+            .border_color(colors.line)
+            .hover(|s| s.bg(colors.line))
+            .text_size(px(14.))
+            .text_color(colors.muted)
+            .child(icon("search", 17., colors.muted))
+            .child(div().flex_1().child("Search"))
             .child(
                 div()
-                    .font_family(MINCHO)
-                    .font_weight(FontWeight::BLACK)
-                    .text_size(px(34.))
-                    .line_height(px(40.))
-                    .text_color(colors.accent)
-                    .child("窓"),
+                    .px(px(7.))
+                    .rounded(px(6.))
+                    .bg(colors.line)
+                    .text_size(px(12.))
+                    .line_height(px(20.))
+                    .child(if cfg!(target_os = "macos") { "⌘F" } else { "Ctrl F" }),
             )
+            .on_click(|_, window, cx| search(window, cx));
+        div()
+            .flex_none()
+            .w(SIDEBAR)
+            .h_full()
+            .pt(safe.top)
+            .px(px(12.))
+            .pb(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(3.))
+            .bg(colors.surface)
+            .border_r_1()
+            .border_color(colors.line)
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .flex_1()
-                    .justify_center()
-                    .gap(px(6.))
-                    .children(TABS[..4].iter().map(|tab| self.tab_button(*tab, cx))),
+                    .items_center()
+                    .gap(px(11.))
+                    .h(px(74.))
+                    .px(px(10.))
+                    .child(icon("komado", 25., colors.accent))
+                    .child(
+                        div()
+                            .font_family(DISPLAY)
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(19.))
+                            .text_color(colors.text)
+                            .child("Komado"),
+                    ),
             )
-            .child(self.tab_button(TABS[4], cx))
+            .child(search)
+            .children(TABS.map(|place| self.place(place, cx)))
+            .child(div().h(px(1.)).mx(px(8.)).my(px(12.)).bg(colors.line))
+            .child(self.place(EXTENSIONS, cx))
+            .child(div().flex_1())
+            .child(self.place(SETTINGS, cx))
     }
 
-    fn bottom_bar(&self, window: &Window, cx: &App) -> impl IntoElement {
+    /// The floating bar of a phone. The tab one is on is wider, and says its name.
+    fn bar(&self, window: &Window, cx: &App) -> impl IntoElement {
+        const HEIGHT: Pixels = px(62.);
+        const NAMED: Pixels = px(116.);
+        const SEARCH: Tab = Tab::Browse;
         let colors = palette(cx);
         let safe = window.insets().safe_area;
+        // What is left of the narrowest phones for the other tabs, and no more than fingers need.
+        let room = window.viewport_size().width - safe.left - safe.right - NAMED - HEIGHT - px(48.);
+        let bare = (room / (TABS.len() - 1) as f32).clamp(px(40.), px(58.));
+        let float = |el: Div| {
+            el.h(HEIGHT)
+                .rounded_full()
+                .bg(colors.surface)
+                .border_1()
+                .border_color(colors.line)
+                .shadow(vec![BoxShadow::new(px(0.), px(8.), black().opacity(0.5)).blur_radius(px(28.))])
+        };
+        let tabs = TABS.iter().enumerate().map(|(ix, &(tab, label, name))| {
+            let on = self.tab == tab;
+            let accent = colors.accent;
+            pressable(div().id(label), label, cx)
+                .aria_selected(on)
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(8.))
+                .h_full()
+                .overflow_hidden()
+                .rounded_full()
+                .active(|s| s.opacity(0.8))
+                .text_size(px(14.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(colors.on_accent)
+                .child(icon(name, 21., if on { colors.on_accent } else { colors.muted }))
+                .when(on, |el| el.child(label))
+                .on_click(move |_, window, cx| go(Route::Tab(tab), window, cx))
+                .with_spring(
+                    ("tab", ix),
+                    SpringAnimation::new(SpringConfig::new(420., 36., 1.)).to(if on { 1f32 } else { 0. }),
+                    move |el, t| {
+                        let t = t.clamp(0., 1.);
+                        el.w(bare + (NAMED - bare) * t).bg(accent.opacity(t))
+                    },
+                )
+        });
+        let searching = self.tab == SEARCH;
         div()
             .absolute()
             .left_0()
             .right_0()
             .bottom_0()
+            // Pages scroll underneath, and a press here is not for them.
             .block_mouse_except_scroll()
-            .pt(px(26.))
-            .pb(safe.bottom + px(6.))
-            .px(px(8.))
-            .bg(linear_gradient(0., linear_color_stop(colors.bg, 0.6), linear_color_stop(colors.bg.opacity(0.), 1.)))
-            .flex()
-            .justify_between()
-            .children(TABS.map(|tab| self.tab_button(tab, cx).flex_1().min_w_0()))
+            .pt(px(34.))
+            .pb(safe.bottom.max(px(6.)) + px(8.))
+            .child(scrim(0., colors.bg, 0.94))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .justify_center()
+                    .gap(px(9.))
+                    .child(float(div().flex().p(px(5.)).children(tabs)))
+                    .child(
+                        float(div().relative().w(HEIGHT).p(px(5.))).child(
+                            pressable(div().id("search"), "Search", cx)
+                                .aria_selected(searching)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size_full()
+                                .rounded_full()
+                                .active(|s| s.opacity(0.8))
+                                .when(searching, |el| el.bg(colors.accent))
+                                .child(icon("search", 22., if searching { colors.on_accent } else { colors.text }))
+                                .on_click(|_, window, cx| go(Route::Tab(SEARCH), window, cx)),
+                        ),
+                    ),
+            )
     }
+}
+
+/// Opens the search page, ready to type.
+fn search(window: &Window, cx: &mut App) {
+    with_root(window, cx, |root, window, cx| {
+        root.go(Route::Tab(Tab::Browse), window, cx);
+        root.browse.update(cx, |page, cx| page.focus_search(window, cx));
+    });
 }
 
 fn first_screen(name: &str, cx: &App) -> Option<Route> {
     Some(Route::Tab(match name {
         "home" => Tab::Home,
+        "comics" => Tab::Comics,
+        "shows" => Tab::Shows,
         "browse" => Tab::Browse,
         "library" => Tab::Library,
         "extensions" => Tab::Extensions,
@@ -368,10 +504,7 @@ impl Render for Root {
                     cx.propagate();
                 }
             }))
-            .on_action(cx.listener(|root, _: &Search, window, cx| {
-                root.go(Route::Tab(Tab::Browse), window, cx);
-                root.browse.update(cx, |page, cx| page.focus_search(window, cx));
-            }))
+            .on_action(|_: &Search, window, cx| search(window, cx))
             .on_action(cx.listener(|_, _: &NextControl, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &PreviousControl, window, cx| window.focus_prev(cx)))
             .relative()
@@ -381,12 +514,13 @@ impl Render for Root {
             .text_color(colors.text)
             .text_size(px(15.))
             .font_family(SANS)
-            .child(div().relative().size_full().child(page).with_animation(
+            .flex()
+            .when(!immersive && !narrow, |el| el.child(self.sidebar(window, cx)))
+            .child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().child(page).with_animation(
                 ("visit", self.visit),
                 Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()),
                 |el, t| el.opacity(t).top(px(10. * (1. - t))),
             ))
-            .when(!immersive && !narrow, |el| el.child(self.rail(window, cx)))
-            .when(!immersive && narrow && !typing, |el| el.child(self.bottom_bar(window, cx)))
+            .when(!immersive && narrow && !typing, |el| el.child(self.bar(window, cx)))
     }
 }

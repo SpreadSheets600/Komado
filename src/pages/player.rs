@@ -448,7 +448,10 @@ impl Player {
                     .flex()
                     .items_center()
                     .gap(px(4.))
-                    .child(self.control("pause", pause, pause_label, cx, |player, _, cx| player.toggle_pause(cx)))
+                    .child(
+                        self.control("pause", pause, pause_label, cx, |player, _, cx| player.toggle_pause(cx))
+                            .bg(colors.text.opacity(0.14)),
+                    )
                     .when(beside(false), |el| {
                         el.child(self.control("previous", "skip-back", "Previous episode", cx, |player, window, cx| {
                             player.open_beside(false, window, cx)
@@ -530,8 +533,10 @@ impl Player {
             .overflow_y_scroll()
             .occlude()
             .p(px(20.))
-            .rounded(px(8.))
+            .rounded(PANEL)
             .bg(colors.surface)
+            .border_1()
+            .border_color(colors.line)
             .flex()
             .flex_col()
             .gap(px(22.))

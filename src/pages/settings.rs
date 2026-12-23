@@ -41,13 +41,13 @@ fn setting(
 ) -> Div {
     let colors = palette(cx);
     let now = Core::get(cx).store.setting(key).unwrap_or_else(|| fallback.to_owned());
-    div()
+    panel(cx)
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .child(heading(title, cx))
-        .child(div().text_size(px(15.)).line_height(px(23.)).text_color(colors.muted).child(about))
-        .child(div().flex().flex_wrap().gap(px(8.)).pt(px(8.)).children(choices.iter().enumerate().map(
+        .gap(px(4.))
+        .child(heading(title, cx).text_size(px(17.)))
+        .child(div().text_size(px(14.)).line_height(px(21.)).text_color(colors.muted).child(about))
+        .child(div().flex().flex_wrap().gap(px(8.)).pt(px(12.)).children(choices.iter().enumerate().map(
             |(ix, (value, label))| {
                 let value = *value;
                 chip((key, ix), *label, now == value, cx).on_click(cx.listener(move |_, _, _, cx| {
@@ -70,15 +70,14 @@ impl Render for Settings {
             .overflow_y_scroll()
             .pl(left)
             .pr(right)
-            .pt(safe_top(window) + px(44.))
             .pb(safe_bottom(window))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(38.))
+                    .gap(px(12.))
                     .max_w(px(760.))
-                    .child(page_title("Settings", window, cx))
+                    .child(page_title("Settings", None::<&str>, window, cx).pb(px(8.)))
                     .child(setting(
                         "language",
                         "Language of sources",
@@ -89,7 +88,7 @@ impl Render for Settings {
                     ))
                     .child(setting(
                         "reader.layout",
-                        "Manga pages",
+                        "Comic pages",
                         "Komado picks one from the shape of the pages. A series keeps what you choose while reading it.",
                         &[("", "Automatic"), ("pages", "One at a time"), ("strip", "One long strip")],
                         "",
@@ -112,14 +111,14 @@ impl Render for Settings {
                         cx,
                     ))
                     .child(
-                        div()
+                        panel(cx)
                             .flex()
                             .flex_col()
                             .items_start()
                             .gap(px(12.))
-                            .child(heading("About", cx))
+                            .child(heading("About", cx).text_size(px(17.)))
                             .child(
-                                div().text_size(px(15.)).line_height(px(23.)).text_color(colors.muted).child(concat!(
+                                div().text_size(px(14.)).line_height(px(21.)).text_color(colors.muted).child(concat!(
                                     "Komado ",
                                     env!("CARGO_PKG_VERSION"),
                                     ". Free software under the GPL, version 3 or later. Titles and artwork come from AniList. The extension host comes from SCANCORE."

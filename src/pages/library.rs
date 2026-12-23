@@ -29,7 +29,12 @@ impl Render for Library {
         let (_, width, gap) = columns(window);
         let works: Vec<Work> =
             self.works.iter().filter(|work| self.kind.is_none_or(|kind| work.kind == kind)).cloned().collect();
-        let filters = [("All", None), ("Anime", Some(Kind::Anime)), ("Manga", Some(Kind::Manga))];
+        let kinds = [(None, "All"), (Some(Kind::Manga), "Comics"), (Some(Kind::Anime), "Shows")];
+        let about = match self.works.len() {
+            0 => None,
+            1 => Some("1 title".to_owned()),
+            count => Some(format!("{count} titles")),
+        };
         let cards: Vec<_> = works.iter().map(|work| work_card(work.key.clone(), work, width, window, cx)).collect();
         div()
             .id("library")
@@ -37,28 +42,31 @@ impl Render for Library {
             .overflow_y_scroll()
             .pl(left)
             .pr(right)
-            .pt(safe_top(window) + px(44.))
             .pb(safe_bottom(window))
-            .child(page_title("Library", window, cx))
+            .child(page_title("Library", about, window, cx))
             .when(!self.works.is_empty(), |el| {
-                el.child(div().flex().gap(px(8.)).pt(px(20.)).children(filters.map(|(label, kind)| {
-                    chip(label, label, self.kind == kind, cx).on_click(cx.listener(move |library, _, _, cx| {
-                        library.kind = kind;
+                el.child(div().flex().pt(px(18.)).child(segmented(
+                    "kind",
+                    &kinds,
+                    self.kind,
+                    cx,
+                    cx.listener(|library, kind, _, cx| {
+                        library.kind = *kind;
                         cx.notify();
-                    }))
-                })))
+                    }),
+                )))
             })
             .map(|el| {
                 if cards.is_empty() {
                     let text = "Add a series from its page to keep it here, with the episodes and chapters you are on.";
-                    el.child(notice("bookmark", "Nothing saved yet", text, cx).pt(px(36.))).child(
+                    el.child(notice("bookmark", "Nothing saved yet", text, cx).pt(px(28.))).child(
                         div().flex().child(
                             button("find", "Find something", Some("search"), Tone::Quiet, cx)
                                 .on_click(|_, window, cx| go(Route::Tab(Tab::Browse), window, cx)),
                         ),
                     )
                 } else {
-                    el.child(div().flex().flex_wrap().gap_x(gap).gap_y(px(26.)).pt(px(26.)).children(cards))
+                    el.child(div().flex().flex_wrap().gap_x(gap).gap_y(px(26.)).pt(px(22.)).children(cards))
                 }
             })
     }

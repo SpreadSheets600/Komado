@@ -35,13 +35,16 @@ shoot() { # name size screen seconds [what the pointer does]
 failed=0
 manga=$(cat "$KOMADO_TEST_EXTENSIONS/Chapter.key")
 anime=$(cat "$KOMADO_TEST_EXTENSIONS/Episode.key")
-for view in "desktop 1440x900 196 300" "phone 390x844 80 250"; do
-    read -r kind size card <<<"$view"
+# The last four are where the first saved cover and the search field are.
+for view in "desktop 1440x900 340 300 420 140" "phone 390x844 80 240 200 119"; do
+    read -r kind size card_x card_y field_x field_y <<<"$view"
     shoot "$kind-home" "$size" home 14
+    shoot "$kind-comics" "$size" comics 12
+    shoot "$kind-shows" "$size" shows 12 "mousemove 380 500 click --repeat 5 --delay 60 5 sleep 3"
     shoot "$kind-browse" "$size" browse 9
-    shoot "$kind-shelves" "$size" home 12 "mousemove 200 500 click --repeat 12 --delay 60 5 sleep 4"
-    shoot "$kind-search" "$size" browse 8 "mousemove 200 69 click 1 type --args 1 frieren sleep 5"
-    shoot "$kind-entries" "$size" library 6 "mousemove $card click 1 sleep 5"
+    shoot "$kind-shelves" "$size" home 12 "mousemove 380 500 click --repeat 12 --delay 60 5 sleep 4"
+    shoot "$kind-search" "$size" browse 8 "mousemove $field_x $field_y click 1 type --args 1 frieren sleep 5"
+    shoot "$kind-entries" "$size" library 6 "mousemove $card_x $card_y click 1 sleep 5"
     shoot "$kind-title" "$size" title:154587 12
     shoot "$kind-library" "$size" library 6
     shoot "$kind-extensions" "$size" extensions 5

@@ -181,9 +181,9 @@ impl Extensions {
         let (left, right) = gutters(window);
         let row = match self.rows[ix].clone() {
             Row::Top => self.top(window, cx),
-            Row::Heading(text) => heading(text, cx).pt(px(30.)).pb(px(8.)),
-            Row::Installed(extension, newer) => self.installed(*extension, newer, window, cx),
-            Row::Available(package) => self.available(package, window, cx),
+            Row::Heading(text) => heading(text, cx).pt(px(26.)).pb(px(12.)),
+            Row::Installed(extension, newer) => self.installed(*extension, newer, window, cx).mb(px(8.)),
+            Row::Available(package) => self.available(package, window, cx).mb(px(8.)),
             Row::Bottom => div().h(safe_bottom(window)),
         };
         div().pl(left).pr(right).child(row.w_full().max_w(px(860.))).into_any_element()
@@ -191,9 +191,10 @@ impl Extensions {
 
     fn top(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
+        let narrow = compact(window);
         let reading = self.busy.contains(self.address.read(cx).text().trim());
         let add = button("add", if reading { "Reading…" } else { "Add" }, Some("plus"), Tone::Primary, cx)
-            .h(px(48.))
+            .h(px(50.))
             .on_click(cx.listener(|page, _, _, cx| page.add_repo(cx)));
         let repos: Vec<_> = self
             .repos
@@ -209,7 +210,7 @@ impl Extensions {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(div().font_weight(FontWeight::MEDIUM).truncate().child(repo.name.clone()))
+                            .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(repo.name.clone()))
                             .child(
                                 div()
                                     .text_size(px(13.))
@@ -228,44 +229,44 @@ impl Extensions {
                     )
             })
             .collect();
-        let kinds = [("Anime", Kind::Anime), ("Manga", Kind::Manga)];
+        let kinds = [Kind::Manga, Kind::Anime].map(|kind| (kind, kind.shelf()));
+        let kinds = segmented(
+            "kind",
+            &kinds,
+            self.kind,
+            cx,
+            cx.listener(|page, kind, _, cx| {
+                page.kind = *kind;
+                page.arrange(cx);
+            }),
+        );
         let any = !repos.is_empty() || !self.installed.is_empty();
+        let about = "Series come from extensions, and extensions from repositories other people keep. Paste a link to a Mihon or Aniyomi one. Add only those you trust: extensions are programs.";
         div()
             .flex()
             .flex_col()
-            .gap(px(18.))
-            .pt(safe_top(window) + px(44.))
-            .child(page_title("Extensions", window, cx))
-            .child(
-                div().text_size(px(16.)).line_height(px(25.)).max_w(px(620.)).text_color(colors.muted).child(
-                    "Series come from extensions, and extensions from repositories other people keep. Komado reads Mihon and Aniyomi ones. Add only repositories you trust: extensions are programs.",
-                ),
-            )
-            .child(
-                div().flex().gap(px(10.)).child(div().flex_1().min_w_0().child(field(&self.address, cx))).child(add),
-            )
+            .gap(px(16.))
+            .child(page_title("Extensions", Some(about), window, cx))
+            .child(div().flex().gap(px(10.)).child(div().flex_1().min_w_0().child(field(&self.address, cx))).child(add))
             .children(self.error.clone().map(|error| {
-                div()
+                panel(cx)
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(12.))
                     .child(icon("triangle-alert", 18., colors.accent))
                     .child(div().flex_1().min_w_0().child(error))
             }))
+            .when(!repos.is_empty(), |el| {
+                el.child(panel(cx).py(px(10.)).pr(px(6.)).flex().flex_col().gap(px(4.)).children(repos))
+            })
             .when(any, |el| {
-                el.child(div().flex().flex_col().gap(px(6.)).children(repos)).child(
+                el.child(
                     div()
                         .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(8.))
-                        .children(kinds.map(|(label, kind)| {
-                            chip(label, label, self.kind == kind, cx).on_click(cx.listener(move |page, _, _, cx| {
-                                page.kind = kind;
-                                page.arrange(cx);
-                            }))
-                        }))
-                        .child(div().flex_1().min_w(px(200.)).child(field(&self.filter, cx))),
+                        .gap(px(10.))
+                        .when(narrow, |el| el.flex_col())
+                        .child(kinds)
+                        .child(div().when(!narrow, |el| el.flex_1()).child(field(&self.filter, cx))),
                 )
             })
     }
@@ -277,19 +278,17 @@ impl Extensions {
         if package.adult {
             about.push("18+".into());
         }
-        div()
+        panel(cx)
             .flex()
             .items_center()
-            .gap(px(14.))
-            .py(px(9.))
-            .child(div().size(px(42.)).flex_none().child(picture(badge.as_ref(), px(8.), colors.raised, window, cx)))
+            .gap(px(13.))
+            .p(px(11.))
+            .child(div().size(px(44.)).flex_none().child(picture(badge.as_ref(), RADIUS, colors.raised, window, cx)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(
-                        div().text_size(px(16.)).font_weight(FontWeight::MEDIUM).truncate().child(package.name.clone()),
-                    )
+                    .child(div().font_weight(FontWeight::SEMIBOLD).truncate().child(package.name.clone()))
                     .child(div().text_size(px(13.)).truncate().text_color(colors.muted).child(about.join(" · "))),
             )
     }

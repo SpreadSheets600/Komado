@@ -91,6 +91,7 @@ impl Installed {
             banner: None,
             color: None,
             blurb: None,
+            credit: None,
             facts: vec![source.name.clone()],
             genres: Vec::new(),
             anilist: None,

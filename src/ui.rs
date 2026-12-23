@@ -2,25 +2,31 @@
 
 use crate::art::{Art, ArtKey, Fit, Loaded, art};
 use crate::model::Work;
-use crate::theme::{MINCHO, Palette, palette, parse_hex};
+use crate::theme::{DISPLAY, Palette, palette, parse_hex};
 use gpui::{prelude::*, *};
 use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
-pub const RADIUS: Pixels = px(6.);
+/// Corners of covers and pictures.
+pub const RADIUS: Pixels = px(10.);
+/// Corners of panels holding other things.
+pub const PANEL: Pixels = px(16.);
+/// The navigation beside the page in wide windows.
+pub const SIDEBAR: Pixels = px(228.);
 
 /// Phones and narrow windows.
 pub fn compact(window: &Window) -> bool {
-    window.viewport_size().width < px(720.)
+    window.viewport_size().width < px(820.)
 }
 
-/// Space on the left and right of a page. Wide windows leave room for the rail on the left.
+/// How wide a page is next to the sidebar.
+pub fn page_width(window: &Window) -> Pixels {
+    window.viewport_size().width - if compact(window) { px(0.) } else { SIDEBAR }
+}
+
+/// Space on the left and right of a page.
 pub fn gutters(window: &Window) -> (Pixels, Pixels) {
     let safe = window.insets().safe_area;
-    if compact(window) {
-        (px(20.) + safe.left, px(20.) + safe.right)
-    } else {
-        (px(112.) + safe.left, px(48.) + safe.right)
-    }
+    if compact(window) { (px(18.) + safe.left, px(18.) + safe.right) } else { (px(36.), px(36.) + safe.right) }
 }
 
 pub fn safe_top(window: &Window) -> Pixels {
@@ -29,7 +35,7 @@ pub fn safe_top(window: &Window) -> Pixels {
 
 /// Room to leave under a page for the phone's navigation bar.
 pub fn safe_bottom(window: &Window) -> Pixels {
-    window.insets().effective().bottom + if compact(window) { px(96.) } else { px(48.) }
+    window.insets().effective().bottom + if compact(window) { px(100.) } else { px(48.) }
 }
 
 pub fn icon(name: &'static str, size: f32, color: Hsla) -> Svg {
@@ -74,23 +80,23 @@ pub fn button(
     let label = label.into();
     let (bg, fg) = match tone {
         Tone::Primary => (colors.accent, colors.on_accent),
-        Tone::Quiet => (colors.text.opacity(0.1), colors.text),
+        Tone::Quiet => (colors.raised, colors.text),
     };
     pressable(div().id(id), label.clone(), cx)
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .gap(px(9.))
+        .gap(px(8.))
         .h(px(44.))
         .px(px(18.))
-        .rounded(RADIUS)
+        .rounded_full()
         .bg(bg)
-        .hover(|s| s.bg(bg.blend(colors.text.opacity(0.14))))
+        .hover(|s| s.bg(bg.blend(colors.text.opacity(0.1))))
         .active(|s| s.opacity(0.8))
         .text_color(fg)
         .text_size(px(15.))
-        .font_weight(FontWeight::BOLD)
+        .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
         .children(leading.map(|name| icon(name, 17., fg)))
         .child(label)
@@ -109,7 +115,7 @@ pub fn icon_button(
         .items_center()
         .justify_center()
         .size(px(44.))
-        .rounded(RADIUS)
+        .rounded_full()
         .hover(|s| s.bg(colors.text.opacity(0.1)))
         .active(|s| s.opacity(0.7))
         .child(icon(name, 20., colors.text))
@@ -124,99 +130,158 @@ pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, 
         .flex()
         .flex_none()
         .items_center()
+        .gap(px(7.))
         .h(px(38.))
         .px(px(14.))
-        .rounded(RADIUS)
+        .rounded_full()
         .text_size(px(14.))
-        .font_weight(FontWeight::MEDIUM)
+        .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
         .map(|el| {
             if on {
                 el.bg(colors.accent).text_color(colors.on_accent)
             } else {
-                el.bg(colors.text.opacity(0.07)).text_color(colors.text).hover(|s| s.bg(colors.text.opacity(0.13)))
+                el.bg(colors.raised).text_color(colors.text).hover(|s| s.bg(colors.line))
             }
         })
         .child(label)
 }
 
-pub fn heading(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().text_size(px(20.)).font_weight(FontWeight::BOLD).text_color(palette(cx).text).child(text.into())
+/// A small way out of a section, such as "See all".
+pub fn outlined(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Stateful<Div> {
+    let colors = palette(cx);
+    chip(id, label, false, cx).h(px(34.)).bg(colors.bg).border_1().border_color(colors.line).text_size(px(13.))
 }
 
-/// A page's own name, for the pages without artwork.
-pub fn page_title(text: impl Into<SharedString>, window: &Window, cx: &App) -> Div {
+/// One choice out of a few, in a single pill.
+pub fn segmented<T: Copy + PartialEq + 'static>(
+    id: &'static str,
+    choices: &[(T, &'static str)],
+    chosen: T,
+    cx: &App,
+    on_pick: impl Fn(&T, &mut Window, &mut App) + 'static,
+) -> Div {
+    let colors = palette(cx);
+    let on_pick = Rc::new(on_pick);
+    div().flex().flex_none().p(px(3.)).rounded_full().bg(colors.raised).border_1().border_color(colors.line).children(
+        choices.iter().enumerate().map(|(ix, (value, label))| {
+            let (value, on_pick) = (*value, on_pick.clone());
+            let on = value == chosen;
+            pressable(div().id((id, ix)), *label, cx)
+                .aria_selected(on)
+                .flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .h(px(36.))
+                .px(px(18.))
+                .rounded_full()
+                .text_size(px(14.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .whitespace_nowrap()
+                .text_color(if on { colors.text } else { colors.muted })
+                .when(on, |el| el.bg(colors.text.opacity(0.13)))
+                .hover(|s| s.text_color(colors.text))
+                .child(*label)
+                .on_click(move |_, window, cx| on_pick(&value, window, cx))
+        }),
+    )
+}
+
+/// A short fact in a pill of its own.
+pub fn fact(text: &str, cx: &App) -> Div {
+    let colors = palette(cx);
     div()
-        .font_family(MINCHO)
-        .font_weight(FontWeight::BLACK)
-        .text_size(px(if compact(window) { 34. } else { 48. }))
-        .line_height(relative(1.15))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(5.))
+        .h(px(28.))
+        .px(px(11.))
+        .rounded_full()
+        .border_1()
+        .border_color(colors.text.opacity(0.07))
+        .bg(colors.text.opacity(0.07))
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(colors.text.opacity(0.78))
+        // Only scores are percentages.
+        .when(text.ends_with('%'), |el| el.child(icon("star", 12., colors.accent)))
+        .child(text.to_owned())
+}
+
+/// A small line above a title, in spaced capitals.
+pub fn kicker(text: &str, cx: &App) -> Div {
+    div()
+        .flex()
+        .gap(px(1.5))
+        .text_size(px(11.))
+        .font_weight(FontWeight::BOLD)
+        .text_color(palette(cx).text.opacity(0.72))
+        // GPUI has no letter spacing.
+        .children(text.to_uppercase().chars().map(|c| match c {
+            ' ' => div().w(px(3.)),
+            c => div().child(c.to_string()),
+        }))
+}
+
+pub fn heading(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .font_family(DISPLAY)
+        .text_size(px(20.))
+        .line_height(px(26.))
+        .font_weight(FontWeight::MEDIUM)
         .text_color(palette(cx).text)
         .child(text.into())
 }
 
-/// A series title over its artwork, smaller the longer it is.
-pub fn series_title(title: &str, window: &Window, cx: &App) -> Div {
-    let sizes = if compact(window) { [40., 34., 28., 24.] } else { [72., 56., 44., 34.] };
+/// A page's own name and a line about it, for the pages without artwork.
+pub fn page_title(
+    text: impl Into<SharedString>,
+    about: Option<impl Into<SharedString>>,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let colors = palette(cx);
+    div()
+        .pt(safe_top(window) + px(if compact(window) { 22. } else { 36. }))
+        .child(
+            div()
+                .font_family(DISPLAY)
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(if compact(window) { 28. } else { 34. }))
+                .line_height(relative(1.25))
+                .child(text.into()),
+        )
+        .children(about.map(|about| {
+            div().pt(px(2.)).text_size(px(14.)).line_height(px(21.)).text_color(colors.muted).child(about.into())
+        }))
+}
+
+/// A series title, smaller the longer it is.
+pub fn series_title(title: &str, sizes: [f32; 3], cx: &App) -> Div {
     let size = match title.chars().count() {
-        0..=14 => sizes[0],
-        15..=30 => sizes[1],
-        31..=60 => sizes[2],
-        _ => sizes[3],
+        0..=18 => sizes[0],
+        19..=44 => sizes[1],
+        _ => sizes[2],
     };
     div()
-        .font_family(MINCHO)
-        .font_weight(FontWeight::BLACK)
+        .font_family(DISPLAY)
+        .font_weight(FontWeight::BOLD)
         .text_size(px(size))
         .line_height(relative(1.12))
         .line_clamp(3)
         .text_ellipsis()
         // The clamp cuts at the box, and the tails of letters hang below the last line.
-        .pb(px(size * 0.14))
+        .pb(px(size * 0.12))
         .text_color(palette(cx).text)
         .child(title.to_owned())
 }
 
-/// The Japanese title, set vertically as on a spine or a film poster.
-pub fn vertical(native: Option<&str>, size: f32, room: Pixels, color: Hsla) -> Option<Div> {
-    let column = upright(native?)?;
-    let size = size.min(room / px(1.16) / column.len() as f32);
-    Some(
-        div()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .items_center()
-            .font_family(MINCHO)
-            .font_weight(FontWeight::BLACK)
-            .text_size(px(size))
-            .line_height(px(size * 1.16))
-            .text_color(color)
-            .children(column.into_iter().map(|c| div().child(c.to_string()))),
-    )
-}
-
-/// The characters of a title that can stand in a column: only Japanese ones, and not too many.
-fn upright(native: &str) -> Option<Vec<char>> {
-    let column: Vec<char> = native
-        .chars()
-        .take_while(|c| !matches!(c, '～' | '~' | '（' | '(' | '-' | '－'))
-        .filter(|c| !c.is_whitespace())
-        .map(|c| match c {
-            'ー' | '―' | '─' => '｜',
-            c => c,
-        })
-        .collect();
-    let japanese = |c: &char| matches!(*c as u32, 0x3000..=0x30ff | 0x3400..=0x9fff | 0xff00..=0xffef);
-    ((2..=14).contains(&column.len()) && column.iter().all(japanese)).then_some(column)
-}
-
-pub fn facts(work: &Work, cx: &App) -> Div {
-    div()
-        .text_size(px(14.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(palette(cx).text.opacity(0.82))
-        .child(work.facts.join("  ·  "))
+/// A box for things that belong together.
+pub fn panel(cx: &App) -> Div {
+    let colors = palette(cx);
+    div().rounded(PANEL).bg(colors.surface).border_1().border_color(colors.line).p(px(16.))
 }
 
 /// The colour of a title's own artwork.
@@ -241,6 +306,11 @@ pub fn picture(key: Option<&ArtKey>, radius: Pixels, placeholder: Hsla, window: 
         )),
         _ => frame.bg(placeholder),
     }
+}
+
+/// A picture lifted off the page.
+pub fn lift() -> BoxShadow {
+    BoxShadow::new(px(0.), px(14.), black().opacity(0.55)).blur_radius(px(36.))
 }
 
 /// Wide artwork for a title: its banner, or a haze made from its cover.
@@ -351,7 +421,7 @@ pub fn card(
         .rounded(RADIUS)
         .focus_visible(ring)
         .active(|s| s.opacity(0.8))
-        .child(div().w(width).h(width * 1.45).rounded(RADIUS).bg(own.surface).group_hover("card", ring).child(picture(
+        .child(div().w(width).h(width * 1.5).rounded(RADIUS).bg(own.surface).group_hover("card", ring).child(picture(
             key.as_ref(),
             RADIUS,
             own.raised,
@@ -363,7 +433,7 @@ pub fn card(
                 .pt(px(10.))
                 .text_size(px(14.))
                 .line_height(px(19.))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::SEMIBOLD)
                 .line_clamp(2)
                 .text_ellipsis()
                 .text_color(colors.text)
@@ -377,22 +447,23 @@ pub fn card(
 }
 
 pub fn card_width(window: &Window) -> Pixels {
-    if compact(window) { px(124.) } else { px(172.) }
+    if compact(window) { px(116.) } else { px(158.) }
 }
 
-/// A row that scrolls sideways, under the rail and off the right edge.
+/// A row that scrolls sideways, to the edges of the page. `more` leads to the rest of it.
 pub fn shelf(
     id: &'static str,
     title: &'static str,
+    more: Option<Stateful<Div>>,
     handle: &ScrollHandle,
     items: Vec<AnyElement>,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
     let (left, right) = gutters(window);
-    let gap = if compact(window) { px(14.) } else { px(20.) };
+    let gap = if compact(window) { px(14.) } else { px(18.) };
     let arrows = (!compact(window) && handle.max_offset().x > px(1.)).then(|| {
-        let step = window.viewport_size().width * 0.7;
+        let step = page_width(window) * 0.7;
         let arrow = |ix: usize, name: &'static str, label: &'static str, by: Pixels| {
             let handle = handle.clone();
             icon_button((id, ix), name, label, cx)
@@ -419,7 +490,7 @@ pub fn shelf(
                 .pl(left)
                 .pr(right)
                 .child(heading(title, cx))
-                .children(arrows),
+                .child(div().flex().items_center().gap(px(6.)).children(more).children(arrows)),
         )
         .child(
             div()
@@ -452,8 +523,8 @@ fn glide(handle: ScrollHandle, to: Pixels, window: &mut Window) {
 /// Columns that fit across a page, and how wide each is.
 pub fn columns(window: &Window) -> (usize, Pixels, Pixels) {
     let (left, right) = gutters(window);
-    let (least, gap) = if compact(window) { (px(104.), px(12.)) } else { (px(164.), px(22.)) };
-    let room = window.viewport_size().width - left - right;
+    let (least, gap) = if compact(window) { (px(104.), px(14.)) } else { (px(150.), px(18.)) };
+    let room = page_width(window) - left - right;
     let count = (((room + gap) / (least + gap)).floor() as usize).max(1);
     (count, (room - gap * (count - 1) as f32) / count as f32, gap)
 }
@@ -465,12 +536,16 @@ pub fn notice(name: &'static str, title: impl Into<SharedString>, body: impl Int
         .flex()
         .flex_col()
         .items_start()
-        .gap(px(10.))
+        .gap(px(8.))
         .max_w(px(460.))
-        .py(px(24.))
-        .child(icon(name, 26., colors.accent))
-        .child(heading(title, cx).pt(px(4.)))
-        .child(div().text_size(px(15.)).line_height(px(24.)).text_color(colors.muted).child(body.into()))
+        .py(px(20.))
+        .child(div().flex().items_center().justify_center().size(px(48.)).rounded_full().bg(colors.raised).child(icon(
+            name,
+            21.,
+            colors.accent,
+        )))
+        .child(heading(title, cx).pt(px(6.)))
+        .child(div().pb(px(6.)).text_size(px(15.)).line_height(px(23.)).text_color(colors.muted).child(body.into()))
 }
 
 /// Three bars that breathe while something loads.
@@ -504,16 +579,7 @@ pub fn relative_time(seconds: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{relative_time, upright};
-
-    #[test]
-    fn only_japanese_titles_stand_upright() {
-        assert_eq!(upright("葬送のフリーレン").unwrap().iter().collect::<String>(), "葬送のフリ｜レン");
-        assert_eq!(upright("Re:ゼロから始める"), None);
-        assert_eq!(upright("ABC"), None);
-        assert_eq!(upright("とても長い題名なので縦書きにはできません"), None);
-        assert_eq!(upright("推しの子 (第2期)").unwrap().len(), 4);
-    }
+    use super::relative_time;
 
     #[test]
     fn times_read_both_ways() {
