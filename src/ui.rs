@@ -400,7 +400,8 @@ pub fn page_title(
                 .children(actions),
         )
         .children(about.map(|about| {
-            div().pt(px(4.)).text_size(px(14.)).line_height(px(21.)).text_color(colors.muted).child(about.into())
+            let about = div().max_w(px(720.)).text_size(px(14.)).line_height(px(21.)).child(about.into());
+            div().pt(px(4.)).text_color(colors.muted).child(about)
         }))
 }
 
