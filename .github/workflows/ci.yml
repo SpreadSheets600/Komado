@@ -233,8 +233,21 @@ jobs:
       - run: |
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
           cargo ndk -t ${{ matrix.abi }} -P 31 -o android/src/main/jniLibs build --locked --release --lib
-      - run: ./gradlew --console=plain :app:assembleDebug -Pabi=${{ matrix.abi }}
+      - name: Build and sign the APK
         working-directory: host
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          KOMADO_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE" ]; then
+            export KOMADO_KEYSTORE="$RUNNER_TEMP/komado.p12"
+            base64 -d <<< "$KEYSTORE" > "$KOMADO_KEYSTORE"
+          fi
+          ./gradlew --console=plain :app:assembleDebug -Pabi=${{ matrix.abi }}
+          if [ -n "$KEYSTORE" ]; then
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs ../android/build/outputs/apk/debug/*.apk |
+              tee /dev/stderr | grep -q 717915122b618fcf42c6d778263a154b6456e1a13f5dfcc4505c1f3ab10fb4b3
+          fi
       - run: mv android/build/outputs/apk/debug/*.apk komado-android-${{ matrix.name }}.apk
       - uses: actions/upload-artifact@v7
         with: { name: "komado-android-${{ matrix.name }}", path: "komado-android-${{ matrix.name }}.apk" }

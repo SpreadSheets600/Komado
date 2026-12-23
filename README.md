@@ -30,7 +30,7 @@ Every push builds all four. Open the newest green run under
 | Linux | Needs a Vulkan driver, and libmpv for video (`libmpv2`, `mpv-libs` or `mpv`) |
 | Windows | libmpv is included. The exe is not signed, so SmartScreen asks once |
 | macOS | Apple silicon. Video needs `brew install mpv`. The app is not notarised: right-click, Open |
-| Android | 9 or newer, 64-bit ARM. Each build has a debug key of its own, so updating means uninstalling first, which clears the library |
+| Android | 9 or newer, 64-bit ARM. Updates install over the old version, except over builds from before 23 December 2026: uninstall those first |
 
 ## Keys
 
