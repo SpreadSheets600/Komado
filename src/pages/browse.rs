@@ -251,6 +251,7 @@ impl Browse {
         };
         let from_anilist = chip("anilist", "AniList", self.source.is_none(), cx)
             .on_click(cx.listener(|browse, _, _, cx| browse.show_source(None, cx)));
+        let offers = self.offers(cx);
         let from_sources = self.sources.iter().enumerate().map(|(ix, entry)| {
             let chosen = entry.clone();
             let label = if entry.1.lang.is_empty() || entry.1.lang == "all" {
@@ -261,7 +262,6 @@ impl Browse {
             chip(("source", ix), label, self.source.as_ref() == Some(entry), cx)
                 .on_click(cx.listener(move |browse, _, _, cx| browse.show_source(Some(chosen.clone()), cx)))
         });
-        let offers = self.offers(cx);
         let listed = listings(self.kind).enumerate().map(|(ix, listing)| {
             chip(("listing", ix), listing.title, self.listing.id == listing.id, cx).on_click(cx.listener(
                 move |browse, _, _, cx| {
