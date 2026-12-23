@@ -11,7 +11,7 @@ shoot() { # name size screen seconds [what the pointer does]
     Xvfb :77 -screen 0 "${size}x24" -nolisten tcp >/dev/null 2>&1 &
     local display=$!
     sleep 1
-    DISPLAY=:77 WAYLAND_DISPLAY= KOMADO_SIZE=$size KOMADO_OPEN=$screen "$app" >"$out/$name.log" 2>&1 &
+    DISPLAY=:77 WAYLAND_DISPLAY= KOMADO_FRAME=own KOMADO_SIZE=$size KOMADO_OPEN=$screen "$app" >"$out/$name.log" 2>&1 &
     local komado=$!
     sleep "$wait"
     if kill -0 "$komado" 2>/dev/null; then
@@ -50,9 +50,9 @@ failed=0
 choose own.removed 1
 manga=$(cat "$KOMADO_TEST_EXTENSIONS/Manga.key")
 anime=$(cat "$KOMADO_TEST_EXTENSIONS/Anime.key")
-# The last four are where the first saved cover and the search field are.
-for view in "desktop 1440x900 340 300 420 140" "phone 390x844 80 340 200 119"; do
-    read -r kind size card_x card_y field_x field_y <<<"$view"
+# The last six are where the first saved cover, the search field and the field for trying extensions are.
+for view in "desktop 1440x900 340 300 420 140 500 420" "phone 390x844 80 340 200 119 200 480"; do
+    read -r kind size card_x card_y field_x field_y test_x test_y <<<"$view"
     shoot "$kind-home" "$size" home 14
     shoot "$kind-manga" "$size" manga 12
     shoot "$kind-anime" "$size" anime 12 "mousemove 380 500 click --repeat 5 --delay 60 5 sleep 3"
@@ -69,6 +69,7 @@ for view in "desktop 1440x900 340 300 420 140" "phone 390x844 80 340 200 119"; d
     shoot "$kind-activity" "$size" activity 6
     shoot "$kind-downloads" "$size" downloads 6
     shoot "$kind-extensions" "$size" extensions 5
+    shoot "$kind-tester" "$size" extensions 5 "mousemove $test_x $test_y click 1 type --args 1 fixture key Return sleep 7"
     shoot "$kind-settings" "$size" settings 5
     shoot "$kind-reader" "$size" "resume:$manga" 14 "click 1"
     shoot "$kind-reader-look" "$size" "resume:$manga" 14 "click 1 sleep 1 key s"
@@ -84,4 +85,7 @@ for view in "desktop 1440x900 340 300 420 140" "phone 390x844 80 340 200 119"; d
     choose look.theme
     choose look.accent
 done
+choose look.folded 1
+shoot desktop-folded 1440x900 home 12
+shoot desktop-folded-library 1440x900 library 8
 exit $failed

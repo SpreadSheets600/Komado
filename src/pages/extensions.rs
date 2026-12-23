@@ -489,6 +489,7 @@ impl Extensions {
                                 })),
                         )
                 });
+                let steps: Vec<_> = steps.collect();
                 let check = trial.steps.iter().find_map(|(found, _)| {
                     check_button(found.as_ref().err()?, cx, |page: &mut Self, cx| page.test(None, false, cx))
                 });
@@ -548,16 +549,15 @@ impl Extensions {
         let pkg = SharedString::from(package.pkg.clone());
         let name = package.name.clone();
         let results = self.results(package, window, cx);
-        let line = self
-            .line(package, window, cx)
-            .when(busy, |el| el.child(div().px(px(12.)).child(spinner(pkg.clone(), cx))))
-            .when(!busy, |el| {
+        let line = self.line(package, window, cx);
+        let line =
+            line.when(busy, |el| el.child(div().px(px(12.)).child(spinner(pkg.clone(), cx)))).when(!busy, |el| {
                 el.children(newer.map(|newer| {
                     button(SharedString::from(format!("update-{pkg}")), "Update", None, Tone::Primary, cx)
                         .on_click(cx.listener(move |page, _, _, cx| page.install(newer.clone(), cx)))
                 }))
                 .child({
-                    let own = package.pkg.clone();
+                    let own = extension.package.pkg.clone();
                     let label = format!("Test {name}");
                     icon_button(SharedString::from(format!("test-{pkg}")), "flask-conical", label, cx)
                         .on_click(cx.listener(move |page, _, _, cx| page.test(Some(own.clone()), false, cx)))

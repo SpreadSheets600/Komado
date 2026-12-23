@@ -140,7 +140,11 @@ impl Home {
         });
         let covers: Vec<_> = shown.flatten().filter_map(|work| ArtKey::cover(work, Fit::Thumb)).collect();
         cx.background_spawn(async move {
-            let mut fetched = stream::iter(covers.iter().map(|cover| fetch(&core, cover))).buffer_unordered(4);
+            let fetched = covers.into_iter().map(|cover| {
+                let core = core.clone();
+                async move { fetch(&core, &cover).await }
+            });
+            let mut fetched = stream::iter(fetched).buffer_unordered(4);
             while let Some(done) = fetched.next().await {
                 if let Err(error) = done {
                     log::debug!("a cover: {error}");

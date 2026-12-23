@@ -27,24 +27,26 @@ those images after any UI change.
 | `src/app.rs` | Window, navigation, the colour the current title gives the app |
 | `src/theme.rs` | Every colour, derived from one accent and how light the app is. No other file names a colour |
 | `src/ui.rs` | Shared components (buttons, segmented controls, cards, shelves) |
-| `src/pages/` | One file per screen. `home.rs` is Home, Comics, Novels and Shows; `reader.rs` shows pages, `novel.rs` text; `welcome.rs` is what someone new sees |
+| `src/pages/` | One file per screen. `home.rs` is Home, Manga and Anime; `welcome.rs` is what someone new sees |
+| `src/mascot.rs` | Koma, who runs while something loads. Drawn by `assets/mascot/draw.py` |
 | `src/art.rs` | Images: disk cache, decoding, memory budget |
 | `src/anilist.rs` | Discovery (AniList GraphQL), and the limit on what is asked of AniList |
 | `src/anilist_sync.rs` | The library and someone's AniList list, kept alike |
 | `src/host.rs` | Client for the extension host |
 | `src/extensions.rs` | Extension repositories, installing, title matching |
+| `src/trial.rs` | Trying a source out, from the search to a page or a video |
 | `src/store.rs` | SQLite: library, progress, settings |
 | `src/updates.rs` | Looking for new episodes and chapters |
 | `src/downloads.rs` | Episodes and chapters kept on the device |
 | `src/trackers.rs` | Lists on AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi |
-| `src/backup.rs`, `src/sync.rs` | The library as a file, other apps' backups, the same library on several devices |
+| `src/backup.rs` | The library as a file, and other apps' backups |
 | `src/browser.rs` | Passing a site's check in the installed browser (desktop). `CheckActivity` on Android |
 | `src/overlay.rs` | Menus, small forms and messages over the pages |
 | `src/video.rs` | From an episode to an address a player can open |
 | `src/mpv.rs` | libmpv, loaded at run time (desktop) |
 | `src/android.rs` | Android's entry point, and the bridge to its player |
 | `src/end_to_end.rs` | Real extensions through the real host, against `tests/site` (CI only) |
-| `host/` | The Kotlin host that runs Mihon, Aniyomi, Mangayomi and LNReader extensions. From SCANCORE, see its README |
+| `host/` | The Kotlin host that runs Mihon, Aniyomi and Mangayomi extensions. From SCANCORE, see its README |
 | `android/` | The APK: manifest, icons, Media3 player. A module of the Gradle build in `host/` |
 | `vendor/gpui-mobile` | GPUI's Android backend, a pinned submodule |
 
@@ -57,7 +59,8 @@ those images after any UI change.
 - Network and file work goes through `blocking::unblock`, never on the UI thread. Single SQLite rows
   are fine where they are needed.
 - Every screen has to work at 390 px and at 1440 px wide, and with a keyboard.
-- `KOMADO_OPEN=welcome|home|comics|novels|shows|library|calendar|activity|downloads|browse|extensions|settings|title:<anilist id>|resume:<work key>` opens a
+- `KOMADO_OPEN=welcome|home|manga|anime|library|calendar|activity|downloads|browse|extensions|settings|title:<anilist id>|resume:<work key>` opens a
   screen directly and
-  `KOMADO_SIZE=390x844` sets the window size. CI uses both for screenshots.
+  `KOMADO_SIZE=390x844` sets the window size. `KOMADO_FRAME=own` draws the title bar Windows has, where the
+  system would. CI uses all three for screenshots.
 - GPL-3.0-or-later, because the host comes from SCANCORE.

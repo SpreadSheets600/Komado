@@ -48,7 +48,7 @@ pub fn koma(pose: Pose, size: f32) -> impl IntoElement {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Pose, frames};
 
     #[test]
     fn every_pose_moves() {
