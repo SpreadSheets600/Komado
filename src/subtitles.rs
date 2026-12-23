@@ -126,7 +126,8 @@ impl Style {
         } else {
             0.
         };
-        let back = if boxed { self.ground as u32 * 255 / 100 } else { 0xC0 };
+        let back = self.ground as u32 * 255 / 100;
+        let shade = if boxed { back } else { 0xC0 };
         let hex = |color: &str| color.trim_start_matches('#').to_uppercase();
         vec![
             ("sub-font", if self.font.is_empty() { "sans-serif".into() } else { self.font.clone() }),
@@ -137,7 +138,9 @@ impl Style {
             ("sub-border-color", format!("#FF{}", hex(&self.edge_color))),
             ("sub-border-size", border.to_string()),
             ("sub-shadow-offset", shadow.to_string()),
+            // One and the same for new versions of mpv, which take the last. Old ones make a box of the first.
             ("sub-back-color", format!("#{back:02X}000000")),
+            ("sub-shadow-color", format!("#{shade:02X}000000")),
             ("sub-border-style", if boxed { "background-box" } else { "outline-and-shadow" }.into()),
             ("sub-pos", (100 - self.height.min(HIGHEST)).to_string()),
             ("sub-ass-override", if self.all { "force" } else { "scale" }.into()),

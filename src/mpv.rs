@@ -531,7 +531,8 @@ mod tests {
         }
         let mpv = Mpv::start(Path::new("."), || {}).unwrap();
         for style in [Style::default(), Style { ground: 70, all: true, height: 9, ..Style::default() }] {
-            for (name, value) in style.options() {
+            // Versions before 0.39 choose the border by the colour behind it.
+            for (name, value) in style.options().into_iter().filter(|(name, _)| *name != "sub-border-style") {
                 mpv.try_set(name, &value).unwrap_or_else(|error| panic!("{name}={value}: {error}"));
             }
         }
