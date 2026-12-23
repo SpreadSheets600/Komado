@@ -6,13 +6,20 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
+import android.util.Log
+import android.view.WindowManager
 import org.json.JSONObject
+import java.io.File
+import java.io.IOException
 
 /** What src/android.rs asks of the system itself. */
 object Phone {
@@ -23,8 +30,32 @@ object Phone {
         Handler(Looper.getMainLooper()).post {
             when (method) {
                 "notify" -> JSONObject(message).let { notify(context, it.getString("title"), it.getString("body")) }
+                "awake" -> (context as? Activity)?.window?.run {
+                    val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    if (message.isEmpty()) clearFlags(flag) else addFlags(flag)
+                }
+                "save" -> JSONObject(message).let { save(context, File(it.getString("path")), it.getString("name")) }
                 "downloading" -> DownloadService.tell(context, message)
             }
+        }
+    }
+
+    /** Into Pictures/Komado, or the app's own pictures before Android 10. */
+    private fun save(context: Context, from: File, name: String) {
+        try {
+            if (Build.VERSION.SDK_INT < 29) {
+                from.copyTo(File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), name), overwrite = true)
+                return
+            }
+            val about = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Komado")
+            }
+            val resolver = context.contentResolver
+            val target = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, about) ?: return
+            resolver.openOutputStream(target)?.use { out -> from.inputStream().use { it.copyTo(out) } }
+        } catch (error: IOException) {
+            Log.w("komado", "a page was not saved", error)
         }
     }
 

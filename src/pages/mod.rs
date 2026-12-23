@@ -9,3 +9,35 @@ pub mod player;
 pub mod reader;
 pub mod settings;
 pub mod title;
+
+use gpui::{App, Task};
+
+/// Keeps the screen on for as long as the task is held.
+pub fn stay_awake(reason: &str, cx: &App) -> Task<()> {
+    #[cfg(target_os = "android")]
+    {
+        struct Awake;
+        impl Drop for Awake {
+            fn drop(&mut self) {
+                crate::android::stay_awake(false);
+            }
+        }
+        let _ = reason;
+        crate::android::stay_awake(true);
+        let awake = Awake;
+        cx.background_spawn(async move {
+            let _awake = awake;
+            futures::future::pending::<()>().await
+        })
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let asked = cx.prevent_idle_sleep(reason);
+        cx.background_spawn(async move {
+            match asked.await {
+                Ok(_guard) => futures::future::pending::<()>().await,
+                Err(error) => log::warn!("the screen may turn off: {error}"),
+            }
+        })
+    }
+}

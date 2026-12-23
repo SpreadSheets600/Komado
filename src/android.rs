@@ -174,6 +174,18 @@ pub fn notify(title: &str, body: &str) {
     }
 }
 
+/// Keeps the screen on, or lets it turn off again.
+pub fn stay_awake(on: bool) {
+    if let Err(error) = tell(PHONE, "awake", if on { "1" } else { "" }) {
+        log::warn!("the screen may turn off: {error}");
+    }
+}
+
+/// Puts a copy of a picture where the gallery finds it.
+pub fn save_picture(path: &std::path::Path, name: &str) -> Result<()> {
+    tell(PHONE, "save", &json!({ "path": path, "name": name }).to_string())
+}
+
 /// Keeps the app awake for a download, with a notification of what it is. None once all are done.
 pub fn downloading(now: Option<(&str, String)>) {
     let text = now.map(|(title, label)| json!({ "title": title, "body": label }).to_string());

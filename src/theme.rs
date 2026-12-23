@@ -2,6 +2,7 @@
 //! title being shown, so each series tints the whole app.
 
 use gpui::{App, Global, Hsla, Rgba, hsla};
+use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
 pub const SANS: &str = "DM Sans";
@@ -10,6 +11,31 @@ pub const DISPLAY: &str = "Space Grotesk";
 
 /// Seal-stamp vermilion, used until artwork sets another colour.
 pub const VERMILION: Hsla = hsla(0.028, 0.78, 0.58, 1.);
+
+/// Laid over pages in the evening.
+pub const WARMTH: Hsla = hsla(0.08, 1., 0.45, 1.);
+
+/// What is around the pages of a comic.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Backdrop {
+    /// The app's own.
+    #[default]
+    App,
+    Black,
+    Grey,
+    White,
+}
+
+impl Backdrop {
+    pub fn color(self, colors: &Palette) -> Hsla {
+        match self {
+            Self::App => colors.bg,
+            Self::Black => gpui::black(),
+            Self::Grey => hsla(0., 0., 0.22, 1.),
+            Self::White => gpui::white(),
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Palette {

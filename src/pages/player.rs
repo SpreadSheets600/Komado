@@ -6,6 +6,7 @@ use crate::downloads;
 use crate::extensions::from_any;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::mpv::{Mpv, State, Track};
+use crate::pages::stay_awake;
 use crate::theme::palette;
 use crate::ui::*;
 use crate::video::{Stream, Video, clock, is_finished, preferred};
@@ -71,14 +72,6 @@ impl Player {
                 }
             }
         });
-        let awake = cx.prevent_idle_sleep("Playing video");
-        let awake = cx.spawn(async move |_, _| {
-            match awake.await {
-                // Held until the player closes and drops this task.
-                Ok(_guard) => futures::future::pending::<()>().await,
-                Err(error) => log::warn!("the screen may turn off: {error}"),
-            }
-        });
         let closed = cx.on_release(|player, cx| {
             player.save(cx);
             if is_finished(player.state.position, player.state.duration) {
@@ -113,7 +106,7 @@ impl Player {
             open_task: Task::ready(()),
             saved: Instant::now(),
             _updates: updates,
-            _awake: awake,
+            _awake: stay_awake("Playing video", cx),
             _closed: closed,
         };
         if player.mpv.is_some() {

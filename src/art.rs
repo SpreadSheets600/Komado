@@ -37,6 +37,8 @@ pub enum Fit {
     Haze,
     /// A manga page, at its own size.
     Page,
+    /// The same without its empty borders.
+    Trimmed,
 }
 
 #[derive(Clone)]
@@ -125,12 +127,20 @@ impl Asset for Loader {
     }
 }
 
-pub async fn load(core: Core, key: ArtKey) -> Result<Art> {
-    if let Origin::File(path) = key.origin {
-        return blocking::unblock(move || decode(&path, key.fit)).await;
+/// Where an image is on the disk, once it was loaded.
+pub fn file(core: &Core, key: &ArtKey) -> PathBuf {
+    if let Origin::File(path) = &key.origin {
+        return path.to_path_buf();
     }
     let name: String = Sha256::digest(key.id()).iter().take(16).map(|byte| format!("{byte:02x}")).collect();
-    let path = core.art.join(name);
+    core.art.join(name)
+}
+
+pub async fn load(core: Core, key: ArtKey) -> Result<Art> {
+    let path = file(&core, &key);
+    if let Origin::File(_) = key.origin {
+        return blocking::unblock(move || decode(&path, key.fit)).await;
+    }
     if !path.exists() {
         match &key.origin {
             Origin::Url(url) => {
@@ -171,6 +181,7 @@ fn decode(path: &Path, fit: Fit) -> Result<Art> {
         Fit::Wide => smooth(shrink(image, 1920)),
         Fit::Haze => shrink(image, 48).resize_exact(480, 270, FilterType::CatmullRom).fast_blur(14.),
         Fit::Page => shrink(image, 2000),
+        Fit::Trimmed => trim(shrink(image, 2000)),
     };
     let accent = accent(&image);
     Ok(render(image.into_rgba8(), accent))
@@ -182,6 +193,23 @@ fn smooth(image: DynamicImage) -> DynamicImage {
         return image;
     }
     image.resize_exact(image.width() * 2, image.height() * 2, FilterType::CatmullRom).fast_blur(1.2)
+}
+
+/// Cuts borders of one colour off a page. Never more than a third of a side.
+fn trim(image: DynamicImage) -> DynamicImage {
+    let grey = image.to_luma8();
+    let (width, height) = grey.dimensions();
+    let paper = grey.get_pixel(0, 0).0[0];
+    let plain = |x: u32, y: u32| grey.get_pixel(x, y).0[0].abs_diff(paper) < 24;
+    // A few specks are dust from the scanner.
+    let empty_row = |y: u32| (0..width).filter(|x| !plain(*x, y)).count() as u32 <= width / 200;
+    let empty_column = |x: u32| (0..height).filter(|y| !plain(x, *y)).count() as u32 <= height / 200;
+    let count = |size: u32, empty: &dyn Fn(u32) -> bool| (0..size / 3).take_while(|at| empty(*at)).count() as u32;
+    let left = count(width, &empty_column);
+    let right = count(width, &|x| empty_column(width - 1 - x));
+    let top = count(height, &empty_row);
+    let bottom = count(height, &|y| empty_row(height - 1 - y));
+    image.crop_imm(left, top, width - left - right, height - top - bottom)
 }
 
 fn shrink(image: DynamicImage, width: u32) -> DynamicImage {
@@ -327,6 +355,21 @@ mod tests {
         assert!((0.55..0.72).contains(&mostly_blue.h), "{mostly_blue:?}");
         let grey = accent(&picture(|x| [x as u8, x as u8, x as u8, 255]));
         assert_eq!(grey.s, 0.);
+    }
+
+    #[test]
+    fn borders_are_cut_off() {
+        let ink = |x: u32, y: u32| (20..90).contains(&x) && (10..150).contains(&y);
+        let page = |ink: &dyn Fn(u32, u32) -> bool| {
+            RgbaImage::from_fn(100, 160, |x, y| {
+                image::Rgba(if ink(x, y) { [0, 0, 0, 255] } else { [250, 250, 250, 255] })
+            })
+        };
+        let cut = trim(page(&ink).into());
+        assert_eq!((cut.width(), cut.height()), (70, 140));
+        // An empty page keeps its middle.
+        let cut = trim(page(&|_, _| false).into());
+        assert_eq!((cut.width(), cut.height()), (34, 54));
     }
 
     #[test]
