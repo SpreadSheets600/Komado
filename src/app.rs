@@ -275,6 +275,8 @@ impl Root {
             .left_0()
             .top_0()
             .bottom_0()
+            // Pages scroll underneath, and a press here is not for them.
+            .block_mouse_except_scroll()
             .w(px(88.) + safe.left)
             .pl(safe.left)
             .flex()
@@ -311,6 +313,7 @@ impl Root {
             .left_0()
             .right_0()
             .bottom_0()
+            .block_mouse_except_scroll()
             .pt(px(26.))
             .pb(safe.bottom + px(6.))
             .px(px(8.))

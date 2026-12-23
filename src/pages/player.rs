@@ -578,6 +578,7 @@ impl Render for Player {
         let middle = if let Some(error) = self.error.clone() {
             let again = self.mpv.is_some().then(|| {
                 button("again", "Try again", Some("refresh-cw"), Tone::Quiet, cx)
+                    .occlude()
                     .on_click(cx.listener(|player, _, _, cx| player.open(cx)))
             });
             Some(
@@ -624,10 +625,17 @@ impl Render for Player {
             )
             .children(middle)
             .when(controls, |el| {
-                el.child(self.top(window, cx).occlude())
-                    .when(self.playing.is_some(), |el| el.child(self.bottom(window, cx).occlude()))
+                let (top, bottom) = (self.top(window, cx), self.bottom(window, cx));
+                // They hide the player from the pointer, which has to keep them up itself.
+                let stay =
+                    |bar: Div| bar.occlude().on_mouse_move(cx.listener(|player, _, _, cx| player.show_controls(cx)));
+                el.child(stay(top)).when(self.playing.is_some(), |el| el.child(stay(bottom)))
             })
-            .children(skip.map(|button| button.absolute().right(px(30.)).bottom(px(if controls { 132. } else { 40. }))))
+            .children(
+                skip.map(|button| {
+                    button.occlude().absolute().right(px(30.)).bottom(px(if controls { 132. } else { 40. }))
+                }),
+            )
             .when(self.panel && controls, |el| el.child(self.options(window, cx)))
     }
 }
