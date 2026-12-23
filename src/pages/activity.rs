@@ -1,7 +1,7 @@
 use crate::app::{Route, Tab, go, refresh};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
-use crate::model::{Kind, Progress, Work};
+use crate::model::{Progress, Work};
 use crate::overlay::{Item, menu};
 use crate::pages::library::work_menu;
 use crate::store::{Found, now};

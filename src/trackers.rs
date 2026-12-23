@@ -796,7 +796,7 @@ fn kitsu_entry(account: &Account, anime: bool, id: &str) -> String {
 }
 
 /// Someone's entry there, and how many episodes or chapters the title has.
-fn shikimori_entry(core: &Core, account: &Account, anime: bool, id: &str) -> Result<(Value, Value)> {
+fn shikimori_entry(core: &Core, account: &Account, kind: Kind, id: &str) -> Result<(Value, Value)> {
     let service = Service::Shikimori;
     let word = shikimori_word(kind);
     let (kind, field) = if kind == Kind::Anime { ("Anime", "episodes") } else { ("Manga", "chapters") };
