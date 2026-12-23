@@ -691,7 +691,6 @@ impl Root {
         let toggle = icon_button("fold", "panel-left", label, cx)
             .size(px(38.))
             .flex_none()
-            .occlude()
             .on_click(cx.listener(|root, _, _, cx| root.fold(cx)));
         // The mark behind the place one is on slides to the next.
         let groups: [&[Place]; 3] = [&TABS, &KEEPING, &RUNNING];
@@ -732,16 +731,8 @@ impl Root {
                     })
             }),
         );
-        let name = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .h(px(62.))
-            // Over the icons of the places below.
-            .pl(px(5.))
-            .child(toggle)
-            .child(icon("komado", 24., colors.accent).ml(px(9.)))
-            .child(
+        let name =
+            div().flex().flex_1().items_center().h_full().child(icon("komado", 24., colors.accent).ml(px(9.))).child(
                 div()
                     .flex_1()
                     .pl(px(12.))
@@ -753,6 +744,17 @@ impl Root {
                     .child("Komado"),
             );
         let name = if has_titlebar(window) { handle(name) } else { name };
+        // The button is beside what moves the window, not in it. Were it to block the pointer instead, the
+        // sidebar would think the pointer has left it, and go.
+        let name = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(px(62.))
+            // Over the icons of the places below.
+            .pl(px(5.))
+            .child(toggle)
+            .child(name);
         div()
             .id("sidebar")
             .flex_none()
@@ -795,11 +797,13 @@ impl Root {
             .top_0()
             .left_0()
             .h_full()
-            .w(if out { SIDEBAR + px(28.) } else { px(12.) })
+            .w(if out { SIDEBAR + px(28.) } else { px(20.) })
             .child(grip)
             // Not the sidebar itself: the pointer would leave the edge for it.
             .occlude()
             .children(sidebar)
+            // A finger has no way to be over it.
+            .when(self.peek == Peek::Away, |el| el.on_click(cx.listener(|root, _, _, cx| root.fold(cx))))
             .on_hover(cx.listener(|root, over, _, cx| root.peek(*over, cx)))
     }
 
