@@ -16,7 +16,8 @@ gh run download -n screenshots    # what the UI looks like
 Only `rustfmt` runs locally (`rustfmt --check src/main.rs src/lib.rs`): it formats, it does not build.
 
 CI builds every platform, runs the tests, and opens the real app under a virtual display to take the
-`screenshots` artifact. Look at those images after any UI change.
+`screenshots` artifact, then does the same on an Android emulator for `android-screenshots`. Look at
+those images after any UI change.
 
 ## Layout
 

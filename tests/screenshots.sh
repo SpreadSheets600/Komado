@@ -35,10 +35,13 @@ shoot() { # name size screen seconds [what the pointer does]
 failed=0
 manga=$(cat "$KOMADO_TEST_EXTENSIONS/Chapter.key")
 anime=$(cat "$KOMADO_TEST_EXTENSIONS/Episode.key")
-for view in "desktop 1440x900" "phone 390x844"; do
-    read -r kind size <<<"$view"
+for view in "desktop 1440x900 196 300" "phone 390x844 80 250"; do
+    read -r kind size card <<<"$view"
     shoot "$kind-home" "$size" home 14
     shoot "$kind-browse" "$size" browse 9
+    shoot "$kind-shelves" "$size" home 12 "mousemove 200 500 click --repeat 12 --delay 60 5 sleep 4"
+    shoot "$kind-search" "$size" browse 8 "mousemove 200 69 click 1 type frieren sleep 5"
+    shoot "$kind-entries" "$size" library 6 "mousemove $card click 1 sleep 5"
     shoot "$kind-title" "$size" title:154587 12
     shoot "$kind-library" "$size" library 6
     shoot "$kind-extensions" "$size" extensions 5

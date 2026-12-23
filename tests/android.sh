@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# Runs the APK on the connected emulator against tests/site, and saves what it looks like.
+#   tests/android.sh <apk> <data folder the end-to-end test left> <folder for the pictures>
+set -euo pipefail
+apk=$1
+data=$2
+out=$3
+app=io.github.spreadsheets600.komado
+files=/data/user/0/$app/files
+mkdir -p "$out"
+
+adb root
+adb wait-for-device
+adb shell setenforce 0
+echo "127.0.0.1 localhost fixture.test" >hosts
+adb push hosts /data/local/tmp/hosts
+adb shell mount -o bind /data/local/tmp/hosts /system/etc/hosts
+# The extensions ask for port 80 here, and saved covers for the desktop test's port.
+adb reverse tcp:80 tcp:8799
+adb reverse tcp:8799 tcp:8799
+
+adb install "$apk"
+python3 - "$data/komado.db" "$files" <<'PY'
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+db = sqlite3.connect(sys.argv[1])
+for pkg, body in db.execute("SELECT pkg, body FROM extensions").fetchall():
+    extension = json.loads(body)
+    extension["path"] = f"{sys.argv[2]}/extensions/{Path(extension['path']).name}"
+    db.execute("UPDATE extensions SET body = ? WHERE pkg = ?", (json.dumps(extension), pkg))
+db.commit()
+db.execute("PRAGMA journal_mode = DELETE")
+PY
+owner=$(adb shell stat -c %U "/data/user/0/$app" | tr -d '\r')
+adb shell mkdir -p "$files"
+adb push "$data/komado.db" "$data/extensions" "$files/"
+adb shell chown -R "$owner:$owner" "$files"
+
+density=$(adb shell wm density | grep -oE '[0-9]+' | tail -1)
+px() { echo $(($1 * density / 160)); }
+tap() { adb shell input tap "$(px "$1")" "$(px "$2")"; }
+failed=0
+shoot() { # name seconds
+    sleep "$2"
+    adb exec-out screencap -p >"$out/$1.png"
+    if [ -z "$(adb shell pidof "$app")" ]; then
+        echo "::error::Komado closed on its own before $1"
+        failed=1
+    fi
+}
+launch() {
+    adb shell am force-stop "$app"
+    adb shell am start -W -n "$app/dev.gpui.mobile.GpuiActivity"
+    sleep 20
+}
+
+adb logcat -c
+launch
+shoot home 5
+adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
+shoot continue 4
+tap 100 510
+shoot player 20
+launch
+adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
+sleep 3
+tap 360 510
+shoot reader 15
+launch
+tap 206 840
+shoot library 5
+tap 80 290
+shoot entries 8
+adb logcat -d >"$out/logcat.txt"
+grep -E " (komado|AndroidRuntime|DEBUG|RustStdoutStderr) *:| [EF] " "$out/logcat.txt" | grep -iE "komado|FATAL|panic|scancore" | tail -60 || true
+exit $failed
