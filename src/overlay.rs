@@ -243,7 +243,7 @@ impl Overlay {
                     .text_color(colors.muted)
                     .child(menu.title.clone()),
             )
-            .child(div().id("items").flex().flex_col().overflow_y_scroll().children(items))
+            .child(div().id("items").flex().flex_col().overflow_y_scroll().restrict_scroll_to_axis().children(items))
     }
 
     fn form(&self, form: &Form, cx: &mut Context<Self>) -> Div {

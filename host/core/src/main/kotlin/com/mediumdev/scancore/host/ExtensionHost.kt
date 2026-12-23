@@ -403,6 +403,9 @@ class ExtensionHost(
                     Codec.pages(source.getPageList(chapter))
                 }
             }
+            "text" ->
+                (source as? TextSource ?: throw HostError("${source.name} has no text.", 501))
+                    .text(chapter(source, params.string("url"), params.optString("name")))
             "imageUrl" -> {
                 val http = source as? HttpSource ?: throw HostError("${source.name} has no image addresses.", 501)
                 JsonPrimitive(http.getImageUrl(Codec.page(params["page"]?.jsonObject ?: JsonObject(emptyMap()))))

@@ -437,9 +437,7 @@ impl Browse {
             std::iter::once((None, "All")).chain(Kind::ALL.map(|kind| (Some(kind), kind.shelf()))).collect();
         let kinds =
             segmented("kind", &kinds, self.kind, cx, cx.listener(|browse, kind, _, cx| browse.show_kind(*kind, cx)));
-        let row = |id: &'static str| {
-            div().id(id).flex().w_full().gap(px(8.)).overflow_x_scroll().restrict_scroll_to_axis().pr(right)
-        };
+        let row = |id: &'static str| div().id(id).flex().w_full().gap(px(8.)).map(sideways).pr(right);
         let from_anilist = chip("anilist", "AniList", self.source.is_none() && !self.everywhere, cx)
             .on_click(cx.listener(|browse, _, _, cx| browse.show_source(None, cx)));
         let everywhere = (count > 0).then(|| {

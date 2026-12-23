@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
 pub const SANS: &str = "Bricolage Grotesque";
+/// The text of novels.
+pub const READING: &str = "Literata";
 /// Titles, headings and numerals, in the letters of old games. Low for its size: use it a third larger.
 pub const DISPLAY: &str = "Jersey 20";
 
@@ -46,6 +48,29 @@ impl Backdrop {
             Self::Black => gpui::black(),
             Self::Grey => hsla(0., 0., 0.22, 1.),
             Self::White => gpui::white(),
+        }
+    }
+}
+
+/// What a novel is printed on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Paper {
+    /// The app's own.
+    #[default]
+    App,
+    Black,
+    Sepia,
+    White,
+}
+
+impl Paper {
+    /// The paper and the ink.
+    pub fn colors(self, colors: &Palette) -> (Hsla, Hsla) {
+        match self {
+            Self::App => (colors.bg, colors.text.opacity(0.88)),
+            Self::Black => (gpui::black(), hsla(0., 0., 0.7, 1.)),
+            Self::Sepia => (hsla(0.11, 0.42, 0.87, 1.), hsla(0.07, 0.35, 0.18, 1.)),
+            Self::White => (hsla(0.12, 0.2, 0.97, 1.), hsla(0., 0., 0.13, 1.)),
         }
     }
 }
@@ -103,7 +128,7 @@ impl Palette {
 
     /// What is behind pages, from the faintest. Text is read on all of it.
     pub fn waves(&self) -> [Hsla; 3] {
-        let mut most = 0.3;
+        let mut most = 0.18;
         while contrast(self.muted, self.over(most)) < 4.5 && most > 0.02 {
             most -= 0.01;
         }

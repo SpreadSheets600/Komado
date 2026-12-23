@@ -434,6 +434,7 @@ fn keys(cx: &App) -> Div {
     let colors = palette(cx);
     let search = if cfg!(target_os = "macos") { "⌘F or /" } else { "Ctrl F or /" };
     let sidebar = if cfg!(target_os = "macos") { "⌘B" } else { "Ctrl B" };
+    let surprise = if cfg!(target_os = "macos") { "⌘R" } else { "Ctrl R" };
     let places: [(&str, &[(&str, &str)]); 3] = [
         (
             "Everywhere",
@@ -442,6 +443,7 @@ fn keys(cx: &App) -> Div {
                 ("Tab", "Next control"),
                 ("Esc", "Back"),
                 (sidebar, "Show or hide the sidebar"),
+                (surprise, "A title at random"),
                 ("?", "This list"),
                 ("Right click", "More about a title"),
             ],
@@ -579,7 +581,13 @@ fn looks(cx: &App) -> Vec<Group> {
                     "look.start",
                     "Open on",
                     "The page Komado starts with.",
-                    &[("", "Home"), ("manga", "Manga"), ("anime", "Anime"), ("library", "Library")],
+                    &[
+                        ("", "Home"),
+                        ("manga", "Manga"),
+                        ("novels", "Novels"),
+                        ("anime", "Anime"),
+                        ("library", "Library"),
+                    ],
                     "",
                     cx,
                 ),
@@ -975,6 +983,7 @@ impl Render for Settings {
                 .id("settings")
                 .size_full()
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .track_scroll(&self.scroll)
                 .pb(safe_bottom(window))
                 .child(page_title("Settings", None::<&str>, None, window, cx).px(left))
@@ -985,8 +994,7 @@ impl Render for Settings {
                         .flex()
                         .gap(px(8.))
                         .py(px(16.))
-                        .overflow_x_scroll()
-                        .restrict_scroll_to_axis()
+                        .map(sideways)
                         .child(div().flex_none().w(left - px(8.)))
                         .children(parts)
                         .child(div().flex_none().w(right - px(8.))),
@@ -1005,6 +1013,7 @@ impl Render for Settings {
                 .min_w_0()
                 .h_full()
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .track_scroll(&self.scroll)
                 .pl(px(36.))
                 .pr(right)

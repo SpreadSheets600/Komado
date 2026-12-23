@@ -5,16 +5,17 @@ use serde::{Deserialize, Serialize};
 pub enum Kind {
     Anime,
     Manga,
+    Novel,
 }
 
 impl Kind {
     /// In the order they are offered.
-    pub const ALL: [Self; 2] = [Self::Manga, Self::Anime];
+    pub const ALL: [Self; 3] = [Self::Manga, Self::Novel, Self::Anime];
 
     pub fn unit(self) -> &'static str {
         match self {
             Kind::Anime => "Episode",
-            Kind::Manga => "Chapter",
+            Kind::Manga | Kind::Novel => "Chapter",
         }
     }
 
@@ -23,13 +24,14 @@ impl Kind {
         match self {
             Kind::Anime => "Anime",
             Kind::Manga => "Manga",
+            Kind::Novel => "Novels",
         }
     }
 
     pub fn verb(self) -> &'static str {
         match self {
             Kind::Anime => "Watch",
-            Kind::Manga => "Read",
+            Kind::Manga | Kind::Novel => "Read",
         }
     }
 
@@ -37,6 +39,7 @@ impl Kind {
         match self {
             Kind::Anime => "play",
             Kind::Manga => "book-open",
+            Kind::Novel => "file-text",
         }
     }
 }
@@ -223,10 +226,41 @@ impl Progress {
         match kind {
             Kind::Anime => format!("{} min left", ((self.total - self.position) / 60.).ceil().max(1.)),
             // Backups of other apps do not say how many pages there are.
-            _ if self.total == 0. => format!("page {}", self.position),
+            Kind::Manga if self.total == 0. => format!("page {}", self.position),
             Kind::Manga => format!("page {} of {}", self.position, self.total),
+            Kind::Novel => format!("{:.0}%", self.fraction() * 100.),
         }
     }
+}
+
+/// A piece of a novel's chapter.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Block {
+    pub kind: BlockKind,
+    #[serde(default)]
+    pub runs: Vec<Run>,
+    /// Where a picture is, or the name of its file in a download.
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BlockKind {
+    Text,
+    Heading,
+    Quote,
+    Break,
+    Image,
+}
+
+/// Words in one style.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Run {
+    pub text: String,
+    #[serde(default)]
+    pub bold: bool,
+    #[serde(default)]
+    pub italic: bool,
 }
 
 /// Indices from the first entry to the last, whatever order the source lists them in.

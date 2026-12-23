@@ -589,6 +589,7 @@ pub fn popover(id: &'static str, window: &Window, cx: &App) -> Stateful<Div> {
             }
         })
         .overflow_y_scroll()
+        .restrict_scroll_to_axis()
         .occlude()
         .p(px(20.))
         .rounded(PANEL)
@@ -748,6 +749,16 @@ pub fn card_width(window: &Window, cx: &App) -> Pixels {
     cx.global::<Theme>().covers * if compact(window) { px(118.) } else { px(168.) }
 }
 
+/// Makes a row scroll sideways. The page it is on stays where it is meanwhile.
+pub fn sideways(row: Stateful<Div>) -> Stateful<Div> {
+    row.overflow_x_scroll().restrict_scroll_to_axis().on_scroll(|event, _, cx| {
+        let by = event.delta.pixel_delta(px(20.));
+        if by.x.abs() > by.y.abs() {
+            cx.stop_propagation();
+        }
+    })
+}
+
 /// A row that scrolls sideways, to the edges of the page. `more` leads to the rest of it.
 pub fn shelf(
     id: impl Into<SharedString>,
@@ -800,8 +811,7 @@ pub fn shelf(
                 .w_full()
                 .gap(gap)
                 .py(px(12.))
-                .overflow_x_scroll()
-                .restrict_scroll_to_axis()
+                .map(sideways)
                 .track_scroll(handle)
                 .child(div().flex_none().w(left - gap))
                 .children(items.into_iter().enumerate().map(|(ix, item)| rise(item, ("rise", ix), ix)))

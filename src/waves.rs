@@ -1,5 +1,5 @@
 //! What is behind every page: slow waves in a few shades of the accent, in squares. The pointer leaves
-//! a dent in them, and a press a ring.
+//! a dent in them.
 //!
 //! They are drawn away from the window's thread, into one picture as large as the page, and only while
 //! someone is there to see them move.
@@ -19,14 +19,13 @@ use std::{
 const CELL: f32 = 3.;
 const DOTS: usize = 2;
 const SHADES: usize = 3;
-/// Between two pictures: an old game's pace while they only drift, and more under a hand.
-const DRIFT: Duration = Duration::from_millis(140);
+/// Between two pictures: few while they only drift, and more under a hand.
+const DRIFT: Duration = Duration::from_millis(200);
 const QUICK: Duration = Duration::from_millis(45);
 /// Without a hand on anything for this long, nothing moves any more.
 const REST: Duration = Duration::from_secs(30);
-/// How long the dent of the pointer and a ring last.
+/// How long the dent of the pointer lasts.
 const DENT: f32 = 0.9;
-const RING: f32 = 1.1;
 /// How far the pointer's dent goes.
 const REACH: f32 = 190.;
 /// The first pictures are made of large squares.
@@ -73,7 +72,6 @@ pub struct Waves {
     /// Where the pointer was last seen. Its events come again whenever something is drawn.
     pointer: Option<Point<Pixels>>,
     trail: Vec<(Point<Pixels>, Instant)>,
-    rings: Vec<(Point<Pixels>, Instant)>,
     /// Something is to be drawn even at rest.
     stale: bool,
     going: bool,
@@ -96,7 +94,6 @@ impl Waves {
             active: true,
             pointer: None,
             trail: Vec::new(),
-            rings: Vec::new(),
             stale: true,
             going: false,
         }
@@ -172,10 +169,9 @@ impl Waves {
         let now = Instant::now();
         let since = |at: Instant| (now - at).as_secs_f32();
         self.trail.retain(|(_, at)| since(*at) < DENT);
-        self.rings.retain(|(_, at)| since(*at) < RING);
         let moving = self.look.is_some_and(|look| look.motion == Motion::Moving) && awake();
         let coming = 1. - since(*self.began.get_or_insert(now)) / COMING;
-        let quick = !self.trail.is_empty() || !self.rings.is_empty() || coming > 0. || since(self.changed) < 0.6;
+        let quick = !self.trail.is_empty() || coming > 0. || since(self.changed) < 0.6;
         let look = self.look.filter(|_| self.stale || moving);
         let (Some(look), true) = (look, self.room.width > px(0.) && self.room.height > px(0.)) else {
             self.going = false;
@@ -200,7 +196,6 @@ impl Waves {
             grain: 1 << grain.ceil() as u32,
             shades: look.colors.waves().map(bytes),
             dents: self.trail.iter().map(|(at, from)| (place(*at), 1. - since(*from) / DENT)).collect(),
-            rings: self.rings.iter().map(|(at, from)| (place(*at), since(*from) / RING)).collect(),
         };
         Some((if quick { QUICK } else { DRIFT }, sketch))
     }
@@ -215,13 +210,6 @@ impl Waves {
             if self.trail.len() > 16 {
                 self.trail.remove(0);
             }
-        }
-        self.touch(cx);
-    }
-
-    fn pressed(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.look.is_some_and(|look| look.motion == Motion::Moving) {
-            self.rings.push((at, Instant::now()));
         }
         self.touch(cx);
     }
@@ -250,9 +238,9 @@ impl Render for Waves {
                     }
                 });
                 let seen = waves.clone();
-                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
-                        seen.update(cx, |waves, cx| waves.pressed(event.position - bounds.origin, cx));
+                        seen.update(cx, |waves, cx| waves.touch(cx));
                     }
                 });
                 window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
@@ -285,8 +273,6 @@ struct Sketch {
     shades: [[u8; 4]; SHADES],
     /// Where they are, and how deep they still are, from 1 to 0.
     dents: Vec<((f32, f32), f32)>,
-    /// Where they started, and how old they are, from 0 to 1.
-    rings: Vec<((f32, f32), f32)>,
 }
 
 /// Which of two shades a square between them gets, by its place: the thresholds of ordered dithering.
@@ -357,11 +343,7 @@ impl Sketch {
             for column in 0..self.columns {
                 let (left, part) = (above + column / APART, (column % APART) as f32 / APART as f32);
                 let between = |left: usize| places[left] + (places[left + 1] - places[left]) * part;
-                let mut height = between(left) * (1. - down) + between(left + across) * down;
-                for ((x, y), age) in &self.rings {
-                    let far = (column as f32 - x).hypot(row as f32 - y) - age * 700. / self.cell;
-                    height += (1. - far.abs() * self.cell / 30.).max(0.) * (1. - age) * 0.7;
-                }
+                let height = between(left) * (1. - down) + between(left + across) * down;
                 let order = ORDER[row % 8][column % 8];
                 shades.push(((height * SHADES as f32 + order).max(0.) as usize).min(SHADES));
             }
@@ -371,7 +353,7 @@ impl Sketch {
 
     /// How high the waves are at a place, mostly from 0 to 1.
     fn height(&self, x: f32, y: f32) -> f32 {
-        let t = self.time * 0.05;
+        let t = self.time * 0.02;
         let (across, down) = (x / self.wide, y / self.wide);
         let push = folds(across - t, down - t * 0.6);
         let dents = self.dents.iter().map(|((from_x, from_y), depth)| {
@@ -426,7 +408,6 @@ mod tests {
             grain: 1,
             shades: [[1; 4]; SHADES],
             dents: Vec::new(),
-            rings: Vec::new(),
         }
     }
 
@@ -448,11 +429,10 @@ mod tests {
         }
         assert!(share(&shades, 0) > 0.2 && share(&shades, 0) < 0.8);
 
-        // The pointer takes away from them, and a ring adds to them.
+        // The pointer takes away from them.
         let lit = |sketch: Sketch| sketch.shades().iter().sum::<usize>();
         let calm = lit(sketch());
         assert!(lit(Sketch { dents: vec![((150., 100.), 1.)], ..sketch() }) < calm);
-        assert!(lit(Sketch { rings: vec![((150., 100.), 0.2)], ..sketch() }) > calm);
     }
 
     #[test]

@@ -922,6 +922,7 @@ impl Player {
             .max_w(relative(0.92))
             .max_h(relative(0.66))
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .occlude()
             .p(px(20.))
             .rounded(PANEL)

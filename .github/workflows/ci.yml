@@ -155,6 +155,9 @@ jobs:
           [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
           $picture.Save("$pwd/windows.png")
           Get-Content komado.log
+          # Without a hand on it, it has given back what it can by then.
+          Start-Sleep 15
+          Get-Process komado, java -ErrorAction SilentlyContinue | Format-Table Name, @{ n = 'Working set MB'; e = { [int]($_.WorkingSet64 / 1MB) } }, @{ n = 'Private MB'; e = { [int]($_.PrivateMemorySize64 / 1MB) } } | Out-Host
           $app.Refresh()
           if ($app.HasExited) { throw "Komado closed on its own: $($app.ExitCode)" }
           if ($app.MainWindowHandle -eq 0) { throw "Komado has no window." }

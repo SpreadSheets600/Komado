@@ -9,12 +9,14 @@ pub mod health;
 pub mod home;
 pub mod keeping;
 pub mod library;
+pub mod novel;
 #[cfg(not(target_os = "android"))]
 pub mod player;
 pub mod reader;
 pub mod settings;
 pub mod source;
 pub mod subtitles;
+pub mod surprise;
 pub mod title;
 pub mod tracking;
 pub mod welcome;

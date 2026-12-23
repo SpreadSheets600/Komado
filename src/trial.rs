@@ -5,7 +5,7 @@ use crate::core::Core;
 use crate::downloads;
 use crate::extensions::{Installed, Item, Items, Source, about, entries, similarity};
 use crate::model::{Entry, Kind, Work};
-use crate::pages::reader::fetch_pages;
+use crate::pages::{novel::fetch_text, reader::fetch_pages};
 use crate::video::{Stream, preferred};
 use anyhow::{Context as _, Result, ensure};
 use serde_json::json;
@@ -18,6 +18,7 @@ pub fn steps(kind: Kind) -> [&'static str; 4] {
     match kind {
         Kind::Anime => ["Search", "Details", "Episodes", "Video"],
         Kind::Manga => ["Search", "Details", "Chapters", "Pages"],
+        Kind::Novel => ["Search", "Details", "Chapters", "Text"],
     }
 }
 
@@ -46,6 +47,7 @@ pub async fn run(core: &Core, extension: &Installed, source: &Source, wanted: &W
     told(match work.kind {
         Kind::Anime => video(core, &work, &first).await,
         Kind::Manga => pages(core, &work, &first).await,
+        Kind::Novel => text(core, &work, &first).await,
     });
 }
 
@@ -110,6 +112,12 @@ async fn pages(core: &Core, work: &Work, entry: &Entry) -> Result<String> {
     let first = ArtKey { origin: pages[0].clone(), fit: Fit::Page };
     let page = load(core.clone(), first).await.context("The first page did not load")?;
     Ok(format!("{} pages, the first is {} × {}", pages.len(), page.width, page.height))
+}
+
+async fn text(core: &Core, work: &Work, entry: &Entry) -> Result<String> {
+    let blocks = fetch_text(core, work, entry).await?;
+    let words: usize = blocks.iter().flat_map(|block| &block.runs).map(|run| run.text.split_whitespace().count()).sum();
+    Ok(format!("{words} words in {} paragraphs", blocks.len()))
 }
 
 /// Like the player, it takes the next video when one does not answer.

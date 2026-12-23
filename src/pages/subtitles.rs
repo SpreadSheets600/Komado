@@ -304,6 +304,7 @@ impl Render for Look {
             .p(px(20.))
             .min_h_0()
             .overflow_y_scroll()
+            .restrict_scroll_to_axis()
             .track_scroll(&self.scroll)
             .child(part("Font", cx).child(self.fonts(&style.font, cx)))
             .child(pair().child(half(size)).child(half(height)))

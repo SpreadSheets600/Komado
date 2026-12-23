@@ -59,6 +59,9 @@ pub const LISTINGS: &[Listing] = &[
     listing("ongoing", "Popular ongoing", Kind::Manga, "sort: POPULARITY_DESC, format_not: NOVEL, status: RELEASING"),
     listing("manhwa", "Trending manhwa", Kind::Manga, "sort: TRENDING_DESC, format_not: NOVEL, countryOfOrigin: KR"),
     listing("best-manga", "Best-rated manga", Kind::Manga, "sort: SCORE_DESC, format_not: NOVEL"),
+    listing("novels", "Trending novels", Kind::Novel, "sort: TRENDING_DESC, format: NOVEL"),
+    listing("ongoing-novels", "Ongoing novels", Kind::Novel, "sort: POPULARITY_DESC, format: NOVEL, status: RELEASING"),
+    listing("best-novels", "Best-rated novels", Kind::Novel, "sort: SCORE_DESC, format: NOVEL"),
 ];
 
 pub fn listings(kind: impl Into<Option<Kind>>) -> impl Iterator<Item = &'static Listing> {
@@ -66,6 +69,7 @@ pub fn listings(kind: impl Into<Option<Kind>>) -> impl Iterator<Item = &'static 
     LISTINGS.iter().filter(move |listing| kind.is_none_or(|kind| listing.kind == kind))
 }
 
+/// AniList has novels among the manga, as a format.
 pub fn media_type(kind: Kind) -> &'static str {
     if kind == Kind::Anime { "ANIME" } else { "MANGA" }
 }
@@ -203,11 +207,8 @@ fn nullable<'de, D: Deserializer<'de>, T: Default + Deserialize<'de>>(from: D) -
 }
 
 impl Media {
-    /// None for novels, which AniList has among the manga.
-    fn work(&self) -> Option<Work> {
-        if self.format.as_deref() == Some("NOVEL") {
-            return None;
-        }
+    fn work(&self) -> Work {
+        let kind = if self.format.as_deref() == Some("NOVEL") { Kind::Novel } else { self.kind };
         let names = &self.title;
         let title = names.english.as_ref().or(names.romaji.as_ref()).or(names.native.as_ref());
         let title = title.cloned().unwrap_or_else(|| format!("#{}", self.id));
@@ -215,9 +216,9 @@ impl Media {
         aliases.retain(|name| *name != title && name.is_ascii());
 
         let year = self.season_year.or_else(|| self.start_date.as_ref()?.year);
-        let length = match self.kind {
+        let length = match kind {
             Kind::Anime => self.episodes.filter(|n| *n > 1).map(|n| format!("{n} episodes")),
-            Kind::Manga => self.chapters.filter(|n| *n > 1).map(|n| format!("{n} chapters")),
+            Kind::Manga | Kind::Novel => self.chapters.filter(|n| *n > 1).map(|n| format!("{n} chapters")),
         };
         let status = match self.status.as_deref() {
             Some("RELEASING") => Some("Ongoing"),
@@ -226,14 +227,14 @@ impl Media {
             Some("CANCELLED") => Some("Cancelled"),
             _ => None,
         };
-        let credit = match self.kind {
+        let credit = match kind {
             Kind::Anime => self.studios.as_ref().and_then(|studios| Some(studios.nodes.first()?.name.clone())),
-            Kind::Manga => self.staff.as_ref().and_then(|staff| staff.nodes.first()?.name.full.clone()),
+            Kind::Manga | Kind::Novel => self.staff.as_ref().and_then(|staff| staff.nodes.first()?.name.full.clone()),
         };
         let cover = self.cover_image.as_ref();
-        Some(Work {
+        Work {
             key: format!("al:{}", self.id),
-            kind: self.kind,
+            kind,
             title,
             aliases,
             native: names.native.clone(),
@@ -256,7 +257,7 @@ impl Media {
             anilist: Some(self.id),
             link: None,
             origin: None,
-        })
+        }
     }
 }
 
@@ -270,6 +271,7 @@ fn format_name(format: &str, country: Option<&str>) -> String {
         "SPECIAL" => "Special".into(),
         "MUSIC" => "Music".into(),
         "MANGA" => "Manga".into(),
+        "NOVEL" => "Novel".into(),
         other => other.to_owned(),
     }
 }
@@ -446,14 +448,14 @@ fn query(core: &Core, cost: u32, query: &str, variables: Value) -> Result<Value>
 
 pub fn works(value: &Value) -> Vec<Work> {
     let rows = value.as_array().into_iter().flatten();
-    rows.filter_map(|row| Media::deserialize(row).ok()?.work()).collect()
+    rows.filter_map(|row| Some(Media::deserialize(row).ok()?.work())).collect()
 }
 
 fn airings(rows: &Value) -> Vec<Airing> {
     let rows = rows.as_array().into_iter().flatten().filter(|row| row["media"]["isAdult"] != true);
     let airing = |row: &Value| {
         Some(Airing {
-            work: Media::deserialize(&row["media"]).ok()?.work()?,
+            work: Media::deserialize(&row["media"]).ok()?.work(),
             episode: row["episode"].as_i64()?,
             at: row["airingAt"].as_i64()?,
         })
@@ -545,12 +547,73 @@ pub fn browse(core: &Core, listing: &Listing, page: usize) -> Result<(Vec<Work>,
     results(core, "$page: Int", &listing.filter(), json!({ "page": page }))
 }
 
+/// What one may want a title at random to be. AniList's own names.
+pub const GENRES: [&str; 13] = [
+    "Action",
+    "Adventure",
+    "Comedy",
+    "Drama",
+    "Fantasy",
+    "Horror",
+    "Mystery",
+    "Psychological",
+    "Romance",
+    "Sci-Fi",
+    "Slice of Life",
+    "Sports",
+    "Thriller",
+];
+
+/// A number below `below`, any of them.
+pub fn roll(below: usize) -> usize {
+    let mut bytes = [0; 8];
+    getrandom::fill(&mut bytes).expect("the system has random numbers");
+    (u64::from_le_bytes(bytes) % below as u64) as usize
+}
+
+/// Well-liked titles in no order, out of all there are, without those in the library.
+pub fn lucky(core: &Core, kind: Kind, genre: Option<&'static str>) -> Result<Vec<Work>> {
+    let format = match kind {
+        Kind::Anime => "format_not: MUSIC",
+        Kind::Manga => "format_not: NOVEL",
+        Kind::Novel => "format: NOVEL",
+    };
+    let genre_is = genre.map(|genre| format!(", genre: \"{genre}\"")).unwrap_or_default();
+    let filter =
+        format!("type: {}, {format}{genre_is}, sort: POPULARITY_DESC, averageScore_greater: 64", media_type(kind));
+    // How many pages there are, AniList does not say truly.
+    let mut last = match (kind, genre) {
+        (Kind::Novel, None) => 10,
+        (Kind::Novel, _) => 4,
+        (_, None) => 50,
+        (_, _) => 10,
+    };
+    loop {
+        let page = 1 + roll(last);
+        let (mut found, _) = results(core, "$page: Int", &filter, json!({ "page": page }))?;
+        found.retain(|work| !core.store.in_library(&work.key).unwrap_or_default());
+        if !found.is_empty() {
+            shuffle(&mut found);
+            return Ok(found);
+        }
+        ensure!(page > 1, "AniList has nothing like that. Try another genre.");
+        last = page / 2;
+    }
+}
+
+fn shuffle<T>(all: &mut [T]) {
+    for end in (1..all.len()).rev() {
+        all.swap(end, roll(end + 1));
+    }
+}
+
 /// A page of results, and whether there are more.
 pub fn search(core: &Core, kind: Option<Kind>, text: &str, page: usize) -> Result<(Vec<Work>, bool)> {
     let only = match kind {
         None => "",
         Some(Kind::Anime) => "type: ANIME, ",
         Some(Kind::Manga) => "type: MANGA, format_not: NOVEL, ",
+        Some(Kind::Novel) => "type: MANGA, format: NOVEL, ",
     };
     let filter = format!("{only}search: $search, sort: SEARCH_MATCH");
     results(core, "$page: Int, $search: String", &filter, json!({ "page": page, "search": text }))
@@ -605,7 +668,7 @@ pub fn details(core: &Core, id: i64) -> Result<Details> {
         Some((who.name.full.clone()?, role.to_owned(), who.image.as_ref()?.large.clone()))
     });
     Ok(Details {
-        work: media.work(),
+        work: Some(media.work()),
         stills: stills.collect(),
         cast: cast.collect(),
         next: media.next_airing_episode.as_ref().map(|next| (next.episode, next.airing_at)),
@@ -614,9 +677,9 @@ pub fn details(core: &Core, id: i64) -> Result<Details> {
             .iter()
             .flat_map(|r| &r.nodes)
             .filter(|m| !matches!(m.format.as_deref(), Some("MUSIC")))
-            .filter_map(Media::work)
+            .map(Media::work)
             .collect(),
-        similar: similar.filter_map(|r| r.media_recommendation.as_ref()?.work()).collect(),
+        similar: similar.filter_map(|r| Some(r.media_recommendation.as_ref()?.work())).collect(),
     })
 }
 
@@ -650,7 +713,7 @@ pub fn by_mal_ids(core: &Core, kind: Kind, ids: &[i64]) -> Result<Vec<(i64, Work
             json!({ "ids": some, "type": media_type(kind) }),
         )?;
         let rows = data["Page"]["media"].as_array().into_iter().flatten();
-        out.extend(rows.filter_map(|row| Some((row["idMal"].as_i64()?, Media::deserialize(row).ok()?.work()?))));
+        out.extend(rows.filter_map(|row| Some((row["idMal"].as_i64()?, Media::deserialize(row).ok()?.work()))));
     }
     Ok(out)
 }
@@ -678,6 +741,19 @@ mod tests {
     }
 
     #[test]
+    fn everything_has_its_turn() {
+        let mut first = std::collections::HashSet::new();
+        for _ in 0..400 {
+            let mut all = [1, 2, 3, 4];
+            shuffle(&mut all);
+            first.insert(all[0]);
+            all.sort();
+            assert_eq!(all, [1, 2, 3, 4]);
+        }
+        assert_eq!(first.len(), 4);
+    }
+
+    #[test]
     fn seasons() {
         assert_eq!(season(1_798_000_000), ("FALL", 2026)); // 22 December 2026
         assert_eq!(season(1_798_761_600), ("WINTER", 2027)); // 1 January 2027
@@ -695,10 +771,10 @@ mod tests {
     #[test]
     fn sparse_media_still_makes_a_card() {
         let row = json!({ "id": 5, "type": "MANGA", "title": { "romaji": "Yotsuba to!" }, "genres": null });
-        let work = Media::deserialize(&row).unwrap().work().unwrap();
+        let work = Media::deserialize(&row).unwrap().work();
         assert_eq!((work.key.as_str(), work.title.as_str()), ("al:5", "Yotsuba to!"));
         assert!(work.facts.is_empty() && work.aliases.is_empty());
         let row = json!({ "id": 6, "type": "MANGA", "format": "NOVEL", "title": {} });
-        assert!(Media::deserialize(&row).unwrap().work().is_none(), "novels are left out");
+        assert_eq!(Media::deserialize(&row).unwrap().work().kind, Kind::Novel);
     }
 }

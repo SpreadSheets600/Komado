@@ -162,8 +162,7 @@ impl Calendar {
                     .id("days")
                     .flex()
                     .gap(px(8.))
-                    .overflow_x_scroll()
-                    .restrict_scroll_to_axis()
+                    .map(sideways)
                     .child(div().flex_none().w(left - px(8.)))
                     .children(days)
                     .child(div().flex_none().w(right - px(8.))),

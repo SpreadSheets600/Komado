@@ -27,7 +27,9 @@ use std::{
 };
 
 const MAX_DOWNLOAD: u64 = 48 << 20;
-const MEMORY_BUDGET: usize = if cfg!(target_os = "android") { 100 << 20 } else { 120 << 20 };
+/// How much memory artwork may take, and how much the pages being read, which are larger.
+const ARTWORK: usize = 48 << 20;
+const PAGES: usize = if cfg!(target_os = "android") { 80 << 20 } else { 96 << 20 };
 /// How much of the disk pictures may take, in MB, unless someone wants it otherwise.
 pub const SPACE: &str = "1024";
 /// GPUs refuse textures beyond a size, and strip chapters come as very tall images.
@@ -41,6 +43,8 @@ pub enum Fit {
     Cover,
     /// Full-width artwork.
     Wide,
+    /// Artwork the shape of a video, on a card.
+    Still,
     /// A small cover blurred into a backdrop.
     Haze,
     /// A cover cut like a panel of a manga, with leaning sides.
@@ -52,6 +56,12 @@ pub enum Fit {
     /// Both of them again, with white in black.
     Dark,
     TrimmedDark,
+}
+
+impl Fit {
+    fn is_page(self) -> bool {
+        matches!(self, Fit::Page | Fit::Trimmed | Fit::Dark | Fit::TrimmedDark)
+    }
 }
 
 #[derive(Clone)]
@@ -86,7 +96,7 @@ impl ArtKey {
             let path = url::Url::parse(&cover).ok()?.to_file_path().ok()?;
             return Some(Self { origin: Origin::File(path.into()), fit });
         }
-        if !matches!(fit, Fit::Cover | Fit::Wide) {
+        if !matches!(fit, Fit::Cover | Fit::Wide | Fit::Still) {
             cover = lighter(&cover).unwrap_or(cover);
         }
         Some(match work.origin() {
@@ -231,18 +241,14 @@ fn read(path: &Path) -> Result<DynamicImage> {
 }
 
 fn decode(path: &Path, place: &Path, fit: Fit) -> Result<Art> {
-    let image = if matches!(fit, Fit::Page | Fit::Trimmed | Fit::Dark | Fit::TrimmedDark) {
-        fitted(read(path)?, fit)
-    } else {
-        artwork(path, place, fit)?
-    };
+    let image = if fit.is_page() { fitted(read(path)?, fit) } else { artwork(path, place, fit)? };
     let accent = accent(&image);
     Ok(render(image.into_rgba8(), accent))
 }
 
 /// Artwork comes back often and at a few sizes, so what was made of it is kept beside it.
 fn artwork(path: &Path, place: &Path, fit: Fit) -> Result<DynamicImage> {
-    let made = place.with_extension(format!("{fit:?}2").to_lowercase());
+    let made = place.with_extension(format!("{fit:?}3").to_lowercase());
     if let Ok(image) = read(&made) {
         return Ok(image);
     }
@@ -270,6 +276,7 @@ fn fitted(image: DynamicImage, fit: Fit) -> DynamicImage {
         Fit::Thumb => shrink(image, 360),
         Fit::Cover => shrink(image, 480),
         Fit::Wide => smooth(shrink(image, 1920)),
+        Fit::Still => image.resize_to_fill(640, 360, FilterType::Triangle),
         Fit::Haze => shrink(image, 48).resize_exact(480, 270, FilterType::CatmullRom).fast_blur(14.),
         Fit::Panel => panel(&image),
         Fit::Page => shrink(image, 2000),
@@ -288,7 +295,10 @@ fn smooth(image: DynamicImage) -> DynamicImage {
     if image.height() > 450 {
         return image;
     }
-    image.resize_exact(image.width() * 3 / 2, image.height() * 3 / 2, FilterType::CatmullRom).fast_blur(0.9)
+    // No window shows more of the sides than this.
+    let width = image.width().min(image.height() * 16 / 5);
+    let image = image.crop_imm((image.width() - width) / 2, 0, width, image.height());
+    image.resize_exact(width * 3 / 2, image.height() * 3 / 2, FilterType::CatmullRom).fast_blur(0.9)
 }
 
 /// The middle of a picture between two sides that lean in steps, as `pixel::leaning` has them. The rest is clear.
@@ -391,7 +401,11 @@ impl Seen {
 }
 
 #[derive(Default)]
-struct Shown(HashMap<ArtKey, Seen>);
+struct Shown {
+    art: HashMap<ArtKey, Seen>,
+    /// Some are about to go.
+    going: bool,
+}
 
 impl Global for Shown {}
 
@@ -406,12 +420,15 @@ impl Eq for ArtKey {}
 /// The image if it is ready. The current view is drawn again once it is.
 pub fn art(key: &ArtKey, window: &mut Window, cx: &mut App) -> Option<Loaded> {
     let loaded = window.use_asset::<Loader>(key, cx);
-    let seen = cx.default_global::<Shown>().0.entry(key.clone()).or_insert_with(Seen::new);
+    let seen = cx.default_global::<Shown>().art.entry(key.clone()).or_insert_with(Seen::new);
     if let Some(Ok(art)) = &loaded {
         seen.drawn = Instant::now();
         seen.came.get_or_insert(seen.drawn);
         if std::mem::replace(&mut seen.bytes, art.bytes()) == 0 {
-            evict(window, cx);
+            let budget = if key.fit.is_page() { PAGES } else { ARTWORK };
+            if weigh(cx).iter().map(|(_, bytes, _)| bytes).sum::<usize>() > budget {
+                let_go(budget * 3 / 4, cx);
+            }
         }
     }
     loaded
@@ -420,7 +437,7 @@ pub fn art(key: &ArtKey, window: &mut Window, cx: &mut App) -> Option<Loaded> {
 /// The same, with a lighter one until the image is there. Also whether someone waited for it, and it has
 /// only just come.
 pub fn soonest(key: &ArtKey, window: &mut Window, cx: &mut App) -> (Option<Loaded>, bool) {
-    let there = |key: &ArtKey, cx: &App| cx.try_global::<Shown>()?.0.get(key)?.came;
+    let there = |key: &ArtKey, cx: &App| cx.try_global::<Shown>()?.art.get(key)?.came;
     let first = key.first().filter(|_| there(key, cx).is_none());
     let loaded = match &first {
         // The other one does not hold it up.
@@ -430,7 +447,7 @@ pub fn soonest(key: &ArtKey, window: &mut Window, cx: &mut App) -> (Option<Loade
         }
         None => art(key, window, cx),
     };
-    let shown = &cx.global::<Shown>().0;
+    let shown = &cx.global::<Shown>().art;
     let came = shown.get(&key.first().unwrap_or_else(|| key.clone())).and_then(|seen| Some((seen.asked, seen.came?)));
     // What is on the disk is there at once, and needs no entrance.
     let new = came.is_some_and(|(asked, came)| {
@@ -442,7 +459,8 @@ pub fn soonest(key: &ArtKey, window: &mut Window, cx: &mut App) -> (Option<Loade
 /// Starts loading without drawing.
 pub fn preload(key: &ArtKey, cx: &mut App) {
     cx.fetch_asset::<Loader>(key);
-    cx.default_global::<Shown>().0.entry(key.clone()).or_insert_with(Seen::new);
+    // As good as drawn: it is wanted soon.
+    cx.default_global::<Shown>().art.entry(key.clone()).or_insert_with(Seen::new).drawn = Instant::now();
 }
 
 /// Forgets a failed image, so drawing it tries again.
@@ -450,10 +468,11 @@ pub fn retry(key: &ArtKey, cx: &mut App) {
     cx.remove_asset::<Loader>(key);
 }
 
-fn evict(window: &mut Window, cx: &mut App) {
-    let shown = cx.global::<Shown>().0.iter();
-    let mut oldest: Vec<_> = shown.map(|(key, seen)| (seen.drawn, seen.bytes, key.clone())).collect();
-    for (_, bytes, key) in &mut oldest {
+/// When each image was last drawn, and its bytes.
+fn weigh(cx: &mut App) -> Vec<(Instant, usize, ArtKey)> {
+    let shown = cx.default_global::<Shown>().art.iter();
+    let mut all: Vec<_> = shown.map(|(key, seen)| (seen.drawn, seen.bytes, key.clone())).collect();
+    for (_, bytes, key) in &mut all {
         // Loaded ahead, and not drawn so far.
         if *bytes == 0
             && let Some(Ok(art)) = cx.fetch_asset::<Loader>(key)
@@ -461,24 +480,71 @@ fn evict(window: &mut Window, cx: &mut App) {
             *bytes = art.bytes();
         }
     }
-    let mut total: usize = oldest.iter().map(|(_, bytes, _)| bytes).sum();
-    if total <= MEMORY_BUDGET {
+    all
+}
+
+/// Drops the images longest not drawn, down to `budget`. What is on screen may not have been drawn for
+/// long either, for a page that stays the same is not. So everything is drawn once more before.
+fn let_go(budget: usize, cx: &mut App) {
+    if std::mem::replace(&mut cx.default_global::<Shown>().going, true) {
         return;
     }
-    oldest.sort_by_key(|(at, ..)| *at);
-    for (at, bytes, key) in oldest {
-        // Never what is on screen now.
-        if total <= MEMORY_BUDGET * 3 / 4 || at.elapsed() < Duration::from_secs(2) {
-            break;
-        }
-        total -= bytes;
-        cx.global_mut::<Shown>().0.remove(&key);
-        if let Some(Ok(art)) = cx.fetch_asset::<Loader>(&key) {
-            for slice in &art.slices {
-                cx.drop_image(slice.clone(), Some(window));
+    let from = Instant::now();
+    cx.refresh_windows();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+        cx.update(|cx| {
+            cx.global_mut::<Shown>().going = false;
+            let mut all = weigh(cx);
+            all.sort_by_key(|(at, ..)| *at);
+            // Someone may look at a page for long, and then wants the next at once.
+            let reading = all.iter().any(|(at, _, key)| *at >= from && key.fit.is_page());
+            let budget = if reading { PAGES * 3 / 4 } else { budget };
+            let mut total: usize = all.iter().map(|(_, bytes, _)| bytes).sum();
+            for (at, bytes, key) in all {
+                if total <= budget || at >= from {
+                    break;
+                }
+                total -= bytes;
+                forget(&key, cx);
             }
+            if budget == 0 {
+                give_back();
+            }
+        });
+    })
+    .detach();
+}
+
+fn forget(key: &ArtKey, cx: &mut App) {
+    cx.global_mut::<Shown>().art.remove(key);
+    if let Some(Ok(art)) = cx.fetch_asset::<Loader>(key) {
+        for slice in &art.slices {
+            cx.drop_image(slice.clone(), None);
         }
-        cx.remove_asset::<Loader>(&key);
+    }
+    cx.remove_asset::<Loader>(key);
+}
+
+/// Nobody is there: keeps only what is on screen.
+pub fn rest(cx: &mut App) {
+    let_go(0, cx);
+}
+
+/// Gives the system the memory that nothing is in now.
+fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> isize;
+            fn K32EmptyWorkingSet(process: isize) -> i32;
+        }
+        unsafe { K32EmptyWorkingSet(GetCurrentProcess()) };
     }
 }
 
@@ -548,6 +614,17 @@ mod tests {
         assert_eq!(first.id(), large.replace("large", "medium"));
         assert!(ArtKey::url("https://example.org/cover/large/1.jpg", Fit::Cover).first().is_none());
         assert!(first.first().is_none());
+    }
+
+    #[test]
+    fn banners_are_as_wide_as_windows_show() {
+        let size = |width, height, fit| {
+            let made = fitted(DynamicImage::from(RgbaImage::new(width, height)), fit);
+            (made.width(), made.height())
+        };
+        assert_eq!(size(1900, 400, Fit::Wide), (1920, 600));
+        assert_eq!(size(460, 650, Fit::Wide), (460, 650));
+        assert_eq!(size(1900, 400, Fit::Still), (640, 360));
     }
 
     #[test]

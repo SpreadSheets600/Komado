@@ -49,6 +49,7 @@ failed=0
 # The pictures are of the test site, whatever others offer.
 choose own.removed 1
 manga=$(cat "$KOMADO_TEST_EXTENSIONS/Manga.key")
+novel=$(cat "$KOMADO_TEST_EXTENSIONS/Novels.key")
 anime=$(cat "$KOMADO_TEST_EXTENSIONS/Anime.key")
 # Where the first saved cover, the search field, the field for trying extensions, the button for choosing
 # several titles and the one for editing a title are.
@@ -57,6 +58,8 @@ for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321" \
     read -r kind size card_x card_y field_x field_y test_x test_y many_x many_y edit_x edit_y <<<"$view"
     shoot "$kind-home" "$size" home 14
     shoot "$kind-manga" "$size" manga 12
+    shoot "$kind-novels" "$size" novels 12
+    shoot "$kind-surprise" "$size" surprise 12
     shoot "$kind-anime" "$size" anime 12 "mousemove 380 500 click --repeat 5 --delay 60 5 sleep 3"
     shoot "$kind-browse" "$size" browse 9
     shoot "$kind-shelves" "$size" home 12 "mousemove 380 500 click --repeat 12 --delay 60 5 sleep 4"
@@ -83,6 +86,8 @@ for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321" \
     done
     shoot "$kind-reader" "$size" "resume:$manga" 14 "click 1"
     shoot "$kind-reader-look" "$size" "resume:$manga" 14 "click 1 sleep 1 key s"
+    shoot "$kind-novel" "$size" "resume:$novel" 14 "click 1"
+    shoot "$kind-novel-look" "$size" "resume:$novel" 14 "click 1 sleep 1 key s"
     shoot "$kind-player" "$size" "resume:$anime" 16 "mousemove_relative 20 90"
     choose look.theme light
     shoot "$kind-light-home" "$size" home 12
