@@ -52,7 +52,8 @@ pub fn check(by_hand: bool, cx: &mut App) {
     let library = core.store.library().unwrap_or_default();
     let due: Vec<Work> =
         library.into_iter().filter(|saved| by_hand || !has_ended(saved)).map(|saved| saved.work).collect();
-    let due: Vec<Work> = due.into_iter().filter(|work| work.link.is_some()).collect();
+    let due: Vec<Work> =
+        due.into_iter().filter(|work| work.link.as_ref().is_some_and(|link| !link.pkg.is_empty())).collect();
     if due.is_empty() {
         if by_hand {
             say("Nothing to look for: no title in your library has a source yet.", cx);

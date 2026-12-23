@@ -13,7 +13,9 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow = "1"
+base64 = "0.23"
 blocking = "1"
+flate2 = "1"
 futures = "0.3"
 getrandom = "0.4"
 gpui = { version = "=0.3.0", default-features = false }

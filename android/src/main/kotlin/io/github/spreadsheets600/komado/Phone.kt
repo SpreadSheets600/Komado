@@ -34,28 +34,37 @@ object Phone {
                     val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                     if (message.isEmpty()) clearFlags(flag) else addFlags(flag)
                 }
-                "save" -> JSONObject(message).let { save(context, File(it.getString("path")), it.getString("name")) }
+                "save" -> JSONObject(message).let {
+                    save(context, File(it.getString("path")), it.getString("name"), Environment.DIRECTORY_PICTURES)
+                }
+                "keep" -> JSONObject(message).let {
+                    val file = File(it.getString("path"))
+                    save(context, file, it.getString("name"), Environment.DIRECTORY_DOWNLOADS)
+                    file.delete()
+                }
                 "downloading" -> DownloadService.tell(context, message)
             }
         }
     }
 
-    /** Into Pictures/Komado, or the app's own pictures before Android 10. */
-    private fun save(context: Context, from: File, name: String) {
+    /** Into a folder of Komado's in Pictures or Download, or the app's own before Android 10. */
+    private fun save(context: Context, from: File, name: String, folder: String) {
         try {
             if (Build.VERSION.SDK_INT < 29) {
-                from.copyTo(File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), name), overwrite = true)
+                from.copyTo(File(context.getExternalFilesDir(folder), name), overwrite = true)
                 return
             }
             val about = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, name)
-                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Komado")
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "$folder/Komado")
             }
             val resolver = context.contentResolver
-            val target = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, about) ?: return
+            val pictures = folder == Environment.DIRECTORY_PICTURES
+            val all = if (pictures) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            val target = resolver.insert(all, about) ?: return
             resolver.openOutputStream(target)?.use { out -> from.inputStream().use { it.copyTo(out) } }
         } catch (error: IOException) {
-            Log.w("komado", "a page was not saved", error)
+            Log.w("komado", "a file was not saved", error)
         }
     }
 

@@ -279,6 +279,11 @@ pub fn save_picture(path: &std::path::Path, name: &str) -> Result<()> {
     tell(PHONE, "save", &json!({ "path": path, "name": name }).to_string())
 }
 
+/// Moves a file to where downloads go.
+pub fn save_file(path: &std::path::Path, name: &str) -> Result<()> {
+    tell(PHONE, "keep", &json!({ "path": path, "name": name }).to_string())
+}
+
 /// Keeps the app awake for a download, with a notification of what it is. None once all are done.
 pub fn downloading(now: Option<(&str, String)>) {
     let text = now.map(|(title, label)| json!({ "title": title, "body": label }).to_string());

@@ -440,6 +440,8 @@ fn resume_card(
     let left = match work.kind {
         _ if progress.done => "Next up".to_owned(),
         Kind::Anime => format!("{} min left", ((progress.total - progress.position) / 60.).ceil().max(1.)),
+        // Backups of other apps do not say how many pages there are.
+        Kind::Manga if progress.total == 0. => format!("page {}", progress.position),
         Kind::Manga => format!("page {} of {}", progress.position, progress.total),
     };
     let (target, held) = (work.clone(), work.clone());

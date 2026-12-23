@@ -4,6 +4,7 @@ mod anilist;
 mod app;
 mod art;
 mod assets;
+mod backup;
 mod core;
 mod downloads;
 #[cfg(all(test, not(target_os = "android")))]
@@ -17,6 +18,7 @@ mod mpv;
 mod overlay;
 mod pages;
 mod store;
+mod sync;
 mod theme;
 mod trackers;
 mod ui;
@@ -53,6 +55,7 @@ fn start(core: Core, cx: &mut App) {
     updates::check_if_due(cx);
     follow_downloads(cx);
     let core = Core::get(cx);
+    sync::start(core.clone());
     std::thread::spawn(move || trackers::deliver(&core));
 }
 

@@ -1,7 +1,10 @@
 use crate::core::Core;
 use crate::downloads;
 use crate::overlay::say;
-use crate::pages::tracking::accounts;
+use crate::pages::{
+    keeping::{backups, syncing},
+    tracking::accounts,
+};
 use crate::theme::palette;
 use crate::ui::*;
 use crate::updates::EVERY;
@@ -231,6 +234,8 @@ impl Render for Settings {
                         cx,
                     ))
                     .when(cfg!(not(target_os = "android")), |el| el.child(folder(cx)))
+                    .child(syncing(cx))
+                    .child(backups(cx))
                     .child(setting(
                         "incognito",
                         "Incognito",
