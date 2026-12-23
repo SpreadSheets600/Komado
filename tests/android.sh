@@ -64,7 +64,7 @@ launch() {
 settle() {
     for _ in $(seq 30); do
         since=$(adb shell "date -d @\$((\$(date +%s) - 12)) '+%m-%d %H:%M:%S.000'" | tr -d '\r')
-        adb logcat -d -T "$since" | grep -q "Reconfiguring input devices" || return 0
+        adb logcat -d -T "$since" | grep "Reconfiguring input devices" >/dev/null || return 0
         sleep 5
     done
 }
