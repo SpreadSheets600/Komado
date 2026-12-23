@@ -3,11 +3,14 @@
 use crate::anilist_sync;
 use crate::app::refresh;
 use crate::core::Core;
+use crate::mascot::{Pose, cat};
 use crate::model::Work;
 use crate::overlay::{Ask, Item, form, menu, say};
-use crate::pages::settings::Settings;
+use crate::pages::connect;
+use crate::pages::settings::{Group, Row, Settings, pick};
+use crate::pixel::exchange;
 use crate::store::now;
-use crate::theme::palette;
+use crate::theme::{DISPLAY, palette};
 use crate::trackers::{self, Account, Mark, Service, Track, Way};
 use crate::ui::*;
 use anyhow::Result;
@@ -36,114 +39,206 @@ fn later<T: Send + 'static>(
 
 // The accounts in the settings
 
-/// The sites someone can be signed in to.
-pub fn accounts(cx: &mut Context<Settings>) -> Div {
+/// What there is to say of the library and someone's AniList list.
+fn anilist(all: bool, window: &Window, cx: &mut Context<Settings>) -> Vec<Row> {
     let colors = palette(cx);
     let core = Core::get(cx);
-    let rows: Vec<_> = Service::ALL
-        .into_iter()
-        .map(|service| {
-            let account = trackers::account(&core, service);
-            let who = match &account {
-                Some(account) if account.name.is_empty() => "Connecting".into(),
-                Some(account) if service == Service::AniList => match synced(&core) {
-                    Some(state) => format!("{} · {state}", account.name),
-                    None => format!("Connected as {}", account.name),
-                },
-                Some(account) => format!("Connected as {}", account.name),
-                None if service == Service::MangaUpdates => "Manga only".into(),
-                None => "Not connected".into(),
-            };
-            let (label, icon, tone) = if account.is_some() {
-                ("Manage", "ellipsis-vertical", Tone::Quiet)
-            } else {
-                ("Connect", "link", Tone::Quiet)
-            };
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .py(px(8.))
-                .border_t_1()
-                .border_color(colors.line)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(service.name()))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(14.))
-                                .text_color(if account.is_some() { colors.accent } else { colors.muted })
-                                .child(who),
-                        ),
-                )
-                .child(
-                    button(("account", service as usize), label, Some(icon), tone, cx)
-                        .aria_label(format!("{label} {}", service.name()))
-                        .on_click(cx.listener(move |_, event: &ClickEvent, window, cx| {
-                            if account.is_some() {
-                                manage(service, event.position(), window, cx)
-                            } else {
-                                connect(service, event.position(), window, cx)
-                            }
-                        })),
-                )
-        })
-        .collect();
-    panel(cx)
+    let narrow = compact(window);
+    let Some(account) = trackers::account(&core, Service::AniList) else {
+        let connect = button("connect-anilist", "Connect AniList", Some("link"), Tone::Primary, cx)
+            .on_click(|_, window, cx| connect(Service::AniList, window, cx));
+        let words = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(10.))
+            .child(heading("One list, here and there", cx))
+            .child(div().text_size(px(14.)).line_height(px(21.)).text_color(colors.muted).child(
+                "Your AniList comes into the library. What you finish, add, rate or move to another list goes back there, a few seconds later. It works in both directions, and never asks AniList for more than it allows.",
+            ))
+            .child(div().pt(px(6.)).child(connect));
+        let picture = cat(Pose::Wait, 128.);
+        let both = div().flex().gap(px(24.)).when(narrow, |el| el.flex_col()).when(!narrow, |el| el.items_center());
+        return vec![Row::bare(both.child(picture).child(words))];
+    };
+    let count = |found: Result<usize>| found.map_or_else(|_| "–".into(), |count| count.to_string());
+    let here = count(core.store.library().map(|all| all.len()));
+    let there = count(core.store.marked(Service::AniList).map(|all| all.len()));
+    let running = anilist_sync::is_running();
+    let side = |name: &'static str, count: String, text: String| {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(2.))
+            .child(icon(name, 24., colors.accent))
+            .child(div().font_family(DISPLAY).text_size(px(46.)).line_height(px(46.)).child(count))
+            .child(div().max_w_full().truncate().text_size(px(13.)).text_color(colors.muted).child(text))
+    };
+    let who = if account.name.is_empty() { "on AniList".into() } else { format!("on {}’s AniList", account.name) };
+    let sides = div()
         .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(heading("Accounts", cx))
+        .items_center()
+        .gap(px(12.))
+        .child(side("library", here, "in your library".into()))
+        .child(exchange(running, colors.accent, colors.text.opacity(0.35)))
+        .child(side("user", there, who));
+    let error = core.store.setting(anilist_sync::ERROR).filter(|text| !text.is_empty());
+    let (sign, text) = match (&error, synced(&core)) {
+        _ if running => (None, "Looking at both sides".to_owned()),
+        (Some(error), _) => (Some("triangle-alert"), error.clone()),
+        (None, Some(when)) => (Some("circle-check"), format!("Alike since {when}")),
+        (None, None) => (Some("clock"), "Not compared yet".into()),
+    };
+    let state = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(px(10.))
+        .text_size(px(14.))
+        .line_height(px(20.))
+        .child(match sign {
+            Some(name) => icon(name, 24., colors.accent).into_any_element(),
+            None => spinner("syncing", cx).into_any_element(),
+        })
+        .child(div().flex_1().min_w_0().child(text));
+    let acts = div()
+        .flex()
+        .gap(px(10.))
+        .child(button("sync", "Sync now", Some("refresh-cw"), Tone::Primary, cx).on_click(|_, _, cx| {
+            later(cx, anilist_sync::sync_all, |(), _| {});
+        }))
         .child(
-            div().pb(px(8.)).text_size(px(14.)).line_height(px(21.)).text_color(colors.muted).child(
-                "What you finish in Komado is marked on these sites too. Edit on a title's page changes all of them at once.",
-            ),
-        )
-        .children(rows)
-}
-
-/// How the last sync with AniList went.
-fn synced(core: &Core) -> Option<String> {
-    let setting = |key| core.store.setting(key).filter(|text| !text.is_empty());
-    if let Some(error) = setting(anilist_sync::ERROR) {
-        return Some(error);
+            button("leave-anilist", "Disconnect", Some("log-out"), Tone::Quiet, cx)
+                .on_click(|_, window, cx| disconnect(Service::AniList, window, cx)),
+        );
+    let foot = div()
+        .flex()
+        .gap(px(14.))
+        .when(narrow, |el| el.flex_col())
+        .when(!narrow, |el| el.items_center())
+        .child(state)
+        .child(acts);
+    let whole = anilist_sync::keeps_library(&core);
+    let mut rows = vec![
+        Row::bare(div().flex().flex_col().gap(px(20.)).py(px(6.)).child(sides).child(foot)),
+        pick(
+            anilist_sync::LIBRARY,
+            "What is kept alike",
+            "The library, its lists, scores and progress. Or only mark there what you finish here, and leave the library alone.",
+            &[("1", "Everything"), ("0", "Only progress")],
+            "1",
+            cx,
+        ),
+    ];
+    if whole {
+        rows.push(pick(
+            anilist_sync::REMOVE,
+            "When a title leaves your library",
+            "AniList then loses its score and notes too, so it is left there unless you say otherwise.",
+            &[("0", "Leave it there"), ("1", "Take it off")],
+            "0",
+            cx,
+        ));
     }
-    let at: i64 = setting(anilist_sync::AT)?.parse().ok()?;
-    Some(format!("synced {}", relative_time(at - now())))
+    rows.extend(lately(all, &core, cx));
+    rows
 }
 
-fn manage(service: Service, at: Point<Pixels>, window: &Window, cx: &mut App) {
-    menu(service.name(), at, window, cx, move |cx| {
-        let mut items = Vec::new();
-        if service == Service::AniList {
-            let keeps = anilist_sync::keeps_library(&Core::get(cx));
-            items.push(Item::new("Sync now", "refresh-cw", move |_, cx| {
-                later(cx, anilist_sync::sync, |(), cx| say("Your library and AniList are alike.", cx));
-            }));
-            items.push(Item::toggle("Keep my library and AniList alike", keeps, move |_, cx| {
-                let value = if keeps { "0" } else { "1" };
-                if let Err(error) = Core::get(cx).store.set_setting(anilist_sync::LIBRARY, value) {
-                    say(error.to_string(), cx);
-                }
-            }));
-        }
-        if service == Service::MyAnimeList {
-            items.push(Item::new("Bring in your list", "file-down", move |_, cx| {
-                say(format!("Bringing in your list from {}. This can take a few minutes.", service.name()), cx);
+/// What the last syncs did.
+fn lately(all: bool, core: &Core, cx: &mut Context<Settings>) -> Option<Row> {
+    const FEW: usize = 5;
+    let colors = palette(cx);
+    let events = anilist_sync::events(core);
+    let more = events.len() > FEW;
+    let lines = events.iter().rev().take(if all { events.len() } else { FEW }).map(|event| {
+        let way = if event.there { "arrow-right" } else { "arrow-left" };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .py(px(5.))
+            .text_size(px(14.))
+            .line_height(px(20.))
+            .child(icon(way, 24., if event.there { colors.accent } else { colors.muted }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().truncate().font_weight(FontWeight::SEMIBOLD).child(event.title.clone()))
+                    .child(div().truncate().text_size(px(13.)).text_color(colors.muted).child(event.what.clone())),
+            )
+            .child(div().flex_none().text_size(px(13.)).text_color(colors.muted).child(relative_time(event.at - now())))
+    });
+    let lines: Vec<_> = lines.collect();
+    let toggle = more.then(|| {
+        outlined("all-events", if all { "Fewer" } else { "All of them" }, cx)
+            .on_click(cx.listener(|page, _, _, cx| page.show_all_events(cx)))
+    });
+    let row = Row::new("Lately", "To the right is what AniList heard from here, to the left what came from there.");
+    let row = match toggle {
+        Some(toggle) => row.control(toggle),
+        None => row,
+    };
+    (!lines.is_empty()).then(|| row.below(div().flex().flex_col().children(lines)))
+}
+
+/// The sites besides AniList.
+fn others(cx: &mut Context<Settings>) -> Vec<Row> {
+    let core = Core::get(cx);
+    let all = Service::ALL.into_iter().filter(|service| *service != Service::AniList);
+    let rows = all.map(|service| {
+        let id = service as usize;
+        let Some(account) = trackers::account(&core, service) else {
+            let about = if service == Service::MangaUpdates { "For manga only." } else { "Not connected." };
+            let button = button(("connect", id), "Connect", Some("link"), Tone::Quiet, cx)
+                .aria_label(format!("Connect {}", service.name()))
+                .on_click(move |_, window, cx| connect(service, window, cx));
+            return Row::new(service.name(), about).control(button);
+        };
+        let who = if account.name.is_empty() { "Connecting".into() } else { format!("Connected as {}.", account.name) };
+        let bring = (service == Service::MyAnimeList).then(|| {
+            button("bring-list", "Bring in your list", Some("file-down"), Tone::Quiet, cx).on_click(move |_, _, cx| {
+                say("Bringing in your list. This can take a few minutes.", cx);
                 later(cx, trackers::bring_in, |count, cx| say(format!("{count} titles are now in your library."), cx));
-            }));
-        }
-        items.push(Item::new("Disconnect", "log-out", move |_, cx| {
-            later(cx, move |core| trackers::disconnect(core, service), |(), _| {});
-        }));
-        items
+            })
+        });
+        let leave = button(("leave", id), "Disconnect", Some("log-out"), Tone::Quiet, cx)
+            .aria_label(format!("Disconnect {}", service.name()))
+            .on_click(move |_, window, cx| disconnect(service, window, cx));
+        Row::new(service.name(), who).wide(div().flex().flex_wrap().gap(px(10.)).children(bring).child(leave))
+    });
+    rows.collect()
+}
+
+/// The part of the settings about accounts. `all` shows everything the last syncs did.
+pub fn accounts(all: bool, window: &Window, cx: &mut Context<Settings>) -> Vec<Group> {
+    vec![
+        Group::new("AniList", anilist(all, window, cx)),
+        Group::new("Other sites", others(cx))
+            .about("What you finish in Komado is marked on these too. They are told, and not asked."),
+    ]
+}
+
+/// When the last sync with AniList was.
+fn synced(core: &Core) -> Option<String> {
+    let at: i64 = core.store.setting(anilist_sync::AT)?.parse().ok()?;
+    Some(relative_time(at - now()))
+}
+
+fn disconnect(service: Service, window: &Window, cx: &mut App) {
+    let text = "Komado forgets the account. Your library stays as it is, and so does the list there.";
+    form(format!("Disconnect {}?", service.name()), text, Vec::new(), "Disconnect", window, cx, move |_, _, cx| {
+        later(cx, move |core| trackers::disconnect(core, service), |(), _| {});
     });
 }
 
-fn welcome(service: Service) -> impl FnOnce(Account, &mut App) {
+pub fn welcome(service: Service) -> impl FnOnce(Account, &mut App) {
     move |account, cx| {
         if service == Service::AniList {
             anilist_sync::shortly();
@@ -152,101 +247,29 @@ fn welcome(service: Service) -> impl FnOnce(Account, &mut App) {
     }
 }
 
-fn connect(service: Service, at: Point<Pixels>, window: &Window, cx: &mut App) {
-    match service.way() {
-        Way::Password => form(
-            format!("Connect {}", service.name()),
-            "Your password is sent to the site once, and not kept.",
-            vec![Ask::new("Name or email"), Ask { secret: true, ..Ask::new("Password") }],
-            "Connect",
-            window,
-            cx,
-            move |texts, _, cx| {
-                later(cx, move |core| trackers::sign_in(core, service, &texts[0], &texts[1]), welcome(service));
-            },
-        ),
-        Way::Token(page) => menu(format!("Connect {}", service.name()), at, window, cx, move |_| {
-            vec![
-                Item::new("Make a token on the site", "external-link", move |_, cx| cx.open_url(page)),
-                paste_token(service),
-            ]
-        }),
-        Way::Browser { secret } => {
-            if let Some(client) = service.built_in() {
-                return browse(service, client.into(), String::new(), cx);
-            }
-            menu(format!("Connect {}", service.name()), at, window, cx, move |_| {
-                let mut items = vec![
-                    Item::new("1. Register an app on the site", "external-link", move |_, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(trackers::RETURN.into()));
-                        say(format!("The address to give it as redirect URL is copied: {}", trackers::RETURN), cx);
-                        cx.open_url(service.register());
-                    }),
-                    Item::new("2. Enter its client ID", "key", move |window, cx| {
-                        ask_client(service, secret, window, cx)
-                    }),
-                ];
-                if service == Service::AniList {
-                    items.push(paste_token(service));
-                }
-                items
-            });
-        }
+pub fn connect(service: Service, window: &Window, cx: &mut App) {
+    if service.way() == Way::Password {
+        let asks = vec![Ask::new("Name or email"), Ask { secret: true, ..Ask::new("Password") }];
+        let text = "Your password is sent to the site once, and not kept.";
+        return form(format!("Connect {}", service.name()), text, asks, "Connect", window, cx, move |texts, _, cx| {
+            later(cx, move |core| trackers::sign_in(core, service, &texts[0], &texts[1]), welcome(service));
+        });
     }
-}
-
-fn paste_token(service: Service) -> Item {
-    Item::new("Paste a token", "key", move |window, cx| {
-        let ask = vec![Ask { secret: true, ..Ask::new("Access token") }];
-        form("Paste the token", "", ask, "Connect", window, cx, move |texts, _, cx| {
-            later(cx, move |core| trackers::use_token(core, service, texts[0].trim()), welcome(service));
+    // Builds without a registration of their own use someone's.
+    let Some(client) = service.built_in() else { return connect::open(service, window, cx) };
+    let account = connect::visit(service, client.into(), String::new(), cx);
+    say("Agree in your browser, then come back here.", cx);
+    cx.spawn(async move |cx| {
+        let found = account.await;
+        cx.update(|cx| {
+            match found {
+                Ok(account) => welcome(service)(account, cx),
+                Err(error) => say(error.to_string(), cx),
+            }
+            refresh(cx);
         });
     })
-}
-
-/// Sites want every app registered, and builds without a registration of their own use someone's.
-fn ask_client(service: Service, secret: bool, window: &Window, cx: &mut App) {
-    let key = format!("client.{}", service.name());
-    let known = Core::get(cx).store.setting(&key).unwrap_or_default();
-    let mut asks = vec![Ask { text: known, ..Ask::new("Client ID") }];
-    if secret {
-        asks.push(Ask { secret: true, ..Ask::new("Client secret") });
-    }
-    form(
-        format!("Connect {}", service.name()),
-        format!(
-            "The app you registered needs {} as its redirect URL. The browser asks for the rest.",
-            trackers::RETURN
-        ),
-        asks,
-        "Continue",
-        window,
-        cx,
-        move |mut texts, _, cx| {
-            let secret = if secret { texts.pop().unwrap_or_default() } else { String::new() };
-            let client = texts.pop().unwrap_or_default();
-            if client.is_empty() {
-                return say("There is no client ID in it.", cx);
-            }
-            if let Err(error) = Core::get(cx).store.set_setting(&key, &client) {
-                log::error!("saving the client ID: {error}");
-            }
-            browse(service, client, secret, cx);
-        },
-    );
-}
-
-/// Signs in with the browser.
-fn browse(service: Service, client: String, secret: String, cx: &mut App) {
-    later(
-        cx,
-        move |_| trackers::visit(service, &client, &secret),
-        move |visit, cx| {
-            cx.open_url(&visit.url);
-            say("Agree in your browser, then come back here.", cx);
-            later(cx, move |core| trackers::finish(core, visit), welcome(service));
-        },
-    );
+    .detach();
 }
 
 // A title

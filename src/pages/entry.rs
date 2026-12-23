@@ -619,7 +619,7 @@ impl Render for Editor {
             div().flex().items_center().gap(px(12.)).child(spinner("reading", cx)).child(text)
         });
         let hint = (!self.signed_in).then(|| {
-            let text = "Connect AniList under Settings, Accounts, and what you save here is saved there too.";
+            let text = "Connect AniList under Settings, Sync, and what you save here is saved there too.";
             div().text_size(px(14.)).line_height(px(21.)).text_color(colors.muted).child(text)
         });
         let sites = (!trackers::connected(&Core::get(cx), kind).is_empty()).then(|| {

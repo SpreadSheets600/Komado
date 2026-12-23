@@ -161,6 +161,8 @@ pub struct Theme {
     fixed: Option<Hsla>,
     /// How the waves behind pages move, if there are any.
     pub waves: Option<Motion>,
+    /// How large covers are, 1 being usual.
+    pub covers: f32,
 }
 
 impl Global for Theme {}
@@ -184,6 +186,14 @@ fn waves(store: &Store) -> Option<Motion> {
     }
 }
 
+fn covers(store: &Store) -> f32 {
+    match store.setting("look.covers").as_deref() {
+        Some("small") => 0.82,
+        Some("large") => 1.3,
+        _ => 1.,
+    }
+}
+
 impl Theme {
     pub fn new(store: &Store) -> Self {
         let (base, fixed) = chosen(store);
@@ -194,6 +204,7 @@ impl Theme {
             base,
             fixed,
             waves: waves(store),
+            covers: covers(store),
         }
     }
 
@@ -201,6 +212,7 @@ impl Theme {
     pub fn read(&mut self, store: &Store) {
         (self.chosen, self.fixed) = chosen(store);
         self.waves = waves(store);
+        self.covers = covers(store);
     }
 
     /// Moves one frame towards `target`. True while there is more to go.

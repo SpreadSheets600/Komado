@@ -1,17 +1,27 @@
+//! Everything that can be chosen, a part at a time, or found by its name.
+
+use crate::anilist_sync;
 use crate::app::refresh;
+use crate::art;
 use crate::core::Core;
 use crate::downloads;
 use crate::extensions;
-use crate::overlay::say;
+use crate::input::{FieldEvent, TextField};
+use crate::mascot::Pose;
+use crate::overlay::{Item, menu, say};
 use crate::pages::{
+    browse::field,
     keeping::{backups, locking, own_files, pictures, words},
+    subtitles,
     tracking::accounts,
 };
-use crate::pixel::{STEP, block};
-use crate::theme::{ACCENTS, Base, Theme, palette, palette_in};
+use crate::pixel::{STEP, block, stepped};
+use crate::theme::{ACCENTS, Base, DISPLAY, Theme, palette, palette_in};
 use crate::ui::*;
 use crate::updates::{EVERY, ONLY};
 use gpui::{prelude::*, *};
+use serde_json::{Map, Value};
+use std::rc::Rc;
 
 const LANGUAGES: &[(&str, &str)] = &[
     ("en", "English"),
@@ -32,43 +42,181 @@ const LANGUAGES: &[(&str, &str)] = &[
 
 #[derive(Clone, Copy, PartialEq)]
 enum Part {
-    General,
+    Look,
     Reading,
     Watching,
     Library,
-    Accounts,
+    Downloads,
+    Sync,
+    Privacy,
     About,
 }
 
-const PARTS: [(Part, &str, &str); 6] = [
-    (Part::General, "General", "palette"),
-    (Part::Reading, "Reading", "book-open"),
-    (Part::Watching, "Watching", "tv"),
-    (Part::Library, "Library", "library"),
-    (Part::Accounts, "Accounts", "user"),
-    (Part::About, "About", "info"),
+/// Each with its name, its icon, and what `KOMADO_OPEN` calls it.
+const PARTS: [(Part, &str, &str, &str); 8] = [
+    (Part::Look, "Look", "palette", "look"),
+    (Part::Reading, "Reading", "book-open", "reading"),
+    (Part::Watching, "Watching", "tv", "watching"),
+    (Part::Library, "Library", "library", "library"),
+    (Part::Downloads, "Downloads", "download", "downloads"),
+    (Part::Sync, "Sync", "refresh-cw", "sync"),
+    (Part::Privacy, "Privacy", "shield-check", "privacy"),
+    (Part::About, "About", "info", "about"),
 ];
 
 pub struct Settings {
     part: Part,
     scroll: ScrollHandle,
+    wanted: Entity<TextField>,
+    /// All that the last syncs did, and not only the end of it.
+    all_events: bool,
+    _typed: Subscription,
 }
 
 impl Settings {
-    pub fn new(_: &mut Context<Self>) -> Self {
-        Self { part: Part::General, scroll: ScrollHandle::new() }
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let wanted = cx.new(|cx| TextField::new("Find a setting", cx));
+        let typed = cx.subscribe(&wanted, |page, _, event, cx| {
+            if matches!(event, FieldEvent::Changed) {
+                page.scroll.set_offset(Point::default());
+                cx.notify();
+            }
+        });
+        Self { part: Part::Look, scroll: ScrollHandle::new(), wanted, all_events: false, _typed: typed }
     }
 
-    fn show(&mut self, part: Part, cx: &mut Context<Self>) {
+    fn show(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
         self.part = part;
         self.scroll.set_offset(Point::default());
+        if !self.wanted.read(cx).text().is_empty() {
+            self.wanted.update(cx, |field, cx| field.set_text("", window, cx));
+        }
         cx.notify();
     }
 
-    /// Opens on the keyboard's shortcuts.
-    pub fn show_keys(&mut self, cx: &mut Context<Self>) {
-        self.show(Part::About, cx);
+    /// Opens on the part of this name.
+    pub fn show_named(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((part, ..)) = PARTS.into_iter().find(|(.., own)| *own == name) {
+            self.show(part, window, cx);
+        }
     }
+
+    pub fn show_all_events(&mut self, cx: &mut Context<Self>) {
+        self.all_events = !self.all_events;
+        cx.notify();
+    }
+}
+
+// What a part is made of
+
+/// One setting: what it is, and what changes it.
+pub struct Row {
+    title: SharedString,
+    text: SharedString,
+    control: Option<AnyElement>,
+    /// Too wide to stand beside the words on a phone.
+    wide: bool,
+    below: Option<AnyElement>,
+}
+
+impl Row {
+    pub fn new(title: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
+        Self { title: title.into(), text: text.into(), control: None, wide: false, below: None }
+    }
+
+    pub fn bare(what: impl IntoElement) -> Self {
+        Self::new("", "").below(what)
+    }
+
+    pub fn control(self, control: impl IntoElement) -> Self {
+        Self { control: Some(control.into_any_element()), ..self }
+    }
+
+    pub fn wide(self, control: impl IntoElement) -> Self {
+        Self { wide: true, ..self.control(control) }
+    }
+
+    pub fn below(self, what: impl IntoElement) -> Self {
+        Self { below: Some(what.into_any_element()), ..self }
+    }
+
+    fn says(&self, wanted: &str) -> bool {
+        let text = format!("{} {}", self.title, self.text).to_lowercase();
+        !self.title.is_empty() && wanted.split_whitespace().all(|word| text.contains(word))
+    }
+
+    fn draw(self, first: bool, narrow: bool, cx: &App) -> Div {
+        let colors = palette(cx);
+        let under = narrow && self.wide;
+        let words = (!self.title.is_empty()).then(|| {
+            let title = div().text_size(px(15.)).line_height(px(21.)).font_weight(FontWeight::SEMIBOLD);
+            div().min_w_0().when(!under, |el| el.flex_1()).child(title.child(self.title)).when(
+                !self.text.is_empty(),
+                |el| {
+                    el.child(
+                        div()
+                            .max_w(px(560.))
+                            .text_size(px(13.5))
+                            .line_height(px(20.))
+                            .text_color(colors.muted)
+                            .child(self.text),
+                    )
+                },
+            )
+        });
+        let head = words.map(|words| {
+            div()
+                .flex()
+                .gap(px(if under { 10. } else { 20. }))
+                .map(|el| if under { el.flex_col().items_start() } else { el.items_center() })
+                .child(words)
+                .children(self.control.map(|control| div().flex_none().max_w_full().child(control)))
+        });
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .py(px(14.))
+            .when(!first, |el| el.border_t_1().border_color(colors.line))
+            .children(head)
+            .children(self.below)
+    }
+}
+
+pub struct Group {
+    title: &'static str,
+    about: Option<&'static str>,
+    rows: Vec<Row>,
+}
+
+impl Group {
+    pub fn new(title: &'static str, rows: Vec<Row>) -> Self {
+        Self { title, about: None, rows }
+    }
+
+    pub fn about(self, text: &'static str) -> Self {
+        Self { about: Some(text), ..self }
+    }
+
+    fn draw(self, narrow: bool, cx: &App) -> Div {
+        let about = self
+            .about
+            .map(|text| div().text_size(px(14.)).line_height(px(21.)).text_color(palette(cx).muted).child(text));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(heading(self.title, cx))
+            .children(about)
+            .child(div().pt(px(8.)).child(listed(self.rows, narrow, cx)))
+    }
+}
+
+/// Settings in a box, with a line between them.
+pub fn listed(rows: Vec<Row>, narrow: bool, cx: &App) -> Div {
+    let rows = rows.into_iter().enumerate().map(|(ix, row)| row.draw(ix == 0, narrow, cx));
+    panel(cx).py(px(4.)).children(rows)
 }
 
 type Choice = (&'static str, &'static str);
@@ -76,13 +224,102 @@ type Choice = (&'static str, &'static str);
 fn save(key: &str, value: &str, cx: &mut App) {
     let core = Core::get(cx);
     if let Err(error) = core.store.set_setting(key, value) {
-        log::error!("saving {key}: {error}");
+        return say(format!("That was not kept. {error}"), cx);
     }
     cx.global_mut::<Theme>().read(&core.store);
-    cx.refresh_windows();
-    if key == "language" {
-        keep_own(cx);
+    match key {
+        "language" => keep_own(cx),
+        "look.calm" => cx.set_reduce_motion(value == "1"),
+        "art.space" => art::keep_within(&core),
+        anilist_sync::LIBRARY | anilist_sync::REMOVE => anilist_sync::shortly(),
+        _ => {}
     }
+    cx.refresh_windows();
+}
+
+/// Something to pick from: side by side when there is room for that, or in a menu.
+fn picker(
+    id: &'static str,
+    title: &'static str,
+    choices: &'static [Choice],
+    now: String,
+    cx: &App,
+    on_pick: impl Fn(&'static str, &mut App) + 'static,
+) -> AnyElement {
+    let longest = choices.iter().map(|(_, label)| label.chars().count()).max().unwrap_or(0);
+    // What fits on a phone.
+    if choices.len() as f32 * (longest as f32 * 7.8 + 36.) < 310. {
+        let chosen = choices.iter().find(|(value, _)| *value == now).map_or("", |(value, _)| *value);
+        return segmented(id, choices, chosen, cx, move |value, _, cx| on_pick(value, cx)).into_any_element();
+    }
+    let label = choices.iter().find(|(value, _)| *value == now).map_or(now.clone(), |(_, label)| label.to_string());
+    let on_pick = Rc::new(on_pick);
+    let colors = palette(cx);
+    stepped(pressable(div().id(id), format!("{title}: {label}"), cx), colors.raised, colors.text.opacity(0.08))
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(40.))
+        .pl(px(14.))
+        .pr(px(6.))
+        .text_size(px(14.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .child(label)
+        .child(icon("arrow-up-down", 24., colors.accent))
+        .on_click(move |event, window, cx| {
+            let (now, on_pick) = (now.clone(), on_pick.clone());
+            menu(title, event.position(), window, cx, move |_| {
+                let items = choices.iter().map(|(value, label)| {
+                    let on_pick = on_pick.clone();
+                    Item::choice(*label, *value == now, move |_, cx| on_pick(value, cx))
+                });
+                items.collect()
+            });
+        })
+        .into_any_element()
+}
+
+fn kept(key: &str, fallback: &str, cx: &App) -> String {
+    Core::get(cx).store.setting(key).unwrap_or_else(|| fallback.to_owned())
+}
+
+/// A setting with a few values.
+pub fn pick(
+    key: &'static str,
+    title: &'static str,
+    text: &'static str,
+    choices: &'static [Choice],
+    fallback: &str,
+    cx: &App,
+) -> Row {
+    Row::new(title, text).wide(picker(key, title, choices, kept(key, fallback, cx), cx, move |v, cx| save(key, v, cx)))
+}
+
+/// A setting that is on or off.
+fn toggle(key: &'static str, title: &'static str, text: &'static str, usual: bool, cx: &App) -> Row {
+    let on = kept(key, if usual { "1" } else { "0" }, cx) == "1";
+    let switch = switch(key, title, on, cx).on_click(move |_, _, cx| save(key, if on { "0" } else { "1" }, cx));
+    Row::new(title, text).control(switch)
+}
+
+// How pages look is one setting, which the reader reads and writes too.
+const PAPER: &str = "reader.look";
+
+fn paper(cx: &App) -> Map<String, Value> {
+    serde_json::from_str(&kept(PAPER, "{}", cx)).unwrap_or_default()
+}
+
+fn change_paper(name: &str, value: Value, cx: &mut App) {
+    let mut all = paper(cx);
+    all.insert(name.into(), value);
+    save(PAPER, &Value::Object(all).to_string(), cx);
+}
+
+fn paper_toggle(name: &'static str, title: &'static str, text: &'static str, cx: &App) -> Row {
+    let on = paper(cx).get(name).and_then(Value::as_bool).unwrap_or(false);
+    let switch = switch(name, title, on, cx).on_click(move |_, _, cx| change_paper(name, Value::Bool(!on), cx));
+    Row::new(title, text).control(switch)
 }
 
 /// Has what comes with Komado here, in the language chosen.
@@ -97,36 +334,8 @@ pub fn keep_own(cx: &mut App) {
     .detach();
 }
 
-/// A box with the name of a setting and what it does.
-fn about(title: &'static str, text: &'static str, cx: &App) -> Div {
-    panel(cx)
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(heading(title, cx).text_size(px(25.)))
-        .child(div().text_size(px(14.)).line_height(px(21.)).text_color(palette(cx).muted).child(text))
-}
-
-/// One setting: what it is, and the values it can have.
-fn setting(
-    key: &'static str,
-    title: &'static str,
-    text: &'static str,
-    choices: &[Choice],
-    fallback: &str,
-    cx: &App,
-) -> Div {
-    let now = Core::get(cx).store.setting(key).unwrap_or_else(|| fallback.to_owned());
-    about(title, text, cx).child(div().flex().flex_wrap().gap(px(8.)).pt(px(12.)).children(
-        choices.iter().enumerate().map(|(ix, (value, label))| {
-            let value = *value;
-            chip((key, ix), *label, now == value, cx).on_click(move |_, _, cx| save(key, value, cx))
-        }),
-    ))
-}
-
-pub fn language(cx: &App) -> Div {
-    setting(
+pub fn language(cx: &App) -> Row {
+    pick(
         "language",
         "Language of sources",
         "Only sources in this language, and those with several, are searched.",
@@ -137,7 +346,7 @@ pub fn language(cx: &App) -> Div {
 }
 
 /// How light the app is, and its colour.
-pub fn look(cx: &App) -> Div {
+pub fn look(cx: &App) -> Vec<Row> {
     let colors = palette(cx);
     let store = &Core::get(cx).store;
     let (base, _) = crate::theme::chosen(store);
@@ -151,7 +360,7 @@ pub fn look(cx: &App) -> Div {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .max_w(px(200.))
+            .max_w(px(230.))
             .gap(px(8.))
             .rounded(PANEL)
             .p(px(4.))
@@ -188,21 +397,13 @@ pub fn look(cx: &App) -> Div {
             )
             .on_click(move |_, _, cx| save("look.accent", id, cx))
     });
-    about("Look", "By default the app takes the colour of the title it shows.", cx)
-        .child(div().flex().gap(px(8.)).pt(px(12.)).mx(px(-4.)).children(bases))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(8.))
-                .pt(px(12.))
-                .child(
-                    chip("artwork", "From the artwork", accent.is_empty(), cx)
-                        .on_click(|_, _, cx| save("look.accent", "", cx)),
-                )
-                .children(swatches),
-        )
+    let artwork =
+        chip("artwork", "From the artwork", accent.is_empty(), cx).on_click(|_, _, cx| save("look.accent", "", cx));
+    vec![
+        Row::bare(div().flex().gap(px(8.)).mx(px(-4.)).children(bases)),
+        Row::new("Colour", "Komado takes the colour of the title it shows, unless you choose one.")
+            .below(div().flex().flex_wrap().items_center().gap(px(8.)).child(artwork).children(swatches)),
+    ]
 }
 
 /// The app this light, in small.
@@ -276,7 +477,7 @@ fn keys(cx: &App) -> Div {
             ],
         ),
     ];
-    panel(cx).flex().flex_col().gap(px(16.)).child(heading("Keyboard", cx)).children(places.map(|(place, keys)| {
+    div().flex().flex_col().gap(px(16.)).py(px(6.)).children(places.map(|(place, keys)| {
         div()
             .flex()
             .flex_col()
@@ -304,8 +505,7 @@ fn keys(cx: &App) -> Div {
 }
 
 /// Where downloads go.
-fn folder(cx: &mut Context<Settings>) -> Div {
-    let colors = palette(cx);
+fn folder(cx: &mut Context<Settings>) -> Row {
     let now = downloads::root(&Core::get(cx)).display().to_string();
     let choose = cx.listener(|_, _, _, cx| {
         let chosen = cx.prompt_for_paths(PathPromptOptions {
@@ -334,43 +534,48 @@ fn folder(cx: &mut Context<Settings>) -> Div {
         })
         .detach();
     });
-    panel(cx)
-        .flex()
-        .flex_col()
-        .items_start()
-        .gap(px(4.))
-        .child(heading("Downloads folder", cx).text_size(px(25.)))
-        .child(
-            div()
-                .text_size(px(14.))
-                .line_height(px(21.))
-                .text_color(colors.muted)
-                .child(format!("{now}. What is downloaded already stays where it is.")),
-        )
-        .child(
-            div()
-                .pt(px(12.))
-                .child(button("folder", "Choose a folder", Some("folder-open"), Tone::Quiet, cx).on_click(choose)),
-        )
+    Row::new("Folder", format!("{now}. What is downloaded already stays where it is."))
+        .wide(button("folder", "Choose", Some("folder-open"), Tone::Quiet, cx).on_click(choose))
 }
 
-impl Render for Settings {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = palette(cx);
-        let (left, right) = column(window);
-        let parts = PARTS.map(|(part, label, name)| {
-            let on = part == self.part;
-            let color = if on { colors.on_accent } else { colors.muted };
-            chip(label, label, on, cx)
-                .flex_row_reverse()
-                .child(icon(name, 24., color))
-                .on_click(cx.listener(move |page, _, _, cx| page.show(part, cx)))
-        });
-        let shown = match self.part {
-            Part::General => vec![
-                look(cx),
-                language(cx),
-                setting(
+// The parts
+
+fn looks(cx: &App) -> Vec<Group> {
+    vec![
+        Group::new("Theme", look(cx)),
+        Group::new(
+            "Motion",
+            vec![
+                pick(
+                    "look.waves",
+                    "Waves behind the pages",
+                    "They rest by themselves when you do nothing, or use another window.",
+                    &[("", "Moving"), ("still", "Still"), ("off", "None")],
+                    "",
+                    cx,
+                ),
+                toggle("look.opening", "Opening", "The cat that builds itself when Komado starts.", true, cx),
+                toggle(
+                    "look.calm",
+                    "Less movement",
+                    "Pages, menus and pictures appear without sliding or fading.",
+                    false,
+                    cx,
+                ),
+            ],
+        ),
+        Group::new(
+            "Layout",
+            vec![
+                pick(
+                    "look.covers",
+                    "Size of covers",
+                    "On shelves, in the library and in search.",
+                    &[("small", "Small"), ("", "Normal"), ("large", "Large")],
+                    "",
+                    cx,
+                ),
+                pick(
                     "look.start",
                     "Open on",
                     "The page Komado starts with.",
@@ -378,24 +583,266 @@ impl Render for Settings {
                     "",
                     cx,
                 ),
-                setting(
-                    "incognito",
-                    "Incognito",
-                    "While it is on, nothing you open is remembered: no history and no progress.",
-                    &[("0", "Off"), ("1", "On")],
-                    "0",
+            ],
+        ),
+    ]
+}
+
+fn reading(cx: &App) -> Vec<Group> {
+    let backdrop = paper(cx).get("backdrop").and_then(Value::as_str).unwrap_or("App").to_owned();
+    let backdrops = &[("App", "As the app"), ("Black", "Black"), ("Grey", "Grey"), ("White", "White")];
+    let backdrop = picker("backdrop", "Behind the pages", backdrops, backdrop, cx, |value, cx| {
+        change_paper("backdrop", value.into(), cx)
+    });
+    let mut turning = vec![
+        pick(
+            "reader.layout",
+            "Layout",
+            "Komado picks one from the shape of the pages. A series keeps what you choose while reading it.",
+            &[("", "Automatic"), ("pages", "One page"), ("double", "Two pages"), ("strip", "One long strip")],
+            "",
+            cx,
+        ),
+        pick(
+            "reader.direction",
+            "Direction",
+            "Which side the next page is on.",
+            &[("rtl", "Right to left"), ("ltr", "Left to right")],
+            "rtl",
+            cx,
+        ),
+    ];
+    if cfg!(target_os = "android") {
+        turning.push(pick(
+            "reader.volume",
+            "Volume buttons",
+            "What they do while you read.",
+            &[("", "Volume"), ("turn", "Turn pages")],
+            "",
+            cx,
+        ));
+    }
+    turning.push(pick(
+        "reader.ahead",
+        "Pages loaded ahead",
+        "More of them hide a slow connection. Fewer save data.",
+        &[("2", "2"), ("4", "4"), ("8", "8"), ("16", "16")],
+        "4",
+        cx,
+    ));
+    vec![
+        Group::new("Pages", turning),
+        Group::new(
+            "Paper",
+            vec![
+                Row::new("Behind the pages", "The colour around them.").wide(backdrop),
+                paper_toggle("trim", "Cut off empty borders", "Makes the drawing larger on small screens.", cx),
+                paper_toggle(
+                    "split",
+                    "Wide pages in halves",
+                    "One side after the other, when pages come one at a time.",
                     cx,
                 ),
-                setting(
-                    "adult",
-                    "18+ extensions",
-                    "Whether repositories list the ones marked as adult.",
-                    &[("0", "Hide"), ("1", "Show")],
-                    "0",
+                paper_toggle("grey", "Black and white", "Takes the colour out of pages.", cx),
+                paper_toggle("invert", "White pages in black", "Easier on the eyes in the dark.", cx),
+            ],
+        ),
+    ]
+}
+
+fn watching(cx: &App) -> Vec<Group> {
+    let style = button("subtitle-style", "Change", Some("pencil"), Tone::Quiet, cx)
+        .on_click(|_, window, cx| subtitles::edit(window, cx));
+    vec![
+        Group::new(
+            "Subtitles",
+            vec![
+                Row::new("Style", "Font, size, colour, edge, box and place, for every video.")
+                    .control(style)
+                    .below(subtitles::sample(px(150.), cx)),
+            ],
+        ),
+        Group::new(
+            "Video",
+            vec![
+                pick(
+                    "player.quality",
+                    "Picture quality",
+                    "The best one up to this is played first. Fewer lines need less data.",
+                    &[("", "Source’s choice"), ("2160", "Best"), ("1080", "1080p"), ("720", "720p"), ("480", "480p")],
+                    "",
                     cx,
                 ),
+                pick(
+                    "player.voice",
+                    "Voices",
+                    "Which kind of episode to start with, for sources that have both.",
+                    &[("", "Source’s choice"), ("sub", "Original"), ("dub", "Dubbed")],
+                    "",
+                    cx,
+                ),
+                words(cx),
+                pick(
+                    "player.decoder",
+                    "Video decoding",
+                    "The graphics card is faster. Change this if the picture is broken or green.",
+                    &[("", "Graphics card"), ("cpu", "Processor")],
+                    "",
+                    cx,
+                ),
+            ],
+        ),
+        Group::new(
+            "Playing",
+            vec![
+                pick(
+                    "player.speed",
+                    "Speed",
+                    "For titles you have not watched yet. Each keeps the one it was watched at.",
+                    &[
+                        ("0.5", "0.5×"),
+                        ("0.75", "0.75×"),
+                        ("1", "1×"),
+                        ("1.25", "1.25×"),
+                        ("1.5", "1.5×"),
+                        ("1.75", "1.75×"),
+                        ("2", "2×"),
+                    ],
+                    "1",
+                    cx,
+                ),
+                pick(
+                    "player.step",
+                    "One jump",
+                    if cfg!(target_os = "android") {
+                        "How far a double tap on a side goes."
+                    } else {
+                        "How far the left and right arrow keys go."
+                    },
+                    &[
+                        ("3", "3 seconds"),
+                        ("5", "5 seconds"),
+                        ("10", "10 seconds"),
+                        ("15", "15 seconds"),
+                        ("30", "30 seconds"),
+                    ],
+                    if cfg!(target_os = "android") { "10" } else { "5" },
+                    cx,
+                ),
+                pick(
+                    "player.skip",
+                    "Openings and endings",
+                    "Where they are comes from the source, or from AniSkip.",
+                    &[("button", "Show a button"), ("auto", "Skip them"), ("off", "Leave them")],
+                    "button",
+                    cx,
+                ),
+                pick(
+                    "player.next",
+                    "At the end of an episode",
+                    "After a few that started by themselves, Komado asks if you are still there.",
+                    &[("1", "Next one in 5 seconds"), ("now", "Next one at once"), ("0", "Stop")],
+                    "1",
+                    cx,
+                ),
+                pick(
+                    "player.finished",
+                    "Counts as watched",
+                    "How much of an episode it takes. Then it is marked here, and on your lists.",
+                    &[("75", "75 %"), ("80", "80 %"), ("85", "85 %"), ("90", "90 %"), ("95", "95 %")],
+                    "90",
+                    cx,
+                ),
+            ],
+        ),
+    ]
+}
+
+fn library(cx: &App) -> Vec<Group> {
+    vec![
+        Group::new(
+            "New episodes and chapters",
+            vec![
+                pick(
+                    "updates.every",
+                    "Look for them",
+                    "For the titles in your library, when Komado opens. What is new is listed under Activity.",
+                    EVERY,
+                    "12",
+                    cx,
+                ),
+                pick(
+                    "updates.only",
+                    "Which titles",
+                    "Those that have ended are left alone. A list can be left out too: press and hold it in the library.",
+                    ONLY,
+                    "",
+                    cx,
+                ),
+                toggle("updates.notify", "Notifications", "Tells you when something new is out.", true, cx),
+            ],
+        ),
+        Group::new("Sources", vec![language(cx)]),
+        Group::new("Your own files", vec![own_files(cx)]),
+        Group::new("Backups", vec![backups(cx)]),
+    ]
+}
+
+fn downloading(cx: &mut Context<Settings>) -> Vec<Group> {
+    let mut place = vec![pick(
+        "art.space",
+        "Room for pictures",
+        "Covers and pages are kept, so they show at once. The ones seen longest ago go first.",
+        &[("256", "256 MB"), ("512", "512 MB"), ("1024", "1 GB"), ("2048", "2 GB"), ("5120", "5 GB")],
+        art::SPACE,
+        cx,
+    )];
+    place.push(pictures(cx));
+    let mut rules = vec![
+        toggle(
+            "downloads.new",
+            "Download what is new",
+            "Episodes and chapters of the titles in your library, as they are found.",
+            false,
+            cx,
+        ),
+        pick(
+            "downloads.ahead",
+            "Download ahead",
+            "Once you finish one, the next ones are downloaded.",
+            &[("0", "Off"), ("1", "Next one"), ("2", "Next 2"), ("3", "Next 3"), ("5", "Next 5")],
+            "0",
+            cx,
+        ),
+        toggle(
+            "downloads.clear",
+            "Remove what you finished",
+            "Makes room as soon as you leave a finished episode or chapter.",
+            false,
+            cx,
+        ),
+    ];
+    if cfg!(target_os = "android") {
+        rules.push(toggle(
+            "downloads.wifi",
+            "Only over Wi-Fi",
+            "Mobile data may cost you. Downloads wait until there is Wi-Fi.",
+            false,
+            cx,
+        ));
+    } else {
+        rules.push(folder(cx));
+    }
+    vec![Group::new("Downloads", rules), Group::new("Kept pictures", place)]
+}
+
+fn privacy(cx: &App) -> Vec<Group> {
+    vec![
+        Group::new(
+            "Lock",
+            vec![
                 locking(cx),
-                setting(
+                pick(
                     "lock.after",
                     "Lock again",
                     "Once a PIN is set, how long you can be away before it is asked for.",
@@ -409,218 +856,161 @@ impl Render for Settings {
                     cx,
                 ),
             ],
-            Part::Reading => vec![
-                setting(
-                    "reader.layout",
-                    "Manga pages",
-                    "Komado picks one from the shape of the pages. A series keeps what you choose while reading it.",
-                    &[
-                        ("", "Automatic"),
-                        ("pages", "One at a time"),
-                        ("double", "Two at a time"),
-                        ("strip", "One long strip"),
-                    ],
-                    "",
+        ),
+        Group::new(
+            "What is remembered and shown",
+            vec![
+                toggle(
+                    "incognito",
+                    "Incognito",
+                    "While it is on, nothing you open is remembered: no history and no progress.",
+                    false,
                     cx,
                 ),
-                setting(
-                    "reader.direction",
-                    "Reading direction",
-                    "Which side the next page is on.",
-                    &[("rtl", "Right to left"), ("ltr", "Left to right")],
-                    "rtl",
-                    cx,
-                ),
-            ]
-            .into_iter()
-            .chain(cfg!(target_os = "android").then(|| {
-                setting(
-                    "reader.volume",
-                    "Volume buttons",
-                    "What they do while you read.",
-                    &[("", "Change the volume"), ("turn", "Turn pages")],
-                    "",
-                    cx,
-                )
-            }))
-            .collect(),
-            Part::Watching => vec![
-                setting(
-                    "player.quality",
-                    "Picture quality",
-                    "The best one up to this is played first. Fewer lines need less data.",
-                    &[("", "Source's choice"), ("2160", "Best"), ("1080", "1080p"), ("720", "720p"), ("480", "480p")],
-                    "",
-                    cx,
-                ),
-                setting(
-                    "player.voice",
-                    "Voices",
-                    "Which kind of episode to start with, for sources that have both.",
-                    &[("", "Source's choice"), ("sub", "Original"), ("dub", "Dubbed")],
-                    "",
-                    cx,
-                ),
-                words(cx),
-                setting(
-                    "player.skip",
-                    "Openings and endings",
-                    "Where they are comes from the source, or from AniSkip.",
-                    &[("button", "Show a button"), ("auto", "Skip them"), ("off", "Leave them")],
-                    "button",
-                    cx,
-                ),
-                setting(
-                    "player.next",
-                    "At the end of an episode",
-                    "Whether the next one starts by itself. After a few of them Komado asks if you are still there.",
-                    &[("1", "Play the next in 5 seconds"), ("now", "At once"), ("0", "Stop")],
-                    "1",
-                    cx,
-                ),
-                setting(
-                    "player.subtitle-color",
-                    "Colour of subtitles",
-                    "Those drawn by the people who made them keep their own.",
-                    &[("", "White"), ("yellow", "Yellow"), ("blue", "Light blue"), ("grey", "Grey")],
-                    "",
-                    cx,
-                ),
-                setting(
-                    "player.subtitle-edge",
-                    "Edge of subtitles",
-                    "What sets them apart from the picture.",
-                    &[("", "Outline"), ("thick", "Thick outline"), ("box", "Dark box")],
-                    "",
-                    cx,
-                ),
-                setting(
-                    "player.decoder",
-                    "Video decoding",
-                    "The graphics card is faster. Change this if the picture is broken or green.",
-                    &[("", "Graphics card"), ("cpu", "Processor")],
-                    "",
-                    cx,
-                ),
+                toggle("adult", "18+ extensions", "Whether repositories list the ones marked as adult.", false, cx),
             ],
-            Part::Library => {
-                let mut shown = vec![
-                    setting(
-                        "updates.every",
-                        "Look for new episodes and chapters",
-                        "Of the titles in your library, when Komado opens. What is new is listed under Activity.",
-                        EVERY,
-                        "12",
-                        cx,
-                    ),
-                    setting(
-                        "updates.only",
-                        "Which titles to look at",
-                        "Those that have ended are left alone. A list can be left out too: press and hold it in the library.",
-                        ONLY,
-                        "",
-                        cx,
-                    ),
-                    setting(
-                        "updates.notify",
-                        "Notifications",
-                        "Tells you through the system when something new is out.",
-                        &[("1", "On"), ("0", "Off")],
-                        "1",
-                        cx,
-                    ),
-                    setting(
-                        "downloads.new",
-                        "Download what is new",
-                        "New episodes and chapters of the titles in your library, as they are found.",
-                        &[("0", "Off"), ("1", "On")],
-                        "0",
-                        cx,
-                    ),
-                    setting(
-                        "downloads.ahead",
-                        "Download ahead",
-                        "Once you finish one, the next ones are downloaded.",
-                        &[("0", "Off"), ("1", "Next one"), ("2", "Next 2"), ("3", "Next 3"), ("5", "Next 5")],
-                        "0",
-                        cx,
-                    ),
-                    setting(
-                        "downloads.clear",
-                        "Remove downloads you finished",
-                        "Makes room as soon as you leave a finished episode or chapter.",
-                        &[("0", "Off"), ("1", "On")],
-                        "0",
-                        cx,
-                    ),
-                ];
-                if cfg!(target_os = "android") {
-                    shown.push(setting(
-                        "downloads.wifi",
-                        "Download over",
-                        "Mobile data may cost you. With Wi-Fi only, downloads wait until there is some.",
-                        &[("0", "Any connection"), ("1", "Wi-Fi only")],
-                        "0",
-                        cx,
-                    ));
-                } else {
-                    shown.push(folder(cx));
+        ),
+    ]
+}
+
+fn about(cx: &App) -> Vec<Group> {
+    let code = button("source-code", "Source code", Some("external-link"), Tone::Quiet, cx)
+        .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY")));
+    let komado = Row::new(
+        concat!("Komado ", env!("CARGO_PKG_VERSION")),
+        "Free software under the GPL, version 3 or later. Titles and artwork come from AniList. The extension host comes from SCANCORE.",
+    );
+    let mut groups = vec![Group::new("About", vec![komado.wide(code)])];
+    // Phones can have keyboards too, but few do.
+    if !cfg!(target_os = "android") {
+        groups.push(Group::new("Keyboard", vec![Row::bare(keys(cx))]));
+    }
+    groups
+}
+
+impl Settings {
+    fn groups(&self, part: Part, window: &Window, cx: &mut Context<Self>) -> Vec<Group> {
+        match part {
+            Part::Look => looks(cx),
+            Part::Reading => reading(cx),
+            Part::Watching => watching(cx),
+            Part::Library => library(cx),
+            Part::Downloads => downloading(cx),
+            Part::Sync => accounts(self.all_events, window, cx),
+            Part::Privacy => privacy(cx),
+            Part::About => about(cx),
+        }
+    }
+
+    /// What is shown: a part, or what was looked for in all of them.
+    fn shown(&self, narrow: bool, window: &Window, cx: &mut Context<Self>) -> Div {
+        let wanted = self.wanted.read(cx).text().trim().to_lowercase();
+        let page = div().flex().flex_col().gap(px(30.));
+        if wanted.is_empty() {
+            let groups = self.groups(self.part, window, cx);
+            return page.children(groups.into_iter().map(|group| group.draw(narrow, cx)).collect::<Vec<_>>());
+        }
+        let mut found = Vec::new();
+        for (part, ..) in PARTS {
+            for mut group in self.groups(part, window, cx) {
+                let whole = group.title.to_lowercase().contains(&wanted);
+                group.rows.retain(|row| whole || row.says(&wanted));
+                if !group.rows.is_empty() {
+                    found.push(group.draw(narrow, cx));
                 }
-                shown.extend([own_files(cx), pictures(cx)]);
-                shown
             }
-            Part::Accounts => vec![accounts(cx), backups(cx)],
-            Part::About => {
-                let about =
-                        panel(cx)
-                            .flex()
-                            .flex_col()
-                            .items_start()
-                            .gap(px(12.))
-                            .child(heading("About", cx))
-                            .child(
-                                div().text_size(px(14.)).line_height(px(21.)).text_color(colors.muted).child(concat!(
-                                    "Komado ",
-                                    env!("CARGO_PKG_VERSION"),
-                                    ". Free software under the GPL, version 3 or later. Titles and artwork come from AniList. The extension host comes from SCANCORE."
-                                )),
-                            )
-                            .child(
-                                button("source-code", "Source code", Some("external-link"), Tone::Quiet, cx)
-                                    .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY"))),
-                            );
-                // Phones can have keyboards too, but few do.
-                if cfg!(target_os = "android") { vec![about] } else { vec![about, keys(cx)] }
-            }
-        };
-        div()
-            .id("settings")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .pb(safe_bottom(window))
-            .child(page_title("Settings", None::<&str>, None, window, cx).px(left))
-            .child(
-                div()
-                    .id("parts")
-                    .flex()
-                    .gap(px(8.))
-                    .py(px(16.))
-                    .overflow_x_scroll()
-                    .restrict_scroll_to_axis()
-                    .child(div().flex_none().w(left - px(8.)))
-                    .children(parts)
-                    .child(div().flex_none().w(right - px(8.))),
-            )
-            .child(div().pl(left).pr(right).child(if two_abreast(window) {
-                let (mut first, mut second) = (Vec::new(), Vec::new());
-                for (ix, one) in shown.into_iter().enumerate() {
-                    if ix % 2 == 0 { first.push(one) } else { second.push(one) }
-                }
-                let side = |shown| div().flex_1().min_w_0().flex().flex_col().gap(px(12.)).children(shown);
-                div().flex().items_start().gap(px(12.)).child(side(first)).child(side(second))
-            } else {
-                div().flex().flex_col().gap(px(12.)).children(shown)
-            }))
+        }
+        if found.is_empty() {
+            return page.child(notice(Pose::Worry, "No setting like that", "Try a shorter word.", cx));
+        }
+        page.children(found)
+    }
+
+    /// The parts beside each other on a phone, and under each other elsewhere.
+    fn part(
+        &self,
+        (part, label, name, _): (Part, &'static str, &'static str, &str),
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let colors = palette(cx);
+        let on = part == self.part && self.wanted.read(cx).text().is_empty();
+        let ground = if on { colors.accent.opacity(0.16) } else { transparent_black() };
+        let over = if on { transparent_black() } else { colors.text.opacity(0.06) };
+        stepped(pressable(div().id(label), label, cx), ground, over)
+            .aria_selected(on)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(12.))
+            .h(px(44.))
+            .px(px(12.))
+            .text_size(px(15.))
+            .whitespace_nowrap()
+            .font_weight(if on { FontWeight::BOLD } else { FontWeight::MEDIUM })
+            .text_color(if on { colors.text } else { colors.muted })
+            .hover(|s| s.text_color(colors.text))
+            .active(|s| s.opacity(0.7))
+            .child(icon(name, 24., if on { colors.accent } else { colors.muted }))
+            .child(label)
+            .on_click(cx.listener(move |page, _, window, cx| page.show(part, window, cx)))
+    }
+}
+
+impl Render for Settings {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (left, right) = column(window);
+        let narrow = !two_abreast(window);
+        let shown = self.shown(compact(window), window, cx);
+        let search = field("search", &self.wanted, cx);
+        if narrow {
+            let parts = PARTS.map(|(part, label, name, _)| {
+                let on = part == self.part && self.wanted.read(cx).text().is_empty();
+                let color = if on { palette(cx).on_accent } else { palette(cx).muted };
+                chip(label, label, on, cx)
+                    .flex_row_reverse()
+                    .child(icon(name, 24., color))
+                    .on_click(cx.listener(move |page, _, window, cx| page.show(part, window, cx)))
+            });
+            return div()
+                .id("settings")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .pb(safe_bottom(window))
+                .child(page_title("Settings", None::<&str>, None, window, cx).px(left))
+                .child(div().pl(left).pr(right).pt(px(12.)).child(search))
+                .child(
+                    div()
+                        .id("parts")
+                        .flex()
+                        .gap(px(8.))
+                        .py(px(16.))
+                        .overflow_x_scroll()
+                        .restrict_scroll_to_axis()
+                        .child(div().flex_none().w(left - px(8.)))
+                        .children(parts)
+                        .child(div().flex_none().w(right - px(8.))),
+                )
+                .child(div().pl(left).pr(right).pt(px(8.)).child(shown));
+        }
+        let top = safe_top(window) + px(32.);
+        let name = div().font_family(DISPLAY).text_size(px(58.)).line_height(CONTROL).pb(px(20.)).child("Settings");
+        let parts = PARTS.map(|part| self.part(part, cx));
+        let parts = div().flex().flex_col().gap(px(4.)).pt(px(14.)).children(parts);
+        let side = div().flex_none().w(px(236.)).pt(top).child(name).child(search).child(parts);
+        div().id("settings").size_full().flex().pl(left).child(side).child(
+            div()
+                .id("shown")
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .pl(px(36.))
+                .pr(right)
+                .pt(top + px(6.))
+                .pb(safe_bottom(window))
+                .child(shown),
+        )
     }
 }

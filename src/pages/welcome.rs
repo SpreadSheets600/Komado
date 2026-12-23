@@ -5,7 +5,7 @@ use crate::mascot::{Pose, cat};
 use crate::pages::{
     home::Home,
     keeping::bring_in,
-    settings::{language, look},
+    settings::{language, listed, look},
 };
 use crate::theme::{DISPLAY, palette};
 use crate::ui::*;
@@ -126,8 +126,7 @@ impl Render for Welcome {
                                 .text_color(colors.text.opacity(0.75))
                                 .child(about),
                         )
-                        .child(look(cx))
-                        .child(language(cx))
+                        .child(listed(look(cx).into_iter().chain([language(cx)]).collect(), narrow, cx))
                         .child(actions),
                 ),
             )

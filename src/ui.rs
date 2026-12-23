@@ -4,7 +4,7 @@ use crate::art::{Art, ArtKey, Fit, soonest};
 use crate::mascot::{Pose, cat};
 use crate::model::Work;
 use crate::pixel::{self, LARGE, STEP, block, framed, stepped};
-use crate::theme::{DISPLAY, Palette, palette, palette_of, parse_hex};
+use crate::theme::{DISPLAY, Palette, Theme, palette, palette_of, parse_hex};
 use gpui::{prelude::*, *};
 use std::{
     cell::Cell,
@@ -270,6 +270,30 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
         .child(framed(colors.raised, colors.line, STEP))
         // A grid, for its columns are all as wide as the widest.
         .child(div().relative().w_full().grid().grid_cols(choices.len() as u16).children(pill).children(buttons))
+}
+
+/// Something that is on or off: a square that jumps from one side to the other.
+pub fn switch(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, cx: &App) -> Stateful<Div> {
+    const KNOB: f32 = 18.;
+    let colors = palette(cx);
+    let ground = if on { colors.accent } else { colors.raised };
+    let line = if on { colors.accent } else { colors.muted };
+    let knob = div()
+        .absolute()
+        .top(px(5.))
+        .size(px(KNOB))
+        .child(block(if on { colors.on_accent } else { colors.muted }, STEP));
+    pressable(div().id(id), label, cx)
+        .role(Role::Switch)
+        .aria_toggled(if on { Toggled::True } else { Toggled::False })
+        .relative()
+        .flex_none()
+        .w(px(56.))
+        .h(px(32.))
+        .child(framed(ground, line, STEP))
+        .child(knob.with_spring("knob", SpringAnimation::new(SNAPPY).to(if on { 1f32 } else { 0. }), |el, t| {
+            el.left(px(5. + 24. * t))
+        }))
 }
 
 /// A short fact in a box of its own.
@@ -719,8 +743,9 @@ pub fn card(
         )
 }
 
-pub fn card_width(window: &Window) -> Pixels {
-    if compact(window) { px(118.) } else { px(168.) }
+/// How wide covers are, of the size chosen for them.
+pub fn card_width(window: &Window, cx: &App) -> Pixels {
+    cx.global::<Theme>().covers * if compact(window) { px(118.) } else { px(168.) }
 }
 
 /// A row that scrolls sideways, to the edges of the page. `more` leads to the rest of it.
@@ -797,9 +822,10 @@ fn glide(handle: ScrollHandle, to: Pixels, window: &mut Window) {
 }
 
 /// Columns that fit across a page, and how wide each is.
-pub fn columns(window: &Window) -> (usize, Pixels, Pixels) {
+pub fn columns(window: &Window, cx: &App) -> (usize, Pixels, Pixels) {
     let (left, right) = gutters(window);
     let (least, gap) = if compact(window) { (px(104.), px(12.)) } else { (px(150.), px(16.)) };
+    let least = least * cx.global::<Theme>().covers;
     let room = page_width(window) - left - right;
     let count = (((room + gap) / (least + gap)).floor() as usize).max(1);
     (count, (room - gap * (count - 1) as f32) / count as f32, gap)

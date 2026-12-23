@@ -15,11 +15,15 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
 use url::Url;
 
 pub const USER_AGENT: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36";
+
+/// How long the host may do nothing before it is stopped.
+const UNUSED: Duration = Duration::from_secs(5 * 60);
 
 /// A site that wants to see a browser before it answers.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,6 +49,9 @@ struct Inner {
     next: AtomicU64,
     link: Mutex<Option<Link>>,
     checks: Mutex<Vec<Check>>,
+    /// When it was last asked something, and those who need it although they ask nothing.
+    used: Mutex<Instant>,
+    held: Arc<()>,
 }
 
 impl Host {
@@ -55,7 +62,28 @@ impl Host {
             next: AtomicU64::new(1),
             link: Mutex::new(None),
             checks: Mutex::default(),
+            used: Mutex::new(Instant::now()),
+            held: Arc::default(),
         }))
+    }
+
+    /// Keeps it running for as long as this is kept: a video can come through it without a question.
+    pub fn hold(&self) -> Arc<()> {
+        self.0.held.clone()
+    }
+
+    /// Stops it when nobody has needed it for a while, for it takes a lot of memory. The next question
+    /// starts it again. On Android it is part of the app.
+    pub fn rest(&self) {
+        let inner = &self.0;
+        let idle = inner.used.lock().unwrap().elapsed() > UNUSED;
+        if cfg!(target_os = "android") || !idle || Arc::strong_count(&inner.held) > 1 {
+            return;
+        }
+        let mut link = inner.link.lock().unwrap();
+        if link.is_some() && inner.waiting.lock().unwrap().is_empty() {
+            *link = None;
+        }
     }
 
     pub async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T> {
@@ -125,6 +153,7 @@ impl Drop for Call {
 
 impl Inner {
     fn send(self: &Arc<Self>, id: u64, answer: oneshot::Sender<Result<Value>>, line: &str) -> Result<()> {
+        *self.used.lock().unwrap() = Instant::now();
         let mut link = self.link.lock().unwrap();
         let running = match link.as_mut() {
             Some(running) => running,

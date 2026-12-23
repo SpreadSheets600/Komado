@@ -236,6 +236,7 @@ pub fn start(core: &Core) {
     }
     let core = core.clone();
     std::thread::spawn(move || {
+        let _host = core.host.hold();
         let mut any = false;
         while !paused(&core)
             && let Some(next) = core.store.next_download().ok().flatten()

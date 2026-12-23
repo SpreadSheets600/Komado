@@ -405,13 +405,13 @@ impl Browse {
             let Some((name, works, handle)) = self.hits.get(ix - 1).cloned() else {
                 return self.end_of_all(window, cx).pl(left).pr(right).into_any_element();
             };
-            let width = card_width(window);
+            let width = card_width(window, cx);
             let cards =
                 works.iter().enumerate().map(|(at, work)| work_card(at, work, None, width, window, cx)).collect();
             let id = format!("{name}-{ix}");
             return shelf(id, name, None, &handle, cards, window, cx).pt_0().pb(px(16.)).into_any_element();
         }
-        let (count, width, gap) = columns(window);
+        let (count, width, gap) = columns(window, cx);
         let start = (ix - 1) * count;
         if start >= self.found.len() {
             return self.footer(window, cx).pl(left).pr(right).into_any_element();
@@ -668,7 +668,7 @@ async fn find(
 
 impl Render for Browse {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (count, ..) = columns(window);
+        let (count, ..) = columns(window, cx);
         // The header, the rows, and the end.
         let rows = 2 + if self.everywhere { self.hits.len() } else { self.found.len().div_ceil(count) };
         if self.columns != count || rows < self.list.item_count() {

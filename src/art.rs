@@ -28,7 +28,8 @@ use std::{
 
 const MAX_DOWNLOAD: u64 = 48 << 20;
 const MEMORY_BUDGET: usize = if cfg!(target_os = "android") { 100 << 20 } else { 120 << 20 };
-const DISK_BUDGET: u64 = 1 << 30;
+/// How much of the disk pictures may take, in MB, unless someone wants it otherwise.
+pub const SPACE: &str = "1024";
 /// GPUs refuse textures beyond a size, and strip chapters come as very tall images.
 const SLICE: u32 = 2048;
 
@@ -481,8 +482,15 @@ fn evict(window: &mut Window, cx: &mut App) {
     }
 }
 
-/// Deletes the images used longest ago once the cache folder is too big. Blocks.
-pub fn trim_disk(dir: &Path) {
+/// Makes room on the disk, if pictures take more than they may.
+pub fn keep_within(core: &Core) {
+    let space = core.store.setting("art.space").unwrap_or(SPACE.into()).parse().unwrap_or(1024);
+    let art = core.art.clone();
+    blocking::unblock(move || trim_disk(&art, space)).detach();
+}
+
+/// Deletes the images used longest ago once there are more than `space` MB of them. Blocks.
+fn trim_disk(dir: &Path, space: u64) {
     let Ok(files) = std::fs::read_dir(dir) else { return };
     let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = files
         .flatten()
@@ -494,7 +502,7 @@ pub fn trim_disk(dir: &Path) {
     let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
     files.sort();
     for (_, size, path) in files {
-        if total <= DISK_BUDGET {
+        if total <= space << 20 {
             break;
         }
         if std::fs::remove_file(path).is_ok() {

@@ -87,7 +87,8 @@ class PlayerActivity : Activity() {
     private var hasPrevious = false
     private var hasNext = false
     private var speed = 1f
-    private var subtitleSize = 1f
+    private var style = JSONObject()
+    private var step = 10
 
     /** How much later subtitles come than the file says. The playing thread reads it. */
     @Volatile private var subtitleDelay = 0L
@@ -143,7 +144,7 @@ class PlayerActivity : Activity() {
         val about = JSONObject(intent.getStringExtra("about") ?: "{}")
         accent = runCatching { Color.parseColor(about.optString("accent")) }.getOrDefault(getColor(R.color.accent))
         speed = about.optDouble("speed", 1.0).toFloat()
-        subtitleSize = about.optDouble("subtitleSize", 1.0).toFloat()
+        step = about.optInt("step", 10)
         goesOn = about.optBoolean("goesOn", true)
         skips = about.optString("skips", "button")
         subtitleDelay = (about.optDouble("subtitleDelay", 0.0) * 1000).toLong()
@@ -179,13 +180,12 @@ class PlayerActivity : Activity() {
         player.setPlaybackSpeed(speed)
         player.addListener(listener)
         view.player = player
-        view.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleSize)
-        view.subtitleView?.setStyle(subtitleStyle(about.optString("subtitleColor"), about.optString("subtitleEdge")))
+        dress(about.optJSONObject("style") ?: JSONObject())
 
         press(R.id.back) { finish() }
         press(R.id.play) { togglePlaying() }
-        press(R.id.sooner) { jump(-10) }
-        press(R.id.later) { jump(10) }
+        press(R.id.sooner) { jump(-step) }
+        press(R.id.later) { jump(step) }
         press(R.id.previous) { event("previous", "", 0.0, 0.0) }
         press(R.id.next) { event("next", "", 0.0, 0.0) }
         press(R.id.size) { changeSize() }
@@ -217,17 +217,34 @@ class PlayerActivity : Activity() {
         show(true)
     }
 
-    private fun subtitleStyle(color: String, edge: String): CaptionStyleCompat {
-        val letters = when (color) {
-            "yellow" -> 0xFFFFE14D
-            "blue" -> 0xFF9BD8FF
-            "grey" -> 0xFFC8C8C8
-            else -> 0xFFFFFFFF
+    /** Gives subtitles the look chosen for them, which the app describes. */
+    private fun dress(told: JSONObject) {
+        style = told
+        val words = view.subtitleView ?: return
+        val file = if (told.isNull("file")) null else runCatching { Typeface.createFromFile(told.getString("file")) }.getOrNull()
+        val edge = told.optString("edge", "outline")
+        val bold = told.optBoolean("bold") || edge == "thick"
+        val slant = told.optBoolean("italic")
+        val letters = when {
+            bold && slant -> Typeface.BOLD_ITALIC
+            bold -> Typeface.BOLD
+            slant -> Typeface.ITALIC
+            else -> Typeface.NORMAL
         }
-        val behind = if (edge == "box") 0xB0000000 else 0
-        val outline = if (edge == "box") CaptionStyleCompat.EDGE_TYPE_NONE else CaptionStyleCompat.EDGE_TYPE_OUTLINE
-        val face = if (edge == "thick") Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        return CaptionStyleCompat(letters.toInt(), behind.toInt(), Color.TRANSPARENT, outline, Color.BLACK, face)
+        val around = when (edge) {
+            "none" -> CaptionStyleCompat.EDGE_TYPE_NONE
+            "shadow" -> CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW
+            else -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
+        }
+        fun color(name: String, or: Int) = runCatching { Color.parseColor(told.getString(name)) }.getOrDefault(or)
+        val ground = Color.argb(told.optInt("ground") * 255 / 100, 0, 0, 0)
+        val rim = if (edge == "shadow") Color.BLACK else color("edge_color", Color.BLACK)
+        val face = Typeface.create(file ?: Typeface.DEFAULT, letters)
+        words.setStyle(CaptionStyleCompat(color("color", Color.WHITE), ground, Color.TRANSPARENT, around, rim, face))
+        words.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * told.optDouble("size", 1.0).toFloat())
+        words.setBottomPaddingFraction(SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION + told.optInt("height") / 100f)
+        words.setApplyEmbeddedStyles(!told.optBoolean("all"))
+        words.setApplyEmbeddedFontSizes(!told.optBoolean("all"))
     }
 
     /** Media3's own, with subtitles that can come sooner or later. */
@@ -278,6 +295,10 @@ class PlayerActivity : Activity() {
 
     private fun receive(method: String, text: String) {
         when (method) {
+            "style" -> {
+                dress(JSONObject(text))
+                fillSheet()
+            }
             "prepare" -> {
                 val about = JSONObject(text)
                 report("at")
@@ -515,12 +536,12 @@ class PlayerActivity : Activity() {
                     val side = event.x / touch.width
                     when {
                         side < 0.35f -> {
-                            jump(-10)
-                            say("10 s", R.drawable.rewind)
+                            jump(-step)
+                            say("$step s", R.drawable.rewind)
                         }
                         side > 0.65f -> {
-                            jump(10)
-                            say("10 s", R.drawable.fast_forward)
+                            jump(step)
+                            say("$step s", R.drawable.fast_forward)
                         }
                         else -> togglePlaying()
                     }
@@ -615,8 +636,8 @@ class PlayerActivity : Activity() {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> togglePlaying()
             KeyEvent.KEYCODE_MEDIA_PLAY -> player.play()
             KeyEvent.KEYCODE_MEDIA_PAUSE -> player.pause()
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> jump(10)
-            KeyEvent.KEYCODE_MEDIA_REWIND -> jump(-10)
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> jump(step)
+            KeyEvent.KEYCODE_MEDIA_REWIND -> jump(-step)
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (shown) return super.onKeyDown(code, event)
                 show(true)
@@ -624,7 +645,7 @@ class PlayerActivity : Activity() {
             }
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
                 if (shown) return super.onKeyDown(code, event)
-                jump(if (code == KeyEvent.KEYCODE_DPAD_LEFT) -10 else 10)
+                jump(if (code == KeyEvent.KEYCODE_DPAD_LEFT) -step else step)
                 say(time(player.currentPosition), 0)
             }
             else -> return super.onKeyDown(code, event)
@@ -662,14 +683,14 @@ class PlayerActivity : Activity() {
         group("Quality", videos.names, videos.on) { event("video", "", it.toDouble(), 0.0) }
         tracks("Audio", C.TRACK_TYPE_AUDIO, false)
         tracks("Subtitles", C.TRACK_TYPE_TEXT, true)
-        val sizes = listOf(0.75f, 1f, 1.3f, 1.7f)
-        group("Subtitle size", listOf("Small", "Normal", "Large", "Huge"), sizes.indexOf(subtitleSize)) {
-            subtitleSize = sizes[it]
-            view.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * subtitleSize)
-            event("choice", "subtitle-size=$subtitleSize", 0.0, 0.0)
-            fillSheet()
-        }
         if (player.currentTracks.containsType(C.TRACK_TYPE_TEXT)) {
+            style.optJSONArray("groups")?.let { groups ->
+                for (at in 0 until groups.length()) {
+                    val one = groups.getJSONObject(at)
+                    val names = one.getJSONArray("names").let { all -> List(all.length()) { all.getString(it) } }
+                    group(one.getString("title"), names, one.getInt("on")) { event("choice", "style=$at.$it", 0.0, 0.0) }
+                }
+            }
             val now = if (subtitleDelay == 0L) "In time" else "%+.1f s".format(subtitleDelay / 1000f)
             group("Subtitle timing", listOf("Sooner", now, "Later"), 1) {
                 subtitleDelay = if (it == 1) 0 else subtitleDelay + (it - 1) * 500

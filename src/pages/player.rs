@@ -7,11 +7,14 @@ use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::mpv::{Mpv, State, Track};
 use crate::overlay::say;
-use crate::pages::{pictures, stay_awake};
+use crate::pages::{pictures, stay_awake, subtitles};
 use crate::pixel::stepped;
+use crate::subtitles::{Style, folder};
 use crate::theme::{DISPLAY, palette};
 use crate::ui::*;
-use crate::video::{self, Chapter, Found, Stream, Video, choice, clock, is_finished, keep_choice, near_end, preferred};
+use crate::video::{
+    self, Chapter, Found, Stream, Video, choice, clock, is_finished, keep_choice, near_end, preferred, step,
+};
 use anyhow::Result;
 use futures::StreamExt;
 use gpui::{prelude::*, *};
@@ -30,9 +33,6 @@ const COUNTDOWN: u8 = 5;
 const ALONE: u8 = 4;
 /// How long a skip can be taken back.
 const UNDO: Duration = Duration::from_secs(8);
-/// The colours and edges of subtitles, as mpv has them.
-const SUBTITLE_COLORS: [(&str, &str); 4] =
-    [("", "#FFFFFF"), ("yellow", "#FFE14D"), ("blue", "#9BD8FF"), ("grey", "#C8C8C8")];
 
 /// A list with one video in it, and the headers its site asks for as VLC reads them.
 fn playlist(video: &Video, title: &str) -> String {
@@ -93,8 +93,7 @@ pub struct Player {
     volume: f32,
     muted: bool,
     speed: f64,
-    /// Of subtitles: their size, and how much later they come.
-    subtitle_size: f64,
+    /// How much later subtitles come.
     subtitle_delay: f64,
     shape: Shape,
     controls: bool,
@@ -107,6 +106,8 @@ pub struct Player {
     _updates: Task<()>,
     _awake: Task<()>,
     _closed: Subscription,
+    _dressed: Subscription,
+    _host: Arc<()>,
 }
 
 impl Player {
@@ -115,7 +116,11 @@ impl Player {
         // One waiting note is enough: whoever reads it takes the newest frame and state.
         let (tx, mut rx) = futures::channel::mpsc::channel::<()>(1);
         let tx = std::sync::Mutex::new(tx);
-        let mpv = Mpv::start(move || {
+        let fonts = folder(&core).unwrap_or_else(|error| {
+            log::error!("laying out fonts: {error}");
+            core.data.clone()
+        });
+        let mpv = Mpv::start(&fonts, move || {
             tx.lock().unwrap().try_send(()).ok();
         });
         let (mpv, error) = match mpv {
@@ -131,12 +136,13 @@ impl Player {
         });
         let closed = cx.on_release(|player, cx| {
             player.save(cx);
-            if is_finished(player.state.position, player.state.duration) {
-                Core::get(cx).finished(&player.work, &player.entries, player.ix);
+            let core = Core::get(cx);
+            if is_finished(&core, player.state.position, player.state.duration) {
+                core.finished(&player.work, &player.entries, player.ix);
             }
         });
         let number = |name: &str| choice(&core, &work, name).and_then(|text| text.parse().ok());
-        let (speed, subtitle_size) = (number("speed").unwrap_or(1.), number("subtitle-size").unwrap_or(1.));
+        let speed = number("speed").unwrap_or(1.);
         let subtitle_delay = number("delay").unwrap_or(0.);
         let mut player = Self {
             focus: cx.focus_handle(),
@@ -170,7 +176,6 @@ impl Player {
             error,
             muted: false,
             speed,
-            subtitle_size,
             subtitle_delay,
             shape: Shape::Whole,
             controls: true,
@@ -182,6 +187,8 @@ impl Player {
             _updates: updates,
             _awake: stay_awake("Playing video", cx),
             _closed: closed,
+            _dressed: cx.observe_global::<Style>(|player, cx| player.dress(cx)),
+            _host: core.host.hold(),
         };
         if player.mpv.is_some() {
             player.open(cx);
@@ -298,21 +305,22 @@ impl Player {
         mpv.set("start", &format!("{:.1}", self.start));
         mpv.set("volume", &format!("{:.0}", self.volume * 100.));
         mpv.set("speed", &self.speed.to_string());
-        mpv.set("sub-scale", &self.subtitle_size.to_string());
+        self.dress(cx);
         mpv.set("sub-delay", &self.subtitle_delay.to_string());
-        let color = store.setting("player.subtitle-color").unwrap_or_default();
-        let color = SUBTITLE_COLORS.iter().find(|(name, _)| *name == color).unwrap_or(&SUBTITLE_COLORS[0]).1;
-        mpv.set("sub-color", color);
-        let edge = store.setting("player.subtitle-edge").unwrap_or_default();
-        mpv.set("sub-border-size", if edge == "thick" { "4.5" } else { "2.6" });
-        mpv.set("sub-back-color", if edge == "box" { "#B0000000" } else { "#00000000" });
-        mpv.set("sub-border-style", if edge == "box" { "background-box" } else { "outline-and-shadow" });
         mpv.set("hwdec", if store.setting("player.decoder").as_deref() == Some("cpu") { "no" } else { "auto-copy" });
         mpv.set("pause", "no");
         mpv.open(&video.url);
         self.playing = Some(video);
         self.picked = [false; 2];
         self.looked = 0;
+    }
+
+    /// Gives subtitles the look chosen for them.
+    fn dress(&self, cx: &App) {
+        let Some(mpv) = &self.mpv else { return };
+        for (name, value) in cx.global::<Style>().options() {
+            mpv.set(name, &value);
+        }
     }
 
     /// Picks the subtitles and the sound chosen for this title before, once they are listed.
@@ -448,7 +456,7 @@ impl Player {
             label: self.entry().label(self.work.kind),
             position,
             total,
-            done: is_finished(position, total),
+            done: is_finished(&Core::get(cx), position, total),
         };
         if let Err(error) = Core::get(cx).store.set_progress(&self.work, &progress) {
             log::error!("saving progress: {error}");
@@ -459,8 +467,9 @@ impl Player {
     fn open_beside(&mut self, forward: bool, cx: &mut Context<Self>) {
         let Some(ix) = neighbour(&self.entries, self.ix, forward) else { return };
         self.save(cx);
-        if is_finished(self.state.position, self.state.duration) {
-            Core::get(cx).finished(&self.work, &self.entries, self.ix);
+        let core = Core::get(cx);
+        if is_finished(&core, self.state.position, self.state.duration) {
+            core.finished(&self.work, &self.entries, self.ix);
         }
         self.ix = ix;
         self.stream = None;
@@ -628,8 +637,8 @@ impl Player {
         let at = self.state.position;
         match event.keystroke.key.as_str() {
             "space" | "k" => self.toggle_pause(cx),
-            "left" => self.seek(at - 5., cx),
-            "right" => self.seek(at + 5., cx),
+            "left" => self.seek(at - step(&Core::get(cx)), cx),
+            "right" => self.seek(at + step(&Core::get(cx)), cx),
             "j" => self.seek(at - 10., cx),
             "l" => self.seek(at + 10., cx),
             "up" => self.set_volume(self.volume + 0.05, cx),
@@ -889,17 +898,8 @@ impl Player {
         });
         let subtitles = self.tracks("sub", "sid", true, cx);
         let written = !subtitles.is_empty();
-        let sizes = [(0.75, "Small"), (1., "Normal"), (1.3, "Large"), (1.7, "Huge")].into_iter().enumerate();
-        let sizes = sizes.filter(|_| written).map(|(ix, (size, label))| {
-            chip(("subtitle-size", ix), label, size == self.subtitle_size, cx).on_click(cx.listener(
-                move |player, _, _, cx| {
-                    player.subtitle_size = size;
-                    player.set("sub-scale", &size.to_string());
-                    keep_choice(&Core::get(cx), &player.work, "subtitle-size", &size.to_string());
-                    cx.notify();
-                },
-            ))
-        });
+        let look = button("subtitle-look", "Style of subtitles", Some("subtitles"), Tone::Quiet, cx)
+            .on_click(|_, window, cx| subtitles::edit(window, cx));
         let delay = self.subtitle_delay;
         let delays = [("Sooner", -0.5), ("In time", -delay), ("Later", 0.5)].into_iter().enumerate();
         let delays = delays.filter(|_| written).map(|(ix, (label, by))| {
@@ -934,8 +934,8 @@ impl Player {
             .children(group("Server", hosters.collect()))
             .children(group("Quality", videos.collect()))
             .children(group("Subtitles", subtitles))
-            .children(group("Subtitle size", sizes.collect()))
             .children(group("Subtitle timing", delays.collect()))
+            .when(written, |el| el.child(look))
             .children(group("Audio", audio))
             .children(group("Speed", speeds.collect()))
             .children(group("Picture", shapes.collect()))

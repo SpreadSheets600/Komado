@@ -552,7 +552,7 @@ impl Home {
         if next.is_empty() {
             return div().into_any_element();
         }
-        let width = card_width(window);
+        let width = card_width(window, cx);
         let more =
             outlined("calendar", "Calendar", cx).on_click(|_, window, cx| go(Route::Tab(Tab::Calendar), window, cx));
         let items = next
@@ -583,7 +583,7 @@ pub fn works(
     if works.is_empty() {
         return div().into_any_element();
     }
-    let width = card_width(window);
+    let width = card_width(window, cx);
     let items = works.iter().enumerate().map(|(ix, work)| work_card(ix, work, None, width, window, cx)).collect();
     shelf(id, title, more, handle, items, window, cx).into_any_element()
 }
@@ -602,7 +602,7 @@ fn top_ten(
         return div().into_any_element();
     }
     let colors = palette(cx);
-    let width = card_width(window);
+    let width = card_width(window, cx);
     let size = f32::from(width) * 0.86;
     let items = works
         .iter()

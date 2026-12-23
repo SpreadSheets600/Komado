@@ -1,4 +1,4 @@
-//! Backups, as the settings show them.
+//! Files, backups and the lock, as the settings show them.
 
 use crate::app::refresh;
 use crate::backup;
@@ -7,47 +7,35 @@ use crate::downloads::size;
 use crate::local;
 use crate::lock;
 use crate::overlay::{Ask, Item, form, menu, say};
-use crate::pages::settings::Settings;
+use crate::pages::settings::Row;
 use crate::store::now;
-use crate::theme::palette;
 use crate::ui::*;
 use crate::video::{AVOID, PREFER};
 use anyhow::Result;
 use gpui::{prelude::*, *};
 use std::path::PathBuf;
 
-fn about(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().text_size(px(14.)).line_height(px(21.)).text_color(palette(cx).muted).child(text.into())
+/// A few buttons beside each other.
+fn acts(all: Vec<Stateful<Div>>) -> Div {
+    div().flex().flex_wrap().gap(px(10.)).children(all)
 }
 
-pub fn backups(cx: &mut Context<Settings>) -> Div {
-    panel(cx)
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(heading("Backups", cx).text_size(px(25.)))
-        .child(about(
-            "Your library, lists, progress, extensions and settings in one file. Accounts are not in it. Backups of Mihon, Aniyomi and apps like them can be brought in too, and lists exported from MyAnimeList.",
-            cx,
-        ))
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(8.))
-                .pt(px(12.))
-                .child(button("save-backup", "Save a backup", Some("save"), Tone::Quiet, cx).on_click(|_, _, cx| save(cx)))
-                .child(
-                    button("bring-backup", "Bring one in", Some("folder-open"), Tone::Quiet, cx)
-                        .on_click(|_, _, cx| bring_in(cx)),
-                )
-                .when(!backup::copies(&Core::get(cx)).is_empty(), |el| {
-                    el.child(
-                        button("copies", "Go back a day", Some("history"), Tone::Quiet, cx)
-                            .on_click(|event, window, cx| copies_menu(event.position(), window, cx)),
-                    )
-                }),
-        )
+pub fn backups(cx: &App) -> Row {
+    let mut all = vec![
+        button("save-backup", "Save a backup", Some("save"), Tone::Quiet, cx).on_click(|_, _, cx| save(cx)),
+        button("bring-backup", "Bring one in", Some("folder-open"), Tone::Quiet, cx).on_click(|_, _, cx| bring_in(cx)),
+    ];
+    if !backup::copies(&Core::get(cx)).is_empty() {
+        all.push(
+            button("copies", "Go back a day", Some("history"), Tone::Quiet, cx)
+                .on_click(|event, window, cx| copies_menu(event.position(), window, cx)),
+        );
+    }
+    Row::new(
+        "Everything in one file",
+        "Library, lists, progress, extensions and settings, without your accounts. Backups of Mihon, Aniyomi and apps like them come in too, and lists exported from MyAnimeList.",
+    )
+    .below(acts(all))
 }
 
 /// The app keeps a copy of the last days by itself.
@@ -63,38 +51,27 @@ fn copies_menu(at: Point<Pixels>, window: &Window, cx: &mut App) {
 }
 
 /// Series kept as files, which come into the library without any source.
-pub fn own_files(cx: &mut Context<Settings>) -> Div {
+pub fn own_files(cx: &App) -> Row {
     let core = Core::get(cx);
-    let root = local::root(&core).filter(|_| !cfg!(target_os = "android"));
-    let text = match root {
+    if cfg!(target_os = "android") {
+        let add = button("add-files", "Add files", Some("plus"), Tone::Quiet, cx)
+            .on_click(|_, window, cx| add_files(window, cx));
+        return Row::new("Files on this device", "CBZ files and videos, to read and watch here.").wide(add);
+    }
+    let root = local::root(&core);
+    let text = match &root {
         Some(root) => format!("{}. Each folder in it is a series.", root.display()),
-        None if cfg!(target_os = "android") => "Add CBZ files or videos, and read or watch them here.".into(),
         None => "A folder with one folder for each series: chapters as CBZ files or folders of pictures, episodes as videos.".into(),
     };
-    let acts = div().flex().flex_wrap().gap(px(8.)).pt(px(12.));
-    let acts = if cfg!(target_os = "android") {
-        acts.child(
-            button("add-files", "Add files", Some("plus"), Tone::Quiet, cx)
-                .on_click(|_, window, cx| add_files(window, cx)),
-        )
-    } else {
-        acts.child(
-            button("own-folder", "Choose a folder", Some("folder-open"), Tone::Quiet, cx)
-                .on_click(|_, _, cx| choose_root(cx)),
-        )
-        .when(local::root(&core).is_some(), |el| {
-            el.child(
-                button("scan", "Look through it", Some("refresh-cw"), Tone::Quiet, cx).on_click(|_, _, cx| scan(cx)),
-            )
-        })
-    };
-    panel(cx)
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(heading("Your own files", cx).text_size(px(25.)))
-        .child(about(text, cx))
-        .child(acts)
+    let mut all = Vec::new();
+    if root.is_some() {
+        all.push(button("scan", "Look through it", Some("refresh-cw"), Tone::Quiet, cx).on_click(|_, _, cx| scan(cx)));
+    }
+    all.push(
+        button("own-folder", "Choose a folder", Some("folder-open"), Tone::Quiet, cx)
+            .on_click(|_, _, cx| choose_root(cx)),
+    );
+    Row::new("Folder with your series", text).below(acts(all))
 }
 
 fn choose_root(cx: &mut App) {
@@ -163,25 +140,17 @@ fn add_files(window: &Window, cx: &mut App) {
     });
 }
 
-/// What was fetched to be shown again.
-pub fn pictures(cx: &App) -> Div {
-    panel(cx)
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(heading("Kept pictures", cx).text_size(px(25.)))
-        .child(about("Covers and pages are kept so they show at once, up to 1 GB. Downloads are not among them.", cx))
-        .child(div().flex().pt(px(12.)).child(
-            button("empty", "Remove them", Some("trash-2"), Tone::Quiet, cx).on_click(|_, _, cx| {
-                let core = Core::get(cx);
-                cx.spawn(async move |cx| {
-                    let freed =
-                        blocking::unblock(move || empty(&core.art) + empty(&core.art.with_file_name("unpacked"))).await;
-                    cx.update(|cx| say(format!("{} freed.", size(freed)), cx));
-                })
-                .detach();
-            }),
-        ))
+/// Takes away what was fetched to be shown again.
+pub fn pictures(cx: &App) -> Row {
+    let remove = button("empty", "Remove them", Some("trash-2"), Tone::Quiet, cx).on_click(|_, _, cx| {
+        let core = Core::get(cx);
+        cx.spawn(async move |cx| {
+            let freed = blocking::unblock(move || empty(&core.art) + empty(&core.art.with_file_name("unpacked"))).await;
+            cx.update(|cx| say(format!("{} freed.", size(freed)), cx));
+        })
+        .detach();
+    });
+    Row::new("Remove kept pictures", "They are fetched again as you come across them.").wide(remove)
 }
 
 /// Deletes what is in one of the app's own folders, and says how much that was.
@@ -202,9 +171,8 @@ fn empty(folder: &std::path::Path) -> u64 {
     freed
 }
 
-/// The number that keeps others out.
 /// Words that say which server and video to start with.
-pub fn words(cx: &App) -> Div {
+pub fn words(cx: &App) -> Row {
     let store = &Core::get(cx).store;
     let words = [PREFER, AVOID].map(|name| store.setting(name).unwrap_or_default());
     let said = [("Looks for", &words[0]), ("Stays away from", &words[1])]
@@ -213,64 +181,42 @@ pub fn words(cx: &App) -> Div {
         .map(|(what, words)| format!("{what}: {words}."));
     let said: Vec<String> = said.collect();
     let text = if said.is_empty() {
-        "Names of servers, groups or formats to start with, and those to stay away from.".to_owned()
+        "Names of servers, groups or formats to look for, and those to stay away from.".to_owned()
     } else {
         said.join(" ")
     };
-    panel(cx)
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(heading("Which video to start with", cx).text_size(px(25.)))
-        .child(about(text, cx))
-        .child(div().flex().pt(px(12.)).child(
-            button("words", "Change the words", Some("pencil"), Tone::Quiet, cx).on_click(move |_, window, cx| {
-                let [prefer, avoid] = words.clone();
-                let asks = vec![
-                    Ask { text: prefer, ..Ask::new("Look for") },
-                    Ask { text: avoid, ..Ask::new("Stay away from") },
-                ];
-                let about = "Look for, and stay away from. With commas between them, the most wanted first.";
-                form("Which video to start with", about, asks, "Keep", window, cx, |texts, _, cx| {
-                    let store = &Core::get(cx).store;
-                    for (name, words) in [PREFER, AVOID].into_iter().zip(texts) {
-                        if let Err(error) = store.set_setting(name, &words) {
-                            say(error.to_string(), cx);
-                        }
-                    }
-                    refresh(cx);
-                });
-            }),
-        ))
+    let change = button("words", "Change", Some("pencil"), Tone::Quiet, cx).on_click(move |_, window, cx| {
+        let [prefer, avoid] = words.clone();
+        let asks =
+            vec![Ask { text: prefer, ..Ask::new("Look for") }, Ask { text: avoid, ..Ask::new("Stay away from") }];
+        let about = "Look for, and stay away from. With commas between them, the most wanted first.";
+        form("Which video to start with", about, asks, "Keep", window, cx, |texts, _, cx| {
+            let store = &Core::get(cx).store;
+            for (name, words) in [PREFER, AVOID].into_iter().zip(texts) {
+                if let Err(error) = store.set_setting(name, &words) {
+                    say(error.to_string(), cx);
+                }
+            }
+            refresh(cx);
+        });
+    });
+    Row::new("Which video to start with", text).control(change)
 }
 
-pub fn locking(cx: &App) -> Div {
+/// The number that keeps others out.
+pub fn locking(cx: &App) -> Row {
     let on = lock::is_set(&Core::get(cx).store);
-    let acts = div()
-        .flex()
-        .flex_wrap()
-        .gap(px(8.))
-        .pt(px(12.))
-        .child(
-            button("set-pin", if on { "Change the PIN" } else { "Set a PIN" }, Some("key"), Tone::Quiet, cx)
-                .on_click(move |_, window, cx| change_pin(on, false, window, cx)),
-        )
-        .when(on, |el| {
-            el.child(
-                button("no-pin", "Take the lock off", Some("x"), Tone::Quiet, cx)
-                    .on_click(|_, window, cx| change_pin(true, true, window, cx)),
-            )
-        });
-    panel(cx)
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(heading("Lock", cx).text_size(px(25.)))
-        .child(about(
-            "Komado asks for a PIN when it opens. Write it down: if it is lost, only removing the app's data opens it again.",
-            cx,
-        ))
-        .child(acts)
+    let set = button("set-pin", if on { "Change it" } else { "Set a PIN" }, Some("key"), Tone::Quiet, cx)
+        .on_click(move |_, window, cx| change_pin(on, false, window, cx));
+    let off = on.then(|| {
+        button("no-pin", "Take it off", Some("x"), Tone::Quiet, cx)
+            .on_click(|_, window, cx| change_pin(true, true, window, cx))
+    });
+    Row::new(
+        "PIN",
+        "Asked for when Komado opens. Write it down: if it is lost, only removing the app's data opens it again.",
+    )
+    .wide(acts(off.into_iter().chain([set]).collect()))
 }
 
 fn change_pin(before: bool, off: bool, window: &Window, cx: &mut App) {

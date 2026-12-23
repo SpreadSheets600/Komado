@@ -1,6 +1,7 @@
 //! The look of everything: squares. Corners are cut in steps, and what loads or ends falls apart into
 //! squares.
 
+use crate::waves::ORDER;
 use gpui::{prelude::*, *};
 use std::time::Duration;
 
@@ -137,6 +138,21 @@ fn crumble(color: Hsla, cell: f32, share: fn(f32) -> f32) -> impl IntoElement {
     })
 }
 
+/// Squares of one colour, from none on the left to all on the right, as the waves mix theirs.
+pub fn dawn(color: Hsla, cell: f32) -> impl IntoElement {
+    painted(move |bounds, window| {
+        let columns = (f32::from(bounds.size.width) / cell).ceil() as usize;
+        for row in 0..(f32::from(bounds.size.height) / cell).ceil() as usize {
+            for column in 0..columns {
+                if column as f32 / columns as f32 > ORDER[row % 8][column % 8] {
+                    let part = square(bounds.origin, column as f32 * cell, row as f32 * cell, cell, cell);
+                    window.paint_quad(fill(part.intersect(&bounds), color));
+                }
+            }
+        }
+    })
+}
+
 /// Squares over something that has just come, which go one after another. `t` is from 0 to 1.
 pub fn veil(color: Hsla, t: f32) -> impl IntoElement {
     painted(move |bounds, window| {
@@ -174,6 +190,40 @@ pub fn waiting(color: Hsla) -> impl IntoElement {
             }))
         },
     )
+}
+
+/// Arrows that go to the right, and others under them that go to the left. They move while `moving`.
+pub fn exchange(moving: bool, on: Hsla, off: Hsla) -> impl IntoElement {
+    const CELL: f32 = 3.;
+    const COLUMNS: usize = 28;
+    /// From one arrow to the next.
+    const EVERY: usize = 7;
+    let lanes = move |step: usize| {
+        painted(move |bounds, window| {
+            for lane in 0..2 {
+                for row in 0..5 {
+                    for column in 0..COLUMNS {
+                        // The point is in the middle row.
+                        let back = 2 - 2usize.abs_diff(row);
+                        let at = (column + EVERY * 2 - back + EVERY - step % EVERY) % EVERY;
+                        if at > 1 {
+                            continue;
+                        }
+                        let far = if lane == 0 { column } else { COLUMNS - 1 - column };
+                        let color = if moving { on } else { off };
+                        let part = square(bounds.origin, far as f32 * CELL, (row + lane * 8) as f32 * CELL, CELL, CELL);
+                        window.paint_quad(fill(part, color));
+                    }
+                }
+            }
+        })
+    };
+    let room = div().relative().flex_none().w(px(COLUMNS as f32 * CELL)).h(px(13. * CELL));
+    if !moving {
+        return room.child(lanes(0)).into_any_element();
+    }
+    let going = Animation::new(Duration::from_millis(700)).repeat().with_max_fps(10.);
+    room.with_animation("exchange", going, move |el, t| el.child(lanes((t * EVERY as f32) as usize))).into_any_element()
 }
 
 /// How far something is, in blocks.

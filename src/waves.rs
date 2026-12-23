@@ -279,7 +279,7 @@ struct Sketch {
 }
 
 /// Which of two shades a square between them gets, by its place: the thresholds of ordered dithering.
-const ORDER: [[f32; 8]; 8] = {
+pub const ORDER: [[f32; 8]; 8] = {
     let mut order = [[0.; 8]; 8];
     let mut y = 0;
     while y < 8 {

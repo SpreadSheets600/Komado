@@ -3066,6 +3066,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "smallvec",
+ "ttf-parser",
  "unicode-segmentation",
  "ureq",
  "url",

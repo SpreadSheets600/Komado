@@ -15,6 +15,7 @@ use crate::pages::{
 };
 use crate::pixel::{LARGE, STEP, block, framed, stepped};
 use crate::theme::{DISPLAY, Palette, SANS, Theme, VERMILION, palette};
+use crate::trackers::Service;
 use crate::ui::{FOLDED, SIDEBAR, SNAPPY, TITLEBAR, compact, has_titlebar, icon, icon_button, pressable, scrim};
 use crate::waves::{Look, Motion, Waves};
 use gpui::{prelude::*, *};
@@ -385,7 +386,10 @@ impl Root {
             Ok("opening") => {}
             Ok("welcome") => root.welcome(cx),
             Ok(screen) => match first_screen(screen, cx) {
-                Some(route) => go(route, window, cx),
+                Some(route) => {
+                    go(route, window, cx);
+                    root.open_part(screen, window, cx);
+                }
                 None => log::warn!("KOMADO_OPEN names no screen: {screen}"),
             },
             Err(_) if pages::welcome::is_new(&Core::get(cx)) => root.welcome(cx),
@@ -398,6 +402,16 @@ impl Root {
             }
         }
         root
+    }
+
+    /// `settings:watching`, or one of the dialogs behind them.
+    fn open_part(&mut self, screen: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match screen.strip_prefix("settings:") {
+            Some("subtitles") => pages::subtitles::edit(window, cx),
+            Some("connect") => pages::connect::open(Service::AniList, window, cx),
+            Some(part) => self.settings.update(cx, |page, cx| page.show_named(part, window, cx)),
+            None => {}
+        }
     }
 
     /// The cat has been seen, or someone is in a hurry.
@@ -508,7 +522,7 @@ impl Root {
                 Tab::Activity => self.activity.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Downloads => self.downloads.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Extensions => self.extensions.update(cx, |page, cx| page.refresh(cx)),
-                Tab::Settings => {}
+                Tab::Settings => self.settings.update(cx, |_, cx| cx.notify()),
             },
         }
     }
@@ -897,7 +911,7 @@ fn first_screen(name: &str, cx: &App) -> Option<Route> {
         "activity" => Tab::Activity,
         "downloads" => Tab::Downloads,
         "extensions" => Tab::Extensions,
-        "settings" => Tab::Settings,
+        screen if screen == "settings" || screen.starts_with("settings:") => Tab::Settings,
         _ => {
             // A title with progress goes straight to where it was left.
             if let Some(key) = name.strip_prefix("resume:") {
@@ -985,7 +999,7 @@ impl Render for Root {
             .on_action(cx.listener(|root, _: &FoldSidebar, _, cx| root.fold(cx)))
             .on_action(cx.listener(|root, _: &ShowKeys, window, cx| {
                 root.go(Route::Tab(Tab::Settings), window, cx);
-                root.settings.update(cx, |page, cx| page.show_keys(cx));
+                root.settings.update(cx, |page, cx| page.show_named("about", window, cx));
             }))
             .on_action(cx.listener(|_, _: &NextControl, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &PreviousControl, window, cx| window.focus_prev(cx)))

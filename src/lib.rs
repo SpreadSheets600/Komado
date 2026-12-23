@@ -28,6 +28,7 @@ mod overlay;
 mod pages;
 mod pixel;
 mod store;
+mod subtitles;
 mod theme;
 mod trackers;
 mod trial;
@@ -46,9 +47,12 @@ fn start(core: Core, cx: &mut App) {
     if let Err(error) = cx.text_system().add_fonts(assets::fonts()) {
         log::error!("loading fonts: {error}");
     }
-    let art = core.art.clone();
-    blocking::unblock(move || art::trim_disk(&art)).detach();
+    art::keep_within(&core);
     cx.set_global(theme::Theme::new(&core.store));
+    cx.set_global(subtitles::Style::read(&core));
+    if core.flag("look.calm") {
+        cx.set_reduce_motion(true);
+    }
     cx.set_global(core);
     cx.set_global(updates::Updates::default());
     input::bind_keys(cx);
@@ -104,6 +108,9 @@ fn follow_downloads(cx: &mut App) {
                 && core.store.next_download().is_ok_and(|d| d.is_some())
             {
                 downloads::start(&core);
+            }
+            if turn.is_multiple_of(80) {
+                core.host.rest();
             }
             let version = core.queue.version();
             if version != seen {

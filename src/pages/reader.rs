@@ -458,7 +458,8 @@ impl Reader {
         self.at = page;
         self.leaving = None;
         self.done |= end;
-        for key in self.pages.iter().skip(page).take(AHEAD) {
+        let ahead = Core::get(cx).store.setting("reader.ahead").and_then(|text| text.parse().ok()).unwrap_or(AHEAD);
+        for key in self.pages.iter().skip(page).take(ahead) {
             art::preload(key, cx);
         }
         if page + NEAR_END >= self.pages.len() && self.ahead.is_none() && self.part + 1 == self.parts.len() {
