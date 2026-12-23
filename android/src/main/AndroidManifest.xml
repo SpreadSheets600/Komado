@@ -18,9 +18,10 @@
         android:theme="@style/Komado"
         android:usesCleartextTraffic="true">
 
+        <!-- Every change is handled in place: GPUI cannot start twice in one process. -->
         <activity
             android:name="dev.gpui.mobile.GpuiActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|mcc|mnc|locale|layoutDirection|fontScale|fontWeightAdjustment|colorMode|touchscreen|grammaticalGender"
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@style/Komado.Splash"
@@ -36,7 +37,7 @@
 
         <activity
             android:name="io.github.spreadsheets600.komado.PlayerActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density|mcc|mnc|locale|layoutDirection|fontScale|fontWeightAdjustment|colorMode|touchscreen|grammaticalGender"
             android:exported="false"
             android:screenOrientation="sensorLandscape" />
     </application>

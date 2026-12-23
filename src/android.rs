@@ -33,6 +33,14 @@ fn android_main(app: android_activity::AndroidApp) {
     Application::with_platform(platform.into_rc())
         .with_assets(crate::assets::Assets)
         .run(move |cx| crate::start(core, cx));
+    // The activity is gone. GPUI keeps its platform for the life of the process, so the app would not
+    // open again in this one.
+    // SAFETY: nothing runs after it, and SQLite has committed every write.
+    unsafe { _exit(0) }
+}
+
+unsafe extern "C" {
+    fn _exit(status: std::ffi::c_int) -> !;
 }
 
 enum Event {

@@ -13,6 +13,8 @@ adb root
 adb wait-for-device
 adb shell setenforce 0
 adb shell settings put secure immersive_mode_confirmations confirmed
+# The emulator's own launcher is slow enough to be reported.
+adb shell settings put global hide_error_dialogs 1
 echo "127.0.0.1 localhost fixture.test" >hosts
 adb push hosts /data/local/tmp/hosts
 adb shell mount -o bind /data/local/tmp/hosts /system/etc/hosts
@@ -47,8 +49,8 @@ failed=0
 shoot() { # name seconds
     sleep "$2"
     adb exec-out screencap -p >"$out/$1.png"
-    if [ -z "$(adb shell pidof "$app")" ]; then
-        echo "::error::Komado closed on its own before $1"
+    if ! adb shell dumpsys activity activities | grep -E "[rR]esumedActivity" | grep -q "$app"; then
+        echo "::error::Komado is not on the screen for $1"
         failed=1
     fi
 }
@@ -79,6 +81,15 @@ tap 206 862
 shoot library 5
 tap 80 290
 shoot entries 8
+
+# Left with Back and opened again, then a setting changes under it.
+launch
+adb shell input keyevent BACK
+sleep 5
+adb shell am start -W -n "$app/dev.gpui.mobile.GpuiActivity"
+shoot reopened 20
+adb shell settings put system font_scale 1.15
+shoot changed 5
 adb logcat -d >"$out/logcat.txt"
 grep -E " (komado|AndroidRuntime|DEBUG|RustStdoutStderr) *:| [EF] " "$out/logcat.txt" | grep -iE "komado|FATAL|panic|scancore" | tail -60 || true
 exit $failed
