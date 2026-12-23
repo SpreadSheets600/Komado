@@ -223,21 +223,16 @@ pub fn pop_out(window: &Window, cx: &mut App) {
             window.toggle_fullscreen();
         }
         player.update(cx, |player, _| player.small = true);
-        let shown = player.clone();
         let small = cx.open_window(options, move |window, cx| {
-            window.focus(&shown.read(cx).focus.clone(), cx);
-            cx.new(|_| Small(shown))
+            window.focus(&player.read(cx).focus.clone(), cx);
+            cx.new(|_| Small(player))
         });
-        match small {
-            Ok(small) => {
-                root.small = Some(small.into());
-                root.pop(window, cx);
-            }
-            Err(error) => {
-                log::error!("opening a small window: {error}");
-                player.update(cx, |player, _| player.small = false);
-            }
-        }
+        root.pop(window, cx);
+        cx.spawn(async move |root, cx| match small.await {
+            Ok(small) => drop(root.update(cx, |root, _| root.small = Some(small.into()))),
+            Err(error) => log::error!("opening a small window: {error}"),
+        })
+        .detach();
     });
 }
 
