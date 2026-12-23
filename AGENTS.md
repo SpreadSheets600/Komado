@@ -27,7 +27,7 @@ those images after any UI change.
 | `src/app.rs` | Window, navigation, the colour the current title gives the app |
 | `src/theme.rs` | Every colour, derived from one accent and how light the app is. No other file names a colour |
 | `src/ui.rs` | Shared components (buttons, segmented controls, cards, shelves) |
-| `src/pixel.rs` | What makes it look like Komado: stepped corners, blocks, dissolves, the scenes behind pages |
+| `src/pixel.rs` | What makes it look like Komado: stepped corners, blocks, dissolves |
 | `src/pages/` | One file per screen. `home.rs` is Home, Manga and Anime; `welcome.rs` is what someone new sees |
 | `src/waves.rs` | The dithered waves behind every page, and the rule that nothing moves when nobody is there |
 | `src/opening.rs` | What Komado opens with |
@@ -64,9 +64,11 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
 
 - No circles and no smooth curves. What is pressed or holds other things has corners cut in steps
   (`pixel::stepped`, `block`, `framed`). Pictures have nearly square ones (`RADIUS`).
-- Pictures arrive from behind squares and end by falling apart into them (`veil`, `dissolve`). What waits
+- Pictures arrive from behind squares (`veil`). What waits
   twinkles, what counts fills blocks, and what takes long has the cat.
-- A page without artwork has a scene of its own in the top right, from `assets/pixels/draw.py`.
+- Behind every page are the waves of `waves.rs`, and nothing else. They rest once nobody is there, and
+  whatever else moves by itself asks `waves::awake` first.
+- Artwork ends in squares and settles into the waves under it (`dissolve`, then `ui::settling`).
 - Icons are drawn on a grid of twelve and shown at 24 or 12 px. One that pixelarticons lacks goes into
   `assets/pixels/icons.py`.
 - Titles and numerals are in Jersey 20, everything one reads in Bricolage Grotesque.

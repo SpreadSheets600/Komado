@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const API: &str = "https://graphql.anilist.co";
+pub const API: &str = "https://graphql.anilist.co";
 const HOUR: i64 = 3600;
 
 const CARD: &str = "fragment card on Media {
@@ -408,7 +408,7 @@ pub fn ask(core: &Core, token: Option<&str>, cost: u32, spare: u32, body: &Value
             }
             std::thread::sleep(wait);
         }
-        let mut request = core.http.post(API).header("Accept", "application/json");
+        let mut request = core.http.post(&core.anilist).header("Accept", "application/json");
         if let Some(token) = token {
             request = request.header("Authorization", format!("Bearer {token}"));
         }

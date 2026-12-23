@@ -13,11 +13,9 @@ use crate::pages::{
     self, activity::Activity, browse::Browse, calendar::Calendar, downloads::Downloads, extensions::Extensions,
     home::Home, library::Library, reader::Reader, settings::Settings, title::TitlePage, welcome::Welcome,
 };
-use crate::pixel::{LARGE, STEP, Scene, block, framed, stepped};
+use crate::pixel::{LARGE, STEP, block, framed, stepped};
 use crate::theme::{DISPLAY, Palette, SANS, Theme, VERMILION, palette};
-use crate::ui::{
-    FOLDED, SIDEBAR, SNAPPY, TITLEBAR, compact, has_titlebar, icon, icon_button, pressable, safe_top, scrim,
-};
+use crate::ui::{FOLDED, SIDEBAR, SNAPPY, TITLEBAR, compact, has_titlebar, icon, icon_button, pressable, scrim};
 use crate::waves::{Look, Motion, Waves};
 use gpui::{prelude::*, *};
 use std::{
@@ -98,20 +96,6 @@ const RUNNING: [Place; 2] = [(Tab::Extensions, "Extensions", "puzzle"), (Tab::Se
 /// Between two places in the sidebar, and between its groups.
 const PLACE: f32 = 45.;
 const GROUP: f32 = 22.;
-
-/// The picture behind a page without artwork.
-fn behind(tab: Tab) -> Option<Scene> {
-    Some(match tab {
-        Tab::Home | Tab::Manga | Tab::Anime => return None,
-        Tab::Library => Scene::Library,
-        Tab::Calendar => Scene::Calendar,
-        Tab::Activity => Scene::Activity,
-        Tab::Downloads => Scene::Downloads,
-        Tab::Browse => Scene::Browse,
-        Tab::Extensions => Scene::Extensions,
-        Tab::Settings => Scene::Settings,
-    })
-}
 
 /// The sidebar while it is hidden. The pointer brings it at the edge of the window.
 #[derive(Clone, Copy, PartialEq)]
@@ -544,19 +528,13 @@ impl Root {
 
     /// What is behind the page, unless that is something to read or watch.
     fn waves(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        let scene = match self.stack.last() {
-            _ if self.lock.is_some() => Some(Scene::Settings),
-            Some(Page::Welcome(_) | Page::Title(_)) => None,
-            Some(_) => {
-                self.waves.update(cx, |waves, cx| waves.set(None, cx));
-                return None;
-            }
-            None => behind(self.tab),
-        };
+        if self.lock.is_none() && !matches!(self.stack.last(), None | Some(Page::Welcome(_) | Page::Title(_))) {
+            self.waves.update(cx, |waves, cx| waves.set(None, cx));
+            return None;
+        }
         let motion = cx.global::<Theme>().waves;
         let look = motion.map(|motion| Look {
             colors: palette(cx),
-            scene: scene.map(|scene| (scene, safe_top(window))),
             wide: if compact(window) { 560. } else { 1120. },
             motion: if cx.reduce_motion() { Motion::Still } else { motion },
         });

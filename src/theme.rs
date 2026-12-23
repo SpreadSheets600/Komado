@@ -110,11 +110,6 @@ impl Palette {
         [most / 3., most * 2. / 3., most].map(|part| self.over(part))
     }
 
-    /// The pictures in it.
-    pub fn lights(&self) -> [Hsla; 3] {
-        [0.24, 0.42, 0.62].map(|part| self.over(part))
-    }
-
     fn over(&self, part: f32) -> Hsla {
         self.bg.blend(self.accent.opacity(part))
     }

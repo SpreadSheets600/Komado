@@ -475,6 +475,8 @@ fn mark_all(work: &Work, done: bool, cx: &mut App) {
         say(error.to_string(), cx);
     } else if done {
         trackers::reached(&core, work, all);
+    } else {
+        anilist_sync::went_back(&core, work);
     }
 }
 
@@ -490,6 +492,7 @@ fn lists_menu(works: Vec<Work>, at: Point<Pixels>, window: &Window, cx: &mut App
                 for work in &works {
                     Core::get(cx).store.set_category(&work.key, id, !on).ok();
                 }
+                anilist_sync::shortly();
                 refresh(cx);
             })
         });

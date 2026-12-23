@@ -1,10 +1,10 @@
 //! What is behind every page: slow waves in a few shades of the accent, in squares. The pointer leaves
-//! a dent in them, a press a ring, and the picture of a page comes out of them.
+//! a dent in them, and a press a ring.
 //!
 //! They are drawn away from the window's thread, into one picture as large as the page, and only while
 //! someone is there to see them move.
 
-use crate::pixel::{Scene, chance, drawn};
+use crate::pixel::chance;
 use crate::theme::Palette;
 use gpui::{prelude::*, *};
 use image::{Frame, RgbaImage};
@@ -47,8 +47,6 @@ pub enum Motion {
 #[derive(Clone, Copy, PartialEq)]
 pub struct Look {
     pub colors: Palette,
-    /// The picture of the page, and how far down it starts.
-    pub scene: Option<(Scene, Pixels)>,
     /// The size of a wave.
     pub wide: f32,
     pub motion: Motion,
@@ -182,7 +180,6 @@ impl Waves {
         let dots = (CELL * self.scale / dot).round().max(1.);
         let cell = dots * dot / self.scale;
         let place = |at: Point<Pixels>| (f32::from(at.x) / cell, f32::from(at.y) / cell);
-        let shades = |colors: [Hsla; SHADES]| colors.map(bytes);
         let grain = if look.motion == Motion::Still { 0. } else { coming.max(0.) * 4. };
         let sketch = Sketch {
             columns: (f32::from(self.room.width) / cell).ceil() as usize,
@@ -192,12 +189,7 @@ impl Waves {
             wide: look.wide / cell,
             time: self.time,
             grain: 1 << grain.ceil() as u32,
-            waves: shades(look.colors.waves()),
-            lights: shades(look.colors.lights()),
-            scene: look.scene.map(|(scene, top)| {
-                let each = if self.room.width < px(560.) { 2 } else { 3 };
-                (scene, each, (f32::from(top) / cell).round() as usize)
-            }),
+            shades: look.colors.waves().map(bytes),
             dents: self.trail.iter().map(|(at, from)| (place(*at), 1. - since(*from) / DENT)).collect(),
             rings: self.rings.iter().map(|(at, from)| (place(*at), since(*from) / RING)).collect(),
         };
@@ -279,10 +271,7 @@ struct Sketch {
     time: f32,
     /// How many squares are one, along each side.
     grain: usize,
-    waves: [[u8; 4]; SHADES],
-    lights: [[u8; 4]; SHADES],
-    /// The picture, how many of our squares one of its own takes, and where it starts.
-    scene: Option<(Scene, usize, usize)>,
+    shades: [[u8; 4]; SHADES],
     /// Where they are, and how deep they still are, from 1 to 0.
     dents: Vec<((f32, f32), f32)>,
     /// Where they started, and how old they are, from 0 to 1.
@@ -325,8 +314,7 @@ impl Sketch {
             for column in 0..self.columns {
                 let color = match shades[from + column / self.grain * self.grain] {
                     0 => [0; 4],
-                    shade if shade > SHADES => self.lights[shade - SHADES - 1],
-                    shade => self.waves[shade - 1],
+                    shade => self.shades[shade - 1],
                 };
                 for _ in 0..self.dots {
                     dots.extend_from_slice(&color);
@@ -341,7 +329,7 @@ impl Sketch {
         Arc::new(RenderImage::new(smallvec![Frame::new(image)]))
     }
 
-    /// The shade of every square: 0 is none, then those of the waves, then those of the picture.
+    /// The shade of every square: 0 is none.
     fn shades(&self) -> Vec<usize> {
         // The waves are smooth: a few places of them are enough, and what is between them follows.
         const APART: usize = 4;
@@ -362,11 +350,7 @@ impl Sketch {
                     height += (1. - far.abs() * self.cell / 30.).max(0.) * (1. - age) * 0.7;
                 }
                 let order = ORDER[row % 8][column % 8];
-                let shade = |height: f32| ((height * SHADES as f32 + order).max(0.) as usize).min(SHADES);
-                shades.push(match self.light(column, row, height) {
-                    Some(light) => shade(light).max(1) + SHADES,
-                    None => shade(height),
-                });
+                shades.push(((height * SHADES as f32 + order).max(0.) as usize).min(SHADES));
             }
         }
         shades
@@ -381,24 +365,7 @@ impl Sketch {
             let near = 1. - (x - from_x).hypot(y - from_y) * self.cell / REACH;
             if near > 0. { near * near * (3. - 2. * near) * depth } else { 0. }
         });
-        (folds(across + push, down + push) - 0.22) / 0.73 - dents.fold(0., f32::max) * 0.7
-    }
-
-    /// How bright the page's picture is at a square, where it is.
-    fn light(&self, column: usize, row: usize, height: f32) -> Option<f32> {
-        let (scene, each, top) = self.scene?;
-        let picture = drawn(scene);
-        let (width, high) = (picture.width() as usize, picture.height() as usize);
-        let (x, y) = ((column + width * each).checked_sub(self.columns)?, row.checked_sub(top)?);
-        // Its squares stand apart.
-        if y >= high * each || x % each == each - 1 || y % each == each - 1 {
-            return None;
-        }
-        let (x, y) = (x / each, y / each);
-        let shade = picture.get_pixel(x as u32, y as u32).0[0] as f32 / 255.;
-        // It falls apart to the left and below.
-        let stays = (x as f32 / width as f32 * 2.2 - 0.15).min((1. - y as f32 / high as f32) * 3.);
-        (shade > 0. && chance(x, y) <= stays).then_some((0.45 + height * 0.5) * shade)
+        (folds(across + push, down + push) - 0.12) / 0.42 - dents.fold(0., f32::max) * 0.7
     }
 }
 
@@ -435,20 +402,17 @@ fn noise(x: f32, y: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{ORDER, SHADES, Sketch};
-    use crate::pixel::Scene;
 
     fn sketch() -> Sketch {
         Sketch {
-            columns: 300,
-            rows: 200,
+            columns: 480,
+            rows: 300,
             dots: 3,
             cell: 3.,
             wide: 370.,
             time: 40.,
             grain: 1,
-            waves: [[1; 4]; SHADES],
-            lights: [[2; 4]; SHADES],
-            scene: None,
+            shades: [[1; 4]; SHADES],
             dents: Vec::new(),
             rings: Vec::new(),
         }
@@ -472,20 +436,18 @@ mod tests {
         }
         assert!(share(&shades, 0) > 0.2 && share(&shades, 0) < 0.8);
 
-        // The pointer takes away from them, a ring adds to them, and pictures have shades of their own.
+        // The pointer takes away from them, and a ring adds to them.
         let lit = |sketch: Sketch| sketch.shades().iter().sum::<usize>();
         let calm = lit(sketch());
         assert!(lit(Sketch { dents: vec![((150., 100.), 1.)], ..sketch() }) < calm);
         assert!(lit(Sketch { rings: vec![((150., 100.), 0.2)], ..sketch() }) > calm);
-        let with = Sketch { scene: Some((Scene::Library, 3, 10)), ..sketch() }.shades();
-        assert!(with.iter().any(|shade| *shade > SHADES));
     }
 
     #[test]
     fn a_picture_is_as_large_as_its_squares() {
         for grain in [1, 4, 16] {
             let image = Sketch { grain, ..sketch() }.draw();
-            assert_eq!((image.size(0).width.0, image.size(0).height.0), (900, 600));
+            assert_eq!((image.size(0).width.0, image.size(0).height.0), (1440, 900));
         }
     }
 }

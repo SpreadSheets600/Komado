@@ -1,9 +1,8 @@
-//! The look of everything: squares. Corners are cut in steps, what loads or ends falls apart into
-//! squares, and a page without artwork has a picture made of them. `assets/pixels/draw.py` draws those.
+//! The look of everything: squares. Corners are cut in steps, and what loads or ends falls apart into
+//! squares.
 
 use gpui::{prelude::*, *};
-use image::{GrayImage, ImageFormat};
-use std::{sync::OnceLock, time::Duration};
+use std::time::Duration;
 
 /// A step of a corner on buttons, and on larger things.
 pub const STEP: f32 = 3.;
@@ -210,53 +209,15 @@ pub fn spinner(id: impl Into<ElementId>, color: Hsla) -> impl IntoElement {
     })
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Scene {
-    /// Shelves, and a cat among the books.
-    Library,
-    /// The moon over a town.
-    Calendar,
-    /// A train on its way.
-    Activity,
-    Downloads,
-    /// A gate before a mountain.
-    Browse,
-    Extensions,
-    Settings,
-}
-
-pub fn drawn(scene: Scene) -> &'static GrayImage {
-    static DRAWN: [OnceLock<GrayImage>; 7] = [const { OnceLock::new() }; 7];
-    let file: &[u8] = match scene {
-        Scene::Library => include_bytes!("../assets/pixels/library.png"),
-        Scene::Calendar => include_bytes!("../assets/pixels/calendar.png"),
-        Scene::Activity => include_bytes!("../assets/pixels/activity.png"),
-        Scene::Downloads => include_bytes!("../assets/pixels/downloads.png"),
-        Scene::Browse => include_bytes!("../assets/pixels/browse.png"),
-        Scene::Extensions => include_bytes!("../assets/pixels/extensions.png"),
-        Scene::Settings => include_bytes!("../assets/pixels/settings.png"),
-    };
-    DRAWN[scene as usize]
-        .get_or_init(|| image::load_from_memory_with_format(file, ImageFormat::Png).expect("our own file").into_luma8())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Scene, chance, drawn};
+    use super::chance;
 
     #[test]
     fn squares_go_evenly() {
         for share in [0.2, 0.5, 0.8] {
             let on = (0..40).flat_map(|x| (0..40).map(move |y| chance(x, y))).filter(|n| *n < share).count();
             assert!((on as f32 / 1600. - share).abs() < 0.05, "{on} of 1600 at {share}");
-        }
-    }
-
-    #[test]
-    fn every_scene_is_there() {
-        use Scene::*;
-        for scene in [Library, Calendar, Activity, Downloads, Browse, Extensions, Settings] {
-            assert_eq!(drawn(scene).dimensions(), (72, 44));
         }
     }
 }

@@ -777,6 +777,24 @@ impl Store {
         Ok(())
     }
 
+    /// Every title known to be on someone's list there, and where on it.
+    pub fn marked(&self, service: Service) -> Result<Vec<(Work, Track)>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT w.body, t.id, t.title, t.mark FROM tracks t JOIN works w ON w.key = t.work
+             WHERE t.service = ?1 AND t.mark IS NOT NULL AND NOT t.off",
+        )?;
+        let mut rows = statement.query([service.name()])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let (body, mark): (String, String) = (row.get(0)?, row.get(3)?);
+            if let (Ok(work), Ok(mark)) = (serde_json::from_str(&body), serde_json::from_str(&mark)) {
+                out.push((work, Track { service, id: row.get(1)?, title: row.get(2)?, mark: Some(mark), off: false }));
+            }
+        }
+        Ok(out)
+    }
+
     /// Forgets where someone is on a site they left.
     pub fn forget_marks(&self, service: Service) -> Result<()> {
         self.db().execute("UPDATE tracks SET mark = NULL WHERE service = ?1", [service.name()])?;

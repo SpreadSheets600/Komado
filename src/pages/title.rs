@@ -576,6 +576,8 @@ impl TitlePage {
             say(format!("That was not saved. {error}"), cx);
         } else if done {
             trackers::reached(&Core::get(cx), &self.work, entries);
+        } else {
+            anilist_sync::went_back(&Core::get(cx), &self.work);
         }
         self.refresh(cx);
     }
