@@ -8,7 +8,7 @@ use crate::model::{Entry, Kind, Link, Progress, Work};
 use crate::trackers::{Service, Track};
 use anyhow::{Context as _, Result};
 use rusqlite::{Connection, OptionalExtension, params};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::HashMap,
     path::Path,
