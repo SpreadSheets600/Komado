@@ -1104,10 +1104,8 @@ impl Render for Player {
             Some(centre.p(px(24.)).child(notice(Pose::Worry, "This episode did not open", error, cx).children(again)))
         } else if self.opening || self.state.waiting {
             Some(centre.child(loading("player-loading", cx)))
-        } else if let Some(after) = self.after(cx) {
-            Some(centre.child(after))
         } else {
-            None
+            self.after(cx).map(|after| centre.child(after))
         };
         let controls = self.controls || self.error.is_some() || self.opening;
         let skip = self.offer(cx);
