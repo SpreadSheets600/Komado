@@ -202,7 +202,7 @@ fn file_name(text: &str) -> String {
     let safe = |c: char| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { ' ' } else { c };
     let name: String = text.chars().map(safe).take(80).collect();
     let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let name = name.trim_matches('.').trim();
+    let name = name.trim_matches(['.', ' ']);
     if name.is_empty() { "Untitled".into() } else { name.to_owned() }
 }
 
