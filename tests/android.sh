@@ -60,19 +60,31 @@ launch() {
     sleep 20
 }
 
-# A fresh system sets up its input devices for a while, which cancels gestures.
+# A fresh system sets up its input devices again and again for a while, which cancels gestures.
+settle() {
+    for _ in $(seq 30); do
+        since=$(adb shell "date -d @\$((\$(date +%s) - 12)) '+%m-%d %H:%M:%S.000'" | tr -d '\r')
+        adb logcat -d -T "$since" | grep -q "Reconfiguring input devices" || return 0
+        sleep 5
+    done
+}
+down() {
+    settle
+    adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
+}
+
 sleep 45
 adb logcat -c
 launch
 shoot home 5
-adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
+down
 shoot continue 4
 tap 100 510
 shoot player 20 PlayerActivity
 tap 450 200
 shoot player-controls 1 PlayerActivity
 launch
-adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
+down
 sleep 3
 tap 360 510
 shoot reader 15
