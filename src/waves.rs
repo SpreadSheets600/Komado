@@ -82,6 +82,8 @@ pub struct Waves {
 impl Waves {
     pub fn new() -> Self {
         let now = Instant::now();
+        // Whoever opened the window is there, though they may never touch it.
+        *PRESENT.lock().unwrap() = Some((true, now));
         Self {
             look: None,
             changed: now,
@@ -123,7 +125,12 @@ impl Waves {
 
     /// Someone did something.
     fn touch(&mut self, cx: &mut Context<Self>) {
+        let slept = !awake();
         *PRESENT.lock().unwrap() = Some((self.active, Instant::now()));
+        if slept && awake() {
+            // What held still goes on.
+            cx.refresh_windows();
+        }
         self.go_on(cx);
     }
 

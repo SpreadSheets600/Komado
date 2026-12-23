@@ -60,31 +60,33 @@ fn sharp(pose: Pose, ix: usize, dots: u32) -> Arc<RenderImage> {
     DRAWN.lock().unwrap().entry((pose, ix, dots)).or_insert_with(draw).clone()
 }
 
-/// `size` is best a multiple of the 64 squares it is made of.
+/// `size` is best a multiple of the 64 squares it is made of. It holds still when nobody is there, unless it
+/// plays for something on its way.
 pub fn cat(pose: Pose, size: f32) -> impl IntoElement {
     let count = frames(pose).len();
+    let frame = move |ix| {
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let squares = portrait().width() as f32;
+                let dots = (size * window.scale_factor() / squares).round().max(1.);
+                let image = sharp(pose, ix, dots as u32);
+                if let Err(error) = window.paint_image(bounds, bounds, Corners::default(), image, 0, false) {
+                    log::error!("drawing the cat: {error}");
+                }
+            },
+        )
+        .size_full()
+    };
+    let room = div().id("cat").size(px(size)).flex_none();
+    if pose != Pose::Play && !waves::awake() {
+        return room.child(frame(0)).into_any_element();
+    }
     let time = Duration::from_millis(strip(pose).1 * count as u64);
-    div().id("cat").size(px(size)).flex_none().with_animation(
-        ("cat", pose as usize),
-        Animation::new(time).repeat().with_steps(count),
-        move |el, t| {
-            let ix = (t * count as f32).round() as usize % count;
-            el.child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, _| {
-                        let squares = portrait().width() as f32;
-                        let dots = (size * window.scale_factor() / squares).round().max(1.);
-                        let image = sharp(pose, ix, dots as u32);
-                        if let Err(error) = window.paint_image(bounds, bounds, Corners::default(), image, 0, false) {
-                            log::error!("drawing the cat: {error}");
-                        }
-                    },
-                )
-                .size_full(),
-            )
-        },
-    )
+    room.with_animation(("cat", pose as usize), Animation::new(time).repeat().with_steps(count), move |el, t| {
+        el.child(frame((t * count as f32).round() as usize % count))
+    })
+    .into_any_element()
 }
 
 #[cfg(test)]

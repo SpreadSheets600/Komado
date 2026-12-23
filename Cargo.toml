@@ -1,6 +1,6 @@
 [package]
 name = "komado"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.100"
 license = "GPL-3.0-or-later"
@@ -42,6 +42,9 @@ android-activity = { version = "0.6.1", features = ["native-activity"] }
 android_logger = "0.15"
 gpui-mobile = { path = "vendor/gpui-mobile", default-features = false, features = ["path_provider", "url_launcher"] }
 jni = "0.22"
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
