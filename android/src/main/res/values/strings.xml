@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">Komado</string>
     <string name="back">Back</string>
+    <string name="library">Library</string>
 </resources>

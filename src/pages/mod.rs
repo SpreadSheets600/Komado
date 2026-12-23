@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod browse;
 pub mod extensions;
 pub mod home;

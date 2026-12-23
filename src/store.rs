@@ -1,7 +1,7 @@
 //! What Komado remembers, in one SQLite file.
 
 use crate::extensions::{Installed, Repo};
-use crate::model::{Kind, Link, Progress, Work};
+use crate::model::{Entry, Kind, Link, Progress, Work};
 use anyhow::{Context as _, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -46,11 +46,54 @@ const SCHEMA: &str = "
         body TEXT NOT NULL,
         PRIMARY KEY (work, pkg, source)
     );
+    CREATE TABLE IF NOT EXISTS entries (
+        work TEXT NOT NULL REFERENCES works(key) ON DELETE CASCADE,
+        key TEXT NOT NULL,
+        body TEXT NOT NULL,
+        found_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS entries_work ON entries(work, key);
+    CREATE INDEX IF NOT EXISTS entries_found ON entries(found_at DESC) WHERE found_at > 0;
+    CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
+    CREATE TABLE IF NOT EXISTS work_categories (
+        work TEXT NOT NULL REFERENCES works(key) ON DELETE CASCADE,
+        category INTEGER NOT NULL REFERENCES categories(id) ON DELETE CASCADE,
+        PRIMARY KEY (work, category)
+    );
     CREATE TABLE IF NOT EXISTS repos (url TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS extensions (pkg TEXT PRIMARY KEY, body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, body TEXT NOT NULL, at INTEGER NOT NULL);
 ";
+
+/// A title in the library, with what its page sorts and filters by.
+#[derive(Clone, Debug)]
+pub struct Saved {
+    pub work: Work,
+    pub added: i64,
+    /// When it was last read or watched, 0 for never.
+    pub opened: i64,
+    /// When something new was last found for it, 0 for never.
+    pub found: i64,
+    pub total: usize,
+    pub done: usize,
+    pub categories: Vec<i64>,
+}
+
+impl Saved {
+    pub fn left(&self) -> usize {
+        self.total.saturating_sub(self.done)
+    }
+}
+
+/// An episode or chapter that appeared since a title was first looked at.
+#[derive(Clone, Debug)]
+pub struct Found {
+    pub work: Work,
+    pub entry: Entry,
+    pub at: i64,
+    pub done: bool,
+}
 
 fn kind_name(kind: Kind) -> &'static str {
     match kind {
@@ -110,11 +153,194 @@ impl Store {
         Ok(())
     }
 
-    pub fn library(&self) -> Result<Vec<Work>> {
-        self.bodies("SELECT body FROM works WHERE saved_at IS NOT NULL ORDER BY saved_at DESC")
+    /// Newest first.
+    pub fn library(&self) -> Result<Vec<Saved>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT w.body, w.saved_at,
+                (SELECT max(updated_at) FROM progress p WHERE p.work = w.key),
+                (SELECT max(found_at) FROM entries e WHERE e.work = w.key),
+                (SELECT count(DISTINCT key) FROM entries e WHERE e.work = w.key),
+                (SELECT count(DISTINCT e.key) FROM entries e JOIN progress p ON p.work = e.work AND p.entry = e.key
+                    WHERE e.work = w.key AND p.done),
+                (SELECT group_concat(category) FROM work_categories c WHERE c.work = w.key)
+             FROM works w WHERE w.saved_at IS NOT NULL ORDER BY w.saved_at DESC, w.rowid DESC",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let Ok(work) = serde_json::from_str(&row.get::<_, String>(0)?) else { continue };
+            let categories: Option<String> = row.get(6)?;
+            out.push(Saved {
+                work,
+                added: row.get(1)?,
+                opened: row.get::<_, Option<i64>>(2)?.unwrap_or(0),
+                found: row.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                total: row.get::<_, i64>(4)? as usize,
+                done: row.get::<_, i64>(5)? as usize,
+                categories: categories.iter().flat_map(|ids| ids.split(',')).flat_map(str::parse).collect(),
+            });
+        }
+        Ok(out)
+    }
+
+    // Categories
+
+    pub fn categories(&self) -> Result<Vec<(i64, String)>> {
+        let db = self.db();
+        let mut statement = db.prepare("SELECT id, name FROM categories ORDER BY id")?;
+        Ok(statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?)
+    }
+
+    /// The category of this name, made if there is none.
+    pub fn add_category(&self, name: &str) -> Result<i64> {
+        let db = self.db();
+        db.execute("INSERT OR IGNORE INTO categories (name) VALUES (?1)", [name])?;
+        Ok(db.query_row("SELECT id FROM categories WHERE name = ?1", [name], |row| row.get(0))?)
+    }
+
+    pub fn rename_category(&self, id: i64, name: &str) -> Result<()> {
+        self.db().execute("UPDATE OR IGNORE categories SET name = ?2 WHERE id = ?1", params![id, name])?;
+        Ok(())
+    }
+
+    /// Its titles stay in the library.
+    pub fn remove_category(&self, id: i64) -> Result<()> {
+        self.db().execute("DELETE FROM categories WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn categories_of(&self, work: &str) -> Result<Vec<i64>> {
+        let db = self.db();
+        let mut statement = db.prepare("SELECT category FROM work_categories WHERE work = ?1")?;
+        Ok(statement.query_map([work], |row| row.get(0))?.collect::<Result<_, _>>()?)
+    }
+
+    pub fn set_category(&self, work: &str, category: i64, on: bool) -> Result<()> {
+        let sql = if on {
+            "INSERT OR IGNORE INTO work_categories (work, category) VALUES (?1, ?2)"
+        } else {
+            "DELETE FROM work_categories WHERE work = ?1 AND category = ?2"
+        };
+        self.db().execute(sql, params![work, category])?;
+        Ok(())
+    }
+
+    // Episodes and chapters
+
+    /// Remembers a title's list, and returns what was not in it before. Nothing counts as new the
+    /// first time, nor when the title moved to a source that names everything differently.
+    pub fn save_entries(&self, work: &str, entries: &[Entry]) -> Result<Vec<Entry>> {
+        let mut db = self.db();
+        let change = db.transaction()?;
+        let known: HashMap<String, i64> = {
+            let mut statement = change.prepare("SELECT key, found_at FROM entries WHERE work = ?1")?;
+            statement.query_map([work], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?
+        };
+        let same_list = entries.iter().any(|entry| known.contains_key(&entry.key()));
+        change.execute("DELETE FROM entries WHERE work = ?1", [work])?;
+        let mut new: Vec<Entry> = Vec::new();
+        {
+            let mut insert =
+                change.prepare("INSERT INTO entries (work, key, body, found_at) VALUES (?1, ?2, ?3, ?4)")?;
+            for entry in entries {
+                let key = entry.key();
+                let found = match known.get(&key) {
+                    Some(at) => *at,
+                    None if same_list => {
+                        if new.iter().all(|other| other.key() != key) {
+                            new.push(entry.clone());
+                        }
+                        now()
+                    }
+                    None => 0,
+                };
+                insert.execute(params![work, key, serde_json::to_string(entry)?, found])?;
+            }
+        }
+        change.commit()?;
+        Ok(new)
+    }
+
+    /// The list as it was last seen.
+    pub fn entries(&self, work: &str) -> Result<Vec<Entry>> {
+        let db = self.db();
+        let mut statement = db.prepare("SELECT body FROM entries WHERE work = ?1 ORDER BY rowid")?;
+        let rows = statement.query_map([work], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows.iter().filter_map(|body| serde_json::from_str(body).ok()).collect())
+    }
+
+    /// What appeared for the titles in the library, newest first.
+    pub fn found(&self, limit: usize) -> Result<Vec<Found>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT w.body, e.body, e.found_at, coalesce(p.done, 0) FROM entries e
+             JOIN works w ON w.key = e.work LEFT JOIN progress p ON p.work = e.work AND p.entry = e.key
+             WHERE e.found_at > 0 AND w.saved_at IS NOT NULL
+             GROUP BY e.work, e.key ORDER BY e.found_at DESC, e.rowid LIMIT ?1",
+        )?;
+        let rows = statement.query_map([limit as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get(2)?, row.get(3)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (work, entry, at, done) = row?;
+            if let (Ok(work), Ok(entry)) = (serde_json::from_str(&work), serde_json::from_str(&entry)) {
+                out.push(Found { work, entry, at, done });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Marks episodes or chapters as finished or not, without opening them: they stay out of history.
+    pub fn set_done(&self, work: &Work, entries: &[&Entry], done: bool) -> Result<()> {
+        self.save_work(work)?;
+        let mut db = self.db();
+        let change = db.transaction()?;
+        for entry in entries {
+            change.execute(
+                "INSERT INTO progress (work, entry, label, position, total, done, updated_at)
+                 VALUES (?1, ?2, ?3, 0, 0, ?4, 0)
+                 ON CONFLICT(work, entry) DO UPDATE SET done = excluded.done, position = 0",
+                params![work.key, entry.key(), entry.label(work.kind), done],
+            )?;
+        }
+        Ok(change.commit()?)
+    }
+
+    /// What was opened, newest first, with when.
+    pub fn history(&self, limit: usize) -> Result<Vec<(Work, Progress, i64)>> {
+        let db = self.db();
+        let mut statement = db.prepare(
+            "SELECT p.entry, p.label, p.position, p.total, p.done, w.body, p.updated_at
+             FROM progress p JOIN works w ON w.key = p.work
+             WHERE p.updated_at > 0 ORDER BY p.updated_at DESC LIMIT ?1",
+        )?;
+        let rows = statement
+            .query_map([limit as i64], |row| Ok((row.get::<_, String>(5)?, progress_row(row)?, row.get(6)?)))?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (body, progress, at) = row?;
+            if let Ok(work) = serde_json::from_str(&body) {
+                out.push((work, progress, at));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Takes one entry, a whole title or everything out of history. What was finished stays finished.
+    pub fn forget(&self, work: Option<&str>, entry: Option<&str>) -> Result<()> {
+        self.db().execute(
+            "UPDATE progress SET updated_at = 0 WHERE (?1 IS NULL OR work = ?1) AND (?2 IS NULL OR entry = ?2)",
+            params![work, entry],
+        )?;
+        Ok(())
     }
 
     pub fn set_progress(&self, work: &Work, progress: &Progress) -> Result<()> {
+        if self.setting("incognito").as_deref() == Some("1") {
+            return Ok(());
+        }
         self.save_work(work)?;
         self.db().execute(
             // Going back to an earlier page does not make a finished chapter unread.
@@ -140,7 +366,7 @@ impl Store {
         // With a bare max(), SQLite takes the other columns from the row that has it.
         let mut statement = db.prepare(
             "SELECT p.entry, p.label, p.position, p.total, p.done, w.body, max(p.updated_at) AS at
-             FROM progress p JOIN works w ON w.key = p.work GROUP BY p.work ORDER BY at DESC LIMIT ?1",
+             FROM progress p JOIN works w ON w.key = p.work WHERE p.updated_at > 0 GROUP BY p.work ORDER BY at DESC LIMIT ?1",
         )?;
         let rows = statement.query_map([limit as i64], |row| Ok((row.get::<_, String>(5)?, progress_row(row)?)))?;
         let mut out = Vec::new();
@@ -324,5 +550,54 @@ mod tests {
         let recent = store.recent(10).unwrap();
         assert_eq!(recent.len(), 1);
         assert_eq!(recent[0].0.key, "a");
+    }
+
+    fn chapter(number: f64) -> Entry {
+        serde_json::from_value(serde_json::json!({ "url": format!("/{number}"), "number": number })).unwrap()
+    }
+
+    #[test]
+    fn notices_new_chapters() {
+        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
+        let a = work("a");
+        store.set_in_library(&a, true).unwrap();
+        let list = |numbers: &[f64]| numbers.iter().map(|n| chapter(*n)).collect::<Vec<_>>();
+        assert!(store.save_entries("a", &list(&[2., 1.])).unwrap().is_empty(), "all of them are there from the start");
+        // Two uploads of one chapter are one new chapter.
+        let new = store.save_entries("a", &list(&[3., 3., 2., 1.])).unwrap();
+        assert_eq!(new.iter().map(Entry::key).collect::<Vec<_>>(), ["n3"]);
+        assert!(store.save_entries("a", &list(&[3., 2., 1.])).unwrap().is_empty());
+        assert_eq!(store.found(10).unwrap().len(), 1, "it stays in the list of what is new");
+        assert_eq!(store.entries("a").unwrap(), list(&[3., 2., 1.]));
+
+        store.set_done(&a, &[&chapter(1.), &chapter(2.)], true).unwrap();
+        let saved = store.library().unwrap().remove(0);
+        assert_eq!((saved.total, saved.done, saved.left()), (3, 2, 1));
+        assert!(saved.found > 0 && saved.opened == 0);
+        assert!(store.history(10).unwrap().is_empty(), "marking is not reading");
+        store.set_done(&a, &[&chapter(1.)], false).unwrap();
+        assert_eq!(store.library().unwrap()[0].left(), 2);
+    }
+
+    #[test]
+    fn categories_and_history() {
+        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
+        let a = work("a");
+        store.set_in_library(&a, true).unwrap();
+        let later = store.add_category("Later").unwrap();
+        assert_eq!(store.add_category("Later").unwrap(), later);
+        store.set_category("a", later, true).unwrap();
+        assert_eq!(store.library().unwrap()[0].categories, [later]);
+        store.remove_category(later).unwrap();
+        assert!(store.library().unwrap()[0].categories.is_empty(), "the title stays");
+
+        store.set_progress(&a, &at("n1", 20., true)).unwrap();
+        assert_eq!(store.history(10).unwrap().len(), 1);
+        store.forget(Some("a"), Some("n1")).unwrap();
+        assert!(store.history(10).unwrap().is_empty() && store.recent(10).unwrap().is_empty());
+        assert!(store.progress("a").unwrap()["n1"].done);
+        store.set_setting("incognito", "1").unwrap();
+        store.set_progress(&a, &at("n2", 2., false)).unwrap();
+        assert!(store.history(10).unwrap().is_empty());
     }
 }

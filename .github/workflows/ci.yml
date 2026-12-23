@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      quick:
+        description: Only format, lint and test
+        type: boolean
 
 permissions:
   contents: read
@@ -39,6 +43,7 @@ jobs:
   # The Java side: the extension host with a trimmed Java runtime, one per system.
   host:
     name: Extension host (${{ matrix.os }})
+    if: ${{ !inputs.quick }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -207,6 +212,7 @@ jobs:
 
   android:
     name: Android (${{ matrix.name }})
+    if: ${{ !inputs.quick }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false

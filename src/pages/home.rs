@@ -3,6 +3,7 @@ use crate::app::{Route, Tab, go};
 use crate::art::{ArtKey, Fit, preload};
 use crate::core::Core;
 use crate::model::{Kind, Progress, Work};
+use crate::pages::library::work_menu;
 use crate::store::now;
 use crate::theme::{Palette, palette};
 use crate::ui::*;
@@ -406,9 +407,10 @@ pub fn work_card(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let target = work.clone();
+    let (target, held) = (work.clone(), work.clone());
     card(id, work, None, width, window, cx)
         .on_click(move |_, window, cx| go(Route::Title { work: target.clone(), resume: false }, window, cx))
+        .on_aux_click(move |event, window, cx| work_menu(held.clone(), event.position(), window, cx))
         .into_any_element()
 }
 
@@ -429,7 +431,7 @@ fn resume_card(
         Kind::Anime => format!("{} min left", ((progress.total - progress.position) / 60.).ceil().max(1.)),
         Kind::Manga => format!("page {} of {}", progress.position, progress.total),
     };
-    let target = work.clone();
+    let (target, held) = (work.clone(), work.clone());
     pressable(div().id(ix), format!("{} {}", work.kind.verb(), work.title), cx)
         .group("resume")
         .relative()
@@ -462,6 +464,7 @@ fn resume_card(
                 .child(div().pt(px(5.)).child(bar(progress.fraction(), &own))),
         )
         .on_click(move |_, window, cx| go(Route::Title { work: target.clone(), resume: true }, window, cx))
+        .on_aux_click(move |event, window, cx| work_menu(held.clone(), event.position(), window, cx))
         .into_any_element()
 }
 

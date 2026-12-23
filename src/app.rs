@@ -4,11 +4,12 @@ use crate::anilist::Listing;
 use crate::core::Core;
 use crate::input::command;
 use crate::model::{Entry, Kind, Work};
+use crate::overlay::Overlay;
 #[cfg(not(target_os = "android"))]
 use crate::pages::player::Player;
 use crate::pages::{
-    browse::Browse, extensions::Extensions, home::Home, library::Library, reader::Reader, settings::Settings,
-    title::TitlePage,
+    activity::Activity, browse::Browse, extensions::Extensions, home::Home, library::Library, reader::Reader,
+    settings::Settings, title::TitlePage,
 };
 use crate::theme::{DISPLAY, SANS, Theme, VERMILION, palette};
 use crate::ui::{SIDEBAR, compact, icon, pressable, scrim};
@@ -54,6 +55,8 @@ pub enum Tab {
     Comics,
     Shows,
     Library,
+    /// New episodes and chapters, and what was opened when.
+    Activity,
     /// Search, and everything a source or a listing has.
     Browse,
     Extensions,
@@ -69,18 +72,55 @@ const TABS: [Place; 4] = [
     (Tab::Shows, "Shows", "tv"),
     (Tab::Library, "Library", "library"),
 ];
+const ACTIVITY: Place = (Tab::Activity, "Activity", "history");
 const EXTENSIONS: Place = (Tab::Extensions, "Extensions", "puzzle");
 const SETTINGS: Place = (Tab::Settings, "Settings", "settings");
 
-struct Nav(WeakEntity<Root>);
+struct Nav {
+    root: WeakEntity<Root>,
+    overlay: Entity<Overlay>,
+}
 
 impl Global for Nav {}
 
 fn with_root(window: &Window, cx: &mut App, f: impl FnOnce(&mut Root, &mut Window, &mut Context<Root>) + 'static) {
     // Deferred: the page asking may be in the middle of its own update.
     window.defer(cx, move |window, cx| {
-        if let Some(root) = cx.global::<Nav>().0.upgrade() {
+        if let Some(root) = cx.global::<Nav>().root.upgrade() {
             root.update(cx, |root, cx| f(root, window, cx));
+        }
+    });
+}
+
+pub fn with_overlay(
+    window: &Window,
+    cx: &mut App,
+    f: impl FnOnce(&mut Overlay, &mut Window, &mut Context<Overlay>) + 'static,
+) {
+    window.defer(cx, move |window, cx| {
+        let overlay = cx.global::<Nav>().overlay.clone();
+        overlay.update(cx, |overlay, cx| f(overlay, window, cx));
+    });
+}
+
+/// For work in the background, which has no window at hand.
+pub fn with_overlay_later(cx: &mut App, f: impl FnOnce(&mut Overlay, &mut Context<Overlay>) + 'static) {
+    cx.defer(move |cx| {
+        let overlay = cx.global::<Nav>().overlay.clone();
+        overlay.update(cx, f);
+    });
+}
+
+/// Gives the keyboard back to the page, once nothing is over it.
+pub fn refocus(window: &Window, cx: &mut App) {
+    with_root(window, cx, |root, window, cx| root.take_focus(window, cx));
+}
+
+/// Something stored has changed: the page on screen reads it again.
+pub fn refresh(cx: &mut App) {
+    cx.defer(|cx| {
+        if let Some(root) = cx.global::<Nav>().root.upgrade() {
+            root.update(cx, |root, cx| root.refresh(cx));
         }
     });
 }
@@ -118,8 +158,10 @@ pub struct Root {
     shows: Entity<Home>,
     browse: Entity<Browse>,
     library: Entity<Library>,
+    activity: Entity<Activity>,
     extensions: Entity<Extensions>,
     settings: Entity<Settings>,
+    overlay: Entity<Overlay>,
     stack: Vec<Page>,
     /// Counts page changes, so each one plays its transition.
     visit: usize,
@@ -129,7 +171,8 @@ pub struct Root {
 
 impl Root {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.set_global(Nav(cx.weak_entity()));
+        let overlay = cx.new(Overlay::new);
+        cx.set_global(Nav { root: cx.weak_entity(), overlay: overlay.clone() });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let focus_lost = cx.on_focus_lost(window, |root, window, cx| root.take_focus(window, cx));
@@ -147,8 +190,10 @@ impl Root {
             shows: cx.new(|_| Home::new(Some(Kind::Anime))),
             browse: cx.new(|cx| Browse::new(window, cx)),
             library: cx.new(Library::new),
+            activity: cx.new(|_| Activity::new()),
             extensions: cx.new(|cx| Extensions::new(window, cx)),
             settings: cx.new(Settings::new),
+            overlay,
             stack: Vec::new(),
             visit: 0,
             seed: VERMILION,
@@ -219,6 +264,7 @@ impl Root {
                 Tab::Home | Tab::Comics | Tab::Shows => self.front().update(cx, |page, cx| page.refresh(cx)),
                 Tab::Browse => self.browse.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Library => self.library.update(cx, |page, cx| page.refresh(cx)),
+                Tab::Activity => self.activity.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Extensions => self.extensions.update(cx, |page, cx| page.refresh(cx)),
                 Tab::Settings => {}
             },
@@ -265,6 +311,7 @@ impl Root {
                     Tab::Home | Tab::Comics | Tab::Shows => self.front().into_any_element(),
                     Tab::Browse => self.browse.clone().into_any_element(),
                     Tab::Library => self.library.clone().into_any_element(),
+                    Tab::Activity => self.activity.clone().into_any_element(),
                     Tab::Extensions => self.extensions.clone().into_any_element(),
                     Tab::Settings => self.settings.clone().into_any_element(),
                 };
@@ -361,6 +408,7 @@ impl Root {
             )
             .child(search)
             .children(TABS.map(|place| self.place(place, cx)))
+            .child(self.place(ACTIVITY, cx))
             .child(div().h(px(1.)).mx(px(8.)).my(px(12.)).bg(colors.line))
             .child(self.place(EXTENSIONS, cx))
             .child(div().flex_1())
@@ -465,6 +513,7 @@ fn first_screen(name: &str, cx: &App) -> Option<Route> {
         "shows" => Tab::Shows,
         "browse" => Tab::Browse,
         "library" => Tab::Library,
+        "activity" => Tab::Activity,
         "extensions" => Tab::Extensions,
         "settings" => Tab::Settings,
         _ => {
@@ -500,6 +549,9 @@ impl Render for Root {
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|root, _: &Back, window, cx| {
+                if root.overlay.update(cx, |overlay, cx| overlay.close(window, cx)) {
+                    return;
+                }
                 if !root.pop(window, cx) {
                     cx.propagate();
                 }
@@ -522,5 +574,6 @@ impl Render for Root {
                 |el, t| el.opacity(t).top(px(10. * (1. - t))),
             ))
             .when(!immersive && narrow && !typing, |el| el.child(self.bar(window, cx)))
+            .child(self.overlay.clone())
     }
 }

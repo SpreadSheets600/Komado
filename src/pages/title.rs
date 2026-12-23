@@ -5,9 +5,11 @@ use crate::core::Core;
 use crate::extensions::{Installed, Item, Items, Source, entries, find, sources};
 use crate::input::{FieldEvent, TextField};
 use crate::model::{Entry, Kind, Link, Progress, Work, resume_index, story_order};
+use crate::overlay::{Item as MenuItem, menu, say};
 use crate::pages::{
     browse::field,
     home::{save_button, works},
+    library::lists_menu,
 };
 use crate::store::now;
 use crate::theme::{DISPLAY, palette};
@@ -49,6 +51,10 @@ pub struct TitlePage {
     /// Entry indices in the order shown.
     order: Vec<usize>,
     newest_first: bool,
+    /// Hides what is finished.
+    unfinished: bool,
+    /// Groups whose uploads are hidden.
+    hidden: Vec<String>,
     progress: HashMap<String, Progress>,
     resume: bool,
     whole_blurb: bool,
@@ -84,6 +90,7 @@ impl TitlePage {
         if work.link.is_none() {
             work.link = core.store.work(&work.key).ok().flatten().and_then(|saved| saved.link);
         }
+        let entries = core.store.entries(&work.key).unwrap_or_default();
         let field = cx.new(|cx| TextField::new("Search this source", cx));
         let typed = cx.subscribe(&field, |page, _, event, cx| {
             if matches!(event, FieldEvent::Submitted) {
@@ -92,11 +99,13 @@ impl TitlePage {
         });
         let mut page = Self {
             newest_first: work.kind == Kind::Manga,
+            unfinished: false,
+            hidden: Vec::new(),
             work,
             details: Details::default(),
             saved: false,
             stage: Stage::Looking,
-            entries: Arc::default(),
+            entries: Arc::new(entries),
             order: Vec::new(),
             progress: HashMap::new(),
             resume,
@@ -114,6 +123,7 @@ impl TitlePage {
             window: window.window_handle(),
             _typed: typed,
         };
+        page.view_settings(cx);
         page.refresh(cx);
         page.load_details(cx);
         page.connect(cx);
@@ -124,6 +134,9 @@ impl TitlePage {
         let store = &Core::get(cx).store;
         self.progress = store.progress(&self.work.key).unwrap_or_default();
         self.saved = store.in_library(&self.work.key).unwrap_or_default();
+        if self.unfinished {
+            self.sort();
+        }
         // Someone may have gone to install a source and come back.
         if matches!(self.stage, Stage::NoSources) && !sources(&Core::get(cx), self.work.kind).is_empty() {
             self.connect(cx);
@@ -133,6 +146,26 @@ impl TitlePage {
 
     pub fn seed(&self) -> Option<Hsla> {
         tint(&self.work)
+    }
+
+    /// How this title's list was last arranged.
+    fn view_settings(&mut self, cx: &App) {
+        let store = &Core::get(cx).store;
+        if let Some(order) = store.setting(&format!("title.order:{}", self.work.key)) {
+            self.newest_first = order == "newest";
+        }
+        self.unfinished = store.setting(&format!("title.unfinished:{}", self.work.key)).as_deref() == Some("1");
+        let hidden = store.setting(&format!("title.hidden:{}", self.work.key));
+        self.hidden = hidden.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    }
+
+    fn arrange(&mut self, setting: &str, value: &str, cx: &mut Context<Self>) {
+        if let Err(error) = Core::get(cx).store.set_setting(&format!("title.{setting}:{}", self.work.key), value) {
+            log::error!("saving how {} is arranged: {error}", self.work.title);
+        }
+        self.view_settings(cx);
+        self.sort();
+        cx.notify();
     }
 
     fn load_details(&mut self, cx: &mut Context<Self>) {
@@ -178,6 +211,7 @@ impl TitlePage {
         }
         if was_unknown {
             self.newest_first = self.work.kind == Kind::Manga;
+            self.view_settings(cx);
             self.connect(cx);
         }
         cx.notify();
@@ -307,6 +341,11 @@ impl TitlePage {
 
     fn choose(&mut self, link: Link, cx: &mut Context<Self>) {
         self.picker = None;
+        if self.work.link.as_ref().is_none_or(|own| !own.same_source(&link)) {
+            // Those of another source.
+            self.entries = Arc::default();
+            self.sort();
+        }
         self.remember(link.clone(), cx);
         self.use_link(link, cx);
         self.load_entries(cx);
@@ -332,6 +371,10 @@ impl TitlePage {
         links.sort_by_key(|link| !self.work.link.as_ref().is_some_and(|own| own.same_source(link)));
         self.stage = Stage::Loading;
         self.swapped = None;
+        // Those seen last time can be read while the source is asked again.
+        if !self.entries.is_empty() {
+            self.show_entries(cx);
+        }
         cx.notify();
         self.work_task = cx.spawn(async move |this, cx| {
             let mut failure = None;
@@ -350,7 +393,7 @@ impl TitlePage {
                         this.update(cx, |page, cx| {
                             page.swapped = swapped;
                             page.use_link(link, cx);
-                            page.show_entries(entries, cx);
+                            page.listed(entries, cx);
                         })
                         .ok();
                         return;
@@ -366,20 +409,31 @@ impl TitlePage {
                     return page.choose(new, cx);
                 }
                 match failure {
+                    Some(error) if !page.entries.is_empty() => {
+                        page.swapped = Some(format!("This list is from last time. {error}"));
+                        cx.notify();
+                    }
                     Some(error) if !page.looked => page.look(Some(error), cx),
                     Some(error) if !empty => {
                         page.stage = Stage::Failed(error);
                         cx.notify();
                     }
-                    _ => page.show_entries(Vec::new(), cx),
+                    _ => page.listed(Vec::new(), cx),
                 }
             })
             .ok();
         });
     }
 
-    fn show_entries(&mut self, entries: Vec<Entry>, cx: &mut Context<Self>) {
+    fn listed(&mut self, entries: Vec<Entry>, cx: &mut Context<Self>) {
+        if let Err(error) = Core::get(cx).store.save_entries(&self.work.key, &entries) {
+            log::error!("saving the list of {}: {error}", self.work.title);
+        }
         self.entries = Arc::new(entries);
+        self.show_entries(cx);
+    }
+
+    fn show_entries(&mut self, cx: &mut Context<Self>) {
         self.stage = Stage::Ready;
         self.sort();
         cx.notify();
@@ -397,6 +451,11 @@ impl TitlePage {
 
     fn sort(&mut self) {
         self.order = if self.part == Part::Entries { story_order(&self.entries) } else { Vec::new() };
+        let done = |entry: &Entry| self.progress.get(&entry.key()).is_some_and(|p| p.done);
+        self.order.retain(|ix| {
+            let entry = &self.entries[*ix];
+            !(self.unfinished && done(entry)) && entry.scanlator.as_ref().is_none_or(|name| !self.hidden.contains(name))
+        });
         if self.newest_first {
             self.order.reverse();
         }
@@ -421,14 +480,107 @@ impl TitlePage {
     }
 
     fn toggle_done(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let entry = &self.entries[ix];
-        let done = self.progress.get(&entry.key()).is_some_and(|p| p.done);
-        let progress =
-            Progress { entry: entry.key(), label: entry.label(self.work.kind), done: !done, ..Default::default() };
-        if let Err(error) = Core::get(cx).store.set_progress(&self.work, &progress) {
-            log::error!("saving progress: {error}");
+        let done = self.progress.get(&self.entries[ix].key()).is_some_and(|p| p.done);
+        self.mark(&[ix], !done, cx);
+    }
+
+    fn mark(&mut self, which: &[usize], done: bool, cx: &mut Context<Self>) {
+        let entries: Vec<&Entry> = which.iter().map(|ix| &self.entries[*ix]).collect();
+        if let Err(error) = Core::get(cx).store.set_done(&self.work, &entries, done) {
+            say(format!("That was not saved. {error}"), cx);
         }
         self.refresh(cx);
+    }
+
+    /// This one and all that come before it.
+    fn up_to(&self, ix: usize) -> Vec<usize> {
+        let order = story_order(&self.entries);
+        let end = order.iter().position(|other| *other == ix).map_or(0, |at| at + 1);
+        order[..end].to_vec()
+    }
+
+    fn entry_menu(&mut self, ix: usize, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let entry = &self.entries[ix];
+        let kind = self.work.kind;
+        let done = self.progress.get(&entry.key()).is_some_and(|p| p.done);
+        let page = cx.weak_entity();
+        menu(entry.label(kind), at, window, cx, move |_| {
+            let item = |label: &'static str,
+                        name: &'static str,
+                        act: fn(&mut Self, usize, &mut Window, &mut Context<Self>)| {
+                let page = page.clone();
+                MenuItem::new(label, name, move |window, cx| {
+                    page.update(cx, |page, cx| act(page, ix, window, cx)).ok();
+                })
+            };
+            vec![
+                item(kind.verb(), kind.icon(), |page, ix, window, cx| go(page.route(ix), window, cx)),
+                item(if done { "Mark as not finished" } else { "Mark as finished" }, "check", |page, ix, _, cx| {
+                    page.toggle_done(ix, cx)
+                }),
+                item("Mark all up to here as finished", "check-check", |page, ix, _, cx| {
+                    page.mark(&page.up_to(ix), true, cx)
+                }),
+            ]
+        });
+    }
+
+    /// How the list is arranged, and what can be done with all of it.
+    fn list_menu(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let title = match self.work.kind {
+            Kind::Anime => "Episodes",
+            Kind::Manga => "Chapters",
+        };
+        menu(title, at, window, cx, move |cx| {
+            let Some(page) = this.upgrade() else { return Vec::new() };
+            let page = page.read(cx);
+            let act = |act: Box<dyn Fn(&mut Self, &mut Context<Self>)>| {
+                let this = this.clone();
+                move |_: &mut Window, cx: &mut App| {
+                    this.update(cx, |page, cx| act(page, cx)).ok();
+                }
+            };
+            let (newest, unfinished) = (page.newest_first, page.unfinished);
+            let mut items = vec![
+                MenuItem::toggle("Newest first", newest, {
+                    act(Box::new(move |page, cx| page.arrange("order", if newest { "oldest" } else { "newest" }, cx)))
+                }),
+                MenuItem::toggle("Hide the finished", unfinished, {
+                    act(Box::new(move |page, cx| page.arrange("unfinished", if unfinished { "0" } else { "1" }, cx)))
+                }),
+            ];
+            let mut groups: Vec<_> = page.entries.iter().filter_map(|entry| entry.scanlator.clone()).collect();
+            groups.sort();
+            groups.dedup();
+            groups.retain(|name| !name.is_empty());
+            if groups.len() > 1 {
+                for name in groups {
+                    let shown = !page.hidden.contains(&name);
+                    items.push(MenuItem::toggle(format!("Show {name}"), shown, {
+                        act(Box::new(move |page, cx| {
+                            let mut hidden = page.hidden.clone();
+                            hidden.retain(|other| *other != name);
+                            if shown {
+                                hidden.push(name.clone());
+                            }
+                            page.arrange("hidden", &json!(hidden).to_string(), cx);
+                        }))
+                    }));
+                }
+            }
+            for (label, name, done) in
+                [("Mark all as finished", "check-check", true), ("Mark all as not finished", "rotate-ccw", false)]
+            {
+                items.push(MenuItem::new(label, name, {
+                    act(Box::new(move |page, cx| {
+                        let all: Vec<_> = (0..page.entries.len()).collect();
+                        page.mark(&all, done, cx);
+                    }))
+                }));
+            }
+            items
+        });
     }
 
     // The source picker
@@ -627,6 +779,9 @@ impl TitlePage {
                 .on_click(cx.listener(move |page, _, window, cx| go(page.route(ix), window, cx)))
         });
         let save = save_button(self.saved, cx).on_click(cx.listener(|page, _, _, cx| page.toggle_saved(cx)));
+        let lists = icon_button("lists", "tag", "Lists it is in", cx).bg(colors.raised).on_click(cx.listener(
+            |page, event: &ClickEvent, window, cx| lists_menu(page.work.clone(), event.position(), window, cx),
+        ));
         let whole = self.whole_blurb;
         let blurb = self.work.blurb.clone().filter(|blurb| !blurb.is_empty()).map(|blurb| {
             pressable(div().id("blurb"), if whole { "Show less" } else { "Show all of it" }, cx)
@@ -666,7 +821,7 @@ impl TitlePage {
             .children(
                 self.work.credit.clone().map(|name| div().text_size(px(14.)).text_color(colors.muted).child(name)),
             )
-            .child(div().flex().flex_wrap().gap(px(10.)).py(px(3.)).children(start).child(save))
+            .child(div().flex().flex_wrap().gap(px(10.)).py(px(3.)).children(start).child(save).child(lists))
             .children(blurb)
             .when(!self.work.genres.is_empty(), |el| {
                 el.child(
@@ -732,13 +887,16 @@ impl TitlePage {
             })
             .when(self.entries.len() > 1, |el| {
                 let label = if self.newest_first { "Newest first" } else { "Oldest first" };
-                el.child(chip("order", label, false, cx).child(icon("arrow-up-down", 15., colors.muted)).on_click(
-                    cx.listener(|page, _, _, cx| {
-                        page.newest_first = !page.newest_first;
-                        page.sort();
-                        cx.notify();
-                    }),
-                ))
+                let less = self.order.len() < self.entries.len();
+                let color = if less { colors.on_accent } else { colors.muted };
+                el.child(
+                    chip("order", label, less, cx)
+                        .aria_label("Arrange the list")
+                        .child(icon("sliders-horizontal", 15., color))
+                        .on_click(cx.listener(|page, event: &ClickEvent, window, cx| {
+                            page.list_menu(event.position(), window, cx)
+                        })),
+                )
             });
         let picker = self.picker.as_ref().map(|picker| self.picker(picker, window, cx));
         let state = self.state(cx);
@@ -884,7 +1042,10 @@ impl TitlePage {
                             page.toggle_done(ix, cx);
                         })),
                     )
-                    .on_click(cx.listener(move |page, _, window, cx| go(page.route(ix), window, cx))),
+                    .on_click(cx.listener(move |page, _, window, cx| go(page.route(ix), window, cx)))
+                    .on_aux_click(cx.listener(move |page, event: &ClickEvent, window, cx| {
+                        page.entry_menu(ix, event.position(), window, cx)
+                    })),
             )
             .into_any_element()
     }

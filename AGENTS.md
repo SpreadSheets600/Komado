@@ -11,6 +11,7 @@ compiler locally. Push a branch and let `.github/workflows/ci.yml` do it:
 git push
 gh run watch --exit-status        # or: gh run view --log-failed
 gh run download -n screenshots    # what the UI looks like
+gh workflow run ci.yml --ref <branch> -f quick=true    # only format, lint and test: a minute
 ```
 
 Only `rustfmt` runs locally (`rustfmt --check src/main.rs src/lib.rs`): it formats, it does not build.
