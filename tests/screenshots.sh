@@ -32,6 +32,19 @@ shoot() { # name size screen seconds [what the pointer does]
     wait "$display" 2>/dev/null
 }
 
+choose() { # setting [value], or none to forget it
+    python3 - "$XDG_DATA_HOME/komado/komado.db" "$@" <<'PY'
+import sqlite3
+import sys
+
+db = sqlite3.connect(sys.argv[1])
+db.execute("DELETE FROM settings WHERE key = ?", sys.argv[2:3])
+if len(sys.argv) > 3:
+    db.execute("INSERT INTO settings VALUES (?, ?)", sys.argv[2:4])
+db.commit()
+PY
+}
+
 failed=0
 manga=$(cat "$KOMADO_TEST_EXTENSIONS/Comics.key")
 novel=$(cat "$KOMADO_TEST_EXTENSIONS/Novels.key")
@@ -50,6 +63,9 @@ for view in "desktop 1440x900 340 300 420 140" "phone 390x844 80 340 200 119"; d
     shoot "$kind-title" "$size" title:154587 12
     shoot "$kind-library" "$size" library 8
     shoot "$kind-menu" "$size" library 8 "mousemove $card_x $card_y click 3"
+    shoot "$kind-calendar" "$size" calendar 9
+    shoot "$kind-welcome" "$size" welcome 12
+    shoot "$kind-keys" "$size" home 6 "key question"
     shoot "$kind-activity" "$size" activity 6
     shoot "$kind-downloads" "$size" downloads 6
     shoot "$kind-extensions" "$size" extensions 5
@@ -59,5 +75,15 @@ for view in "desktop 1440x900 340 300 420 140" "phone 390x844 80 340 200 119"; d
     shoot "$kind-novel" "$size" "resume:$novel" 14
     shoot "$kind-novel-look" "$size" "resume:$novel" 14 "click 1 sleep 1 key s"
     shoot "$kind-player" "$size" "resume:$anime" 16 "mousemove_relative 20 90"
+    choose look.theme light
+    shoot "$kind-light-home" "$size" home 12
+    shoot "$kind-light-title" "$size" title:154587 12
+    shoot "$kind-light-settings" "$size" settings 5
+    shoot "$kind-light-library" "$size" library 8
+    choose look.theme black
+    choose look.accent jade
+    shoot "$kind-black-home" "$size" home 12
+    choose look.theme
+    choose look.accent
 done
 exit $failed
