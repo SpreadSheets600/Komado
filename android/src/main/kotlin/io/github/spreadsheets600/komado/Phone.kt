@@ -46,6 +46,7 @@ object Phone {
                     for (key in it.keys()) check.putExtra(key, it.getString(key))
                     context.startActivity(check)
                 }
+                "reading" -> ReadingService.tell(context, message)
                 "downloading" -> DownloadService.tell(context, message)
             }
         }

@@ -40,6 +40,7 @@ icons![
     "folder-open",
     "grip-vertical",
     "hash",
+    "headphones",
     "history",
     "house",
     "info",

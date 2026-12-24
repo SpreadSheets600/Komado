@@ -1,3 +1,4 @@
+use crate::aloud;
 use crate::anilist::Listing;
 use crate::core::Core;
 use crate::input::command;
@@ -14,7 +15,9 @@ use crate::pages::{
 use crate::pixel::{LARGE, STEP, block, framed, stepped};
 use crate::theme::{DISPLAY, Palette, SANS, Theme, VERMILION, palette};
 use crate::trackers::Service;
-use crate::ui::{FOLDED, SIDEBAR, SNAPPY, TITLEBAR, compact, has_titlebar, icon, icon_button, pressable, scrim};
+use crate::ui::{
+    FOLDED, SIDEBAR, SNAPPY, STRIPS, TITLEBAR, compact, has_titlebar, icon, icon_button, pressable, scrim,
+};
 use crate::waves::{Look, Motion, Waves};
 use gpui::{prelude::*, *};
 use std::{
@@ -132,6 +135,17 @@ pub fn refresh(cx: &mut App) {
             root.update(cx, |root, cx| root.refresh(cx));
         }
     });
+}
+
+pub fn heard(cx: &mut App) {
+    if let Some(root) = cx.global::<Nav>().root.upgrade() {
+        root.update(cx, |root, cx| {
+            if let Some(Page::Novel(page)) = root.stack.last() {
+                page.update(cx, |page, cx| page.heard(cx));
+            }
+            cx.notify();
+        });
+    }
 }
 
 pub fn rest(cx: &mut App) {
@@ -402,6 +416,9 @@ impl Root {
     }
 
     fn go(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(&route, Route::Entry { work, .. } if work.kind == Kind::Anime) {
+            aloud::pause(true);
+        }
         self.from = match route {
             Route::Tab(_) | Route::Listing(_) => point(px(0.), px(22.)),
             Route::Title { .. } | Route::Entry { .. } => point(px(36.), px(0.)),
@@ -934,6 +951,19 @@ impl Render for Root {
         let (page, immersive) = self.page(self.painted == Some(colors));
         self.painted = Some(colors);
         let narrow = compact(window);
+        let strip = if immersive { None } else { pages::listen::strip(window, cx) };
+        let strip = strip.map(|strip| {
+            let safe = window.insets().safe_area;
+            let bottom = if narrow { safe.bottom.max(px(6.)) + px(78.) } else { px(24.) };
+            div()
+                .absolute()
+                .bottom(bottom)
+                .right_0()
+                .px(px(if narrow { 16. } else { 24. }))
+                .when(narrow, |el| el.left_0())
+                .child(strip)
+        });
+        STRIPS.store(strip.is_some() as usize, Ordering::Relaxed);
         let from = self.from;
         let typing = window.insets().ime.bottom > px(0.);
         div()
@@ -987,6 +1017,7 @@ impl Render for Root {
                 ),
             ))
             .when(!immersive && narrow && !typing, |el| el.child(self.bar(window, cx)))
+            .when(!typing, |el| el.children(strip))
             .when(has_titlebar(window), |el| el.child(self.titlebar(immersive, narrow, window, cx)))
             .when(!immersive && !narrow && self.folded, |el| el.child(self.edge(window, cx)))
             .child(self.overlay.clone())

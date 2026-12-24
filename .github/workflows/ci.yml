@@ -118,7 +118,7 @@ jobs:
           tar -xzf runtime.tar.gz -C dist/komado/runtime
           gh release download --repo shinchiro/mpv-winbuild-cmake --pattern 'mpv-dev-x86_64-2*.7z' --dir mpv
           7z e mpv/*.7z -ompv libmpv-2.dll
-          cp target/release/komado.exe LICENSE mpv/libmpv-2.dll dist/komado/
+          cp target/release/komado.exe target/release/{sherpa-onnx-c-api,onnxruntime*}.dll LICENSE mpv/libmpv-2.dll dist/komado/
           (cd dist && 7z a "../komado-${{ matrix.name }}.zip" komado)
       - name: Package (macOS)
         if: runner.os == 'macOS'
@@ -195,6 +195,8 @@ jobs:
           pulseaudio --start --exit-idle-time=-1 || true
       - run: cargo test --locked end_to_end -- --nocapture
         env: { RUST_LOG: "host=debug" }
+      - run: cargo test --locked the_voice_speaks -- --nocapture
+        env: { KOMADO_TEST_VOICE: 1 }
       - run: tests/screenshots.sh komado/komado screenshots
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
@@ -235,7 +237,11 @@ jobs:
         with: { tool: cargo-ndk }
       - run: |
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
-          cargo ndk -t ${{ matrix.abi }} -P 31 -o android/src/main/jniLibs build --locked --release --lib
+          libs=android/src/main/jniLibs
+          cargo ndk -t ${{ matrix.abi }} -P 31 -o $libs build --locked --release --lib
+          voice=$(find target/sherpa-onnx-prebuilt -path '*jniLibs/${{ matrix.abi }}' -type d)
+          cp "$voice"/{libsherpa-onnx-c-api,libonnxruntime}.so $libs/${{ matrix.abi }}/
+          ls -l $libs/${{ matrix.abi }}
       - name: Build and sign the APK
         working-directory: host
         env:

@@ -1,3 +1,4 @@
+use crate::aloud::{self, Now};
 use crate::app::{Route, back, swap};
 use crate::art::{self, ArtKey, Fit, Origin};
 use crate::assets;
@@ -6,6 +7,7 @@ use crate::downloads;
 use crate::extensions::from_fastest;
 use crate::mascot::Pose;
 use crate::model::{Block, BlockKind, Entry, Progress, Work, neighbour};
+use crate::pages::listen;
 use crate::pages::reader::{PAST_END, bottom_bar, chapter_end, chapters_menu, top_bar};
 use crate::pages::stay_awake;
 use crate::theme::{Paper, READING, SANS, WARMTH, palette};
@@ -58,6 +60,7 @@ pub struct Novel {
     spent: bool,
     done: bool,
     ahead: Option<Task<()>>,
+    aloud: Option<Now>,
     _closed: Subscription,
     _awake: Task<()>,
 }
@@ -101,6 +104,7 @@ impl Novel {
             spent: false,
             done: false,
             ahead: None,
+            aloud: None,
             _closed: cx.on_release(|novel, cx| {
                 if novel.done {
                     Core::get(cx).finished(&novel.work, &novel.entries, novel.ix);
@@ -108,8 +112,46 @@ impl Novel {
             }),
             _awake: stay_awake("Reading", cx),
         };
-        novel.load(cx);
+        novel.heard(cx);
+        if novel.blocks.is_empty() && !novel.loading {
+            novel.load(cx);
+        }
         novel
+    }
+
+    pub fn is_heard(&self) -> bool {
+        self.aloud.is_some()
+    }
+
+    pub fn heard(&mut self, cx: &mut Context<Self>) {
+        let here = |now: &Now| now.work.key == self.work.key;
+        let before = std::mem::replace(&mut self.aloud, aloud::now().filter(here));
+        cx.notify();
+        let Some(now) = &self.aloud else { return };
+        let key = now.entries[now.ix].key();
+        if key != self.entry().key() {
+            let Some(ix) = self.entries.iter().position(|entry| entry.key() == key) else { return };
+            self.ix = ix;
+            self.done = false;
+            self.ahead = None;
+            self.blocks.clear();
+            return self.load(cx);
+        }
+        let place = |now: &Now| now.place.as_ref().map(|(block, _)| *block);
+        let Some(block) = place(now).filter(|block| *block < self.blocks.len()) else { return };
+        if before.as_ref().and_then(place) != Some(block) {
+            self.at = block;
+            self.list.scroll_to_reveal_item(block + 1);
+        }
+    }
+
+    fn listen(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.aloud.is_some() {
+            return aloud::toggle();
+        }
+        self.auto = None;
+        self.settings = false;
+        listen::listen(self.work.clone(), self.entries.clone(), self.ix, self.at, window, cx);
     }
 
     fn entry(&self) -> &Entry {
@@ -146,9 +188,10 @@ impl Novel {
         let progress = Core::get(cx).store.progress(&self.work.key).unwrap_or_default();
         let left = progress.get(&self.entry().key()).filter(|p| !p.done);
         let left = left.map_or(0, |p| (p.fraction() * blocks.len() as f32).round() as usize);
+        let heard = self.aloud.as_ref().and_then(|now| now.place.as_ref()).map(|(block, _)| block + 1);
         self.blocks = blocks;
         self.list.reset(self.blocks.len() + 2);
-        self.go_to(left.saturating_sub(1), cx);
+        self.go_to(heard.unwrap_or(left).saturating_sub(1), cx);
         self.hide_soon(cx);
     }
 
@@ -314,6 +357,7 @@ impl Novel {
             return;
         }
         match event.keystroke.key.as_str() {
+            "space" if self.aloud.is_some() => aloud::toggle(),
             "space" | "pagedown" | "right" => self.step(true, window, cx),
             "pageup" | "left" => self.step(false, window, cx),
             "down" => self.scroll(px(90.), cx),
@@ -324,6 +368,7 @@ impl Novel {
             "p" => self.open_beside(false, window, cx),
             "f" => window.toggle_fullscreen(),
             "a" => self.toggle_auto(cx),
+            "l" => self.listen(window, cx),
             "s" => {
                 self.settings = !self.settings;
                 self.show_controls(true, cx);
@@ -392,11 +437,14 @@ impl Novel {
         let size = self.look.size as f32;
         let block = &self.blocks[ix];
         let column = column.pb(px(size));
+        let place = self.aloud.as_ref().and_then(|now| now.place.as_ref());
+        let mark = palette(cx).accent.opacity(0.3);
+        let said = place.filter(|(at, _)| *at == ix).map(|(_, range)| (range.clone(), mark));
         match block.kind {
-            BlockKind::Text => column.child(styled(block)),
+            BlockKind::Text => column.child(styled(block, said)),
             BlockKind::Heading => {
                 let large = size * 1.3;
-                let text = styled(block);
+                let text = styled(block, said);
                 column
                     .pt(px(size))
                     .text_size(px(large))
@@ -406,7 +454,7 @@ impl Novel {
             }
             BlockKind::Quote => {
                 let bar = div().flex_none().w(px(4.)).bg(ink.opacity(0.3));
-                let text = div().flex_1().min_w_0().text_color(ink.opacity(0.8)).child(styled(block));
+                let text = div().flex_1().min_w_0().text_color(ink.opacity(0.8)).child(styled(block, said));
                 column.flex().gap(px(16.)).child(bar).child(text)
             }
             BlockKind::Break => {
@@ -553,6 +601,8 @@ impl Novel {
             )),
         );
         let ground = if self.settings { colors.text.opacity(0.14) } else { transparent_black() };
+        let ears = icon_button("listen", "headphones", "Read aloud", cx)
+            .on_click(cx.listener(|novel, _, window, cx| novel.listen(window, cx)));
         let row = [
             beside("previous", "skip-back", "Previous chapter", false),
             track.flex_1().mx(px(8.)),
@@ -565,7 +615,8 @@ impl Novel {
                 .font_weight(FontWeight::MEDIUM)
                 .child(format!("{:.0}%", self.fraction() * 100.)),
             beside("following", "skip-forward", "Next chapter", true),
-            icon_button("auto", "play", "Move on by itself", cx)
+            ears,
+            icon_button("auto", "arrow-down", "Move on by itself", cx)
                 .on_click(cx.listener(|novel, _, _, cx| novel.toggle_auto(cx))),
             filled_icon_button("look", "type", "How the text looks", ground, cx).aria_expanded(self.settings).on_click(
                 cx.listener(|novel, _, _, cx| {
@@ -574,11 +625,15 @@ impl Novel {
                 }),
             ),
         ];
-        [appear(top, "novel-top"), appear(bottom_bar(div().children(row), window, cx), "novel-bottom")]
+        let row = match &self.aloud {
+            Some(now) => div().children(listen::controls(now.paused, now.sleep, cx)),
+            None => div().children(row),
+        };
+        [appear(top, "novel-top"), appear(bottom_bar(row, window, cx), "novel-bottom")]
     }
 }
 
-fn styled(block: &Block) -> StyledText {
+fn styled(block: &Block, said: Option<(Range<usize>, Hsla)>) -> StyledText {
     let mut text = String::new();
     let mut marks = Vec::new();
     for run in &block.runs {
@@ -593,7 +648,11 @@ fn styled(block: &Block) -> StyledText {
             marks.push((start..text.len(), style));
         }
     }
-    StyledText::new(text).with_highlights(marks)
+    let said = said.filter(|(range, _)| text.get(range.clone()).is_some()).map(|(range, color)| {
+        let end = range.start + text[range.clone()].trim_end().len();
+        (range.start..end, HighlightStyle { background_color: Some(color), ..Default::default() })
+    });
+    StyledText::new(text).with_highlights(combine_highlights(marks, said))
 }
 
 pub async fn fetch_text(core: &Core, work: &Work, entry: &Entry) -> Result<Vec<Block>> {

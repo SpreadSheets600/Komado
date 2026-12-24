@@ -15,6 +15,7 @@ crate-type = ["cdylib", "rlib"]
 anyhow = "1"
 base64 = "0.23"
 blocking = "1"
+cpal = "0.18"
 flate2 = "1"
 futures = "0.3"
 getrandom = "0.4"
@@ -30,6 +31,12 @@ ttf-parser = "0.25"
 unicode-segmentation = "1"
 ureq = { version = "3", features = ["json"] }
 url = "2"
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["static"] }
+
+[target.'cfg(any(windows, target_os = "android"))'.dependencies]
+sherpa-onnx = { version = "=2.0.4", default-features = false, features = ["shared"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 directories = "6"

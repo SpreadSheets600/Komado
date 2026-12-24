@@ -1,3 +1,4 @@
+use crate::aloud;
 use crate::anilist_sync;
 use crate::app::refresh;
 use crate::art;
@@ -17,6 +18,7 @@ use crate::pixel::{STEP, block, stepped};
 use crate::theme::{ACCENTS, Base, DISPLAY, Theme, palette, palette_in};
 use crate::ui::*;
 use crate::updates::{EVERY, ONLY};
+use crate::voice;
 use gpui::{prelude::*, *};
 use serde_json::{Map, Value};
 use std::rc::Rc;
@@ -416,7 +418,7 @@ fn keys(cx: &App) -> Div {
     let search = if cfg!(target_os = "macos") { "⌘F or /" } else { "Ctrl F or /" };
     let sidebar = if cfg!(target_os = "macos") { "⌘B" } else { "Ctrl B" };
     let surprise = if cfg!(target_os = "macos") { "⌘R" } else { "Ctrl R" };
-    let places: [(&str, &[(&str, &str)]); 3] = [
+    let places: [(&str, &[(&str, &str)]); 4] = [
         (
             "Everywhere",
             &[
@@ -440,6 +442,17 @@ fn keys(cx: &App) -> Div {
                 ("B", "Bookmark the page"),
                 ("S", "Settings"),
                 ("F", "Whole screen"),
+            ],
+        ),
+        (
+            "Novels",
+            &[
+                ("Space, ↑ ↓", "Go down and up"),
+                ("L", "Read aloud"),
+                ("N, P", "Next and previous chapter"),
+                ("+ −", "Size of the letters"),
+                ("A", "Move on by itself"),
+                ("S", "Settings"),
             ],
         ),
         (
@@ -618,6 +631,7 @@ fn reading(cx: &App) -> Vec<Group> {
     ));
     vec![
         Group::new("Pages", turning),
+        Group::new("Novels, read aloud", reading_aloud(cx)),
         Group::new(
             "Paper",
             vec![
@@ -634,6 +648,26 @@ fn reading(cx: &App) -> Vec<Group> {
             ],
         ),
     ]
+}
+
+fn reading_aloud(cx: &App) -> Vec<Row> {
+    let core = Core::get(cx);
+    let mut rows = vec![
+        pick(voice::WHO, "Who reads", "Press the headphones in a novel to hear them.", voice::PEOPLE, "0", cx),
+        pick(voice::SPEED, "How fast", "The voice stays as high as it is.", voice::SPEEDS, "1", cx),
+    ];
+    if voice::is_here(&core) {
+        let size = voice::size() / 1_000_000;
+        let remove = button("remove-voice", "Remove", Some("trash-2"), Tone::Quiet, cx).on_click(|_, _, cx| {
+            aloud::stop();
+            if let Err(error) = voice::remove(&Core::get(cx)) {
+                say(format!("The voice was not removed. {error}"), cx);
+            }
+            cx.refresh_windows();
+        });
+        rows.push(Row::new("The voice", format!("It takes {size} MB, and can be downloaded again.")).control(remove));
+    }
+    rows
 }
 
 fn watching(cx: &App) -> Vec<Group> {

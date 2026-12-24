@@ -1,3 +1,4 @@
+use crate::aloud;
 use crate::core::Core;
 use crate::downloads;
 use crate::extensions::from_fastest;
@@ -311,6 +312,13 @@ pub fn sign_in(url: &str) -> Result<()> {
     tell(PHONE, "check", &json!({ "url": url, "until": crate::trackers::RETURN }).to_string())
 }
 
+pub fn reading(now: Option<(&str, String, bool)>) {
+    let text = now.map(|(title, label, paused)| json!({ "title": title, "body": label, "paused": paused }).to_string());
+    if let Err(error) = tell(PHONE, "reading", &text.unwrap_or_default()) {
+        log::warn!("the system was not told of the reading: {error}");
+    }
+}
+
 pub fn save_file(path: &std::path::Path, name: &str) -> Result<()> {
     tell(PHONE, "keep", &json!({ "path": path, "name": name }).to_string())
 }
@@ -373,6 +381,21 @@ fn tell(class: &str, method: &'static str, message: &str) -> Result<()> {
         Ok(())
     })
     .map_err(|error| anyhow!(error))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_spreadsheets600_komado_ReadingService_event<'a>(
+    _env: jni::EnvUnowned<'a>,
+    _class: jni::objects::JClass<'a>,
+    name: jni::objects::JString<'a>,
+) {
+    match name.to_string().as_str() {
+        "play" => aloud::pause(false),
+        "pause" => aloud::pause(true),
+        "next" => aloud::skip(true),
+        "previous" => aloud::skip(false),
+        _ => aloud::stop(),
+    }
 }
 
 #[unsafe(no_mangle)]
