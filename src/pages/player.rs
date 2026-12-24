@@ -5,7 +5,10 @@ use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::mpv::{Mpv, State, Track};
 use crate::overlay::say;
-use crate::pages::{pictures, stay_awake, subtitles, together};
+use crate::pages::{
+    chat::{self, Chat},
+    pictures, stay_awake, subtitles, together,
+};
 use crate::party::{self, Act, Follower, Order, Party, Shown};
 use crate::pixel::stepped;
 use crate::subtitles::{Style, folder};
@@ -95,6 +98,9 @@ pub struct Player {
     shared: Option<u64>,
     tried: bool,
     follower: Follower,
+    chat: Entity<Chat>,
+    chatting: bool,
+    lively: usize,
     _steering: Task<()>,
     _host: Arc<()>,
 }
@@ -222,6 +228,9 @@ impl Player {
             shared: None,
             tried: false,
             follower: Follower::default(),
+            chat: cx.new(|cx| Chat::new(window, cx)),
+            chatting: false,
+            lively: 0,
             _steering: steering,
             _host: core.host.hold(),
         }
@@ -236,7 +245,7 @@ impl Player {
             if self.guest {
                 return stop_watching(window, cx);
             }
-            self.tried = false;
+            (self.tried, self.chatting) = (false, false);
             if self.shared.take().is_some() {
                 self.follower = Follower::default();
                 self.set("speed", &self.speed.to_string());
@@ -244,6 +253,10 @@ impl Player {
             }
             return;
         };
+        let lively = chat::lively(&party);
+        if std::mem::replace(&mut self.lively, lively) != lively {
+            cx.notify();
+        }
         if self.guest {
             let Some(show) = party.show() else {
                 return stop_watching(window, cx);
@@ -289,6 +302,12 @@ impl Player {
                 Order::Play => self.set("pause", "no"),
                 Order::Pause => self.set("pause", "yes"),
                 Order::Speed(speed) => self.set("speed", &speed.to_string()),
+                Order::Seek(to) if self.follower.starts_over(to) && self.state.position > to => {
+                    self.forget();
+                    self.opening = true;
+                    self.start = 0.;
+                    self.begin(cx);
+                }
                 Order::Seek(to) => {
                     self.set("hr-seek-demuxer-offset", &self.follower.early(to).to_string());
                     if let Some(mpv) = &self.mpv {
@@ -432,13 +451,17 @@ impl Player {
     }
 
     fn load(&mut self, video: Video, cx: &mut Context<Self>) {
-        self.playing = Some(video.clone());
-        let party = party::get().filter(|party| self.guest || party.hosts);
-        if let Some(party) = party.as_ref().filter(|_| !self.guest) {
+        self.playing = Some(video);
+        if let Some(party) = &party::get().filter(|party| !self.guest && party.hosts) {
             self.share(party, cx);
         }
+        self.begin(cx);
+    }
+
+    fn begin(&mut self, cx: &mut Context<Self>) {
         let store = &Core::get(cx).store;
-        let Some(mpv) = &self.mpv else { return };
+        let (Some(mpv), Some(video)) = (&self.mpv, &self.playing) else { return };
+        let party = party::get().filter(|party| self.guest || party.hosts);
         mpv.command(&["change-list", "http-header-fields", "clr", ""]);
         for (name, value) in &video.headers {
             if !name.contains(['\r', '\n']) && !value.contains(['\r', '\n']) {
@@ -446,9 +469,11 @@ impl Player {
             }
         }
         mpv.set("hr-seek-demuxer-offset", "0");
-        mpv.set("start", &format!("{:.1}", self.start));
+        let start = if self.start < 0.5 { "none".to_owned() } else { format!("{:.1}", self.start) };
+        let speed = if party.is_some() { self.follower.speed() } else { self.speed };
+        mpv.set("start", &start);
         mpv.set("volume", &format!("{:.0}", self.volume * 100.));
-        mpv.set("speed", &self.speed.to_string());
+        mpv.set("speed", &speed.to_string());
         self.dress(cx);
         mpv.set("sub-delay", &self.subtitle_delay.to_string());
         mpv.set("hwdec", if store.setting("player.decoder").as_deref() == Some("cpu") { "no" } else { "auto-copy" });
@@ -816,6 +841,7 @@ impl Player {
             "s" => self.save_picture(cx),
             "i" => self.change_window(window, cx),
             "v" if self.shared.is_some() => together::toggle_mic(cx),
+            "c" if self.shared.is_some() => self.open_chat(true, window, cx),
             "," | "." if self.state.paused && self.shared.is_none() => {
                 let step = if event.keystroke.key == "," { "frame-back-step" } else { "frame-step" };
                 self.mpv.iter().for_each(|mpv| mpv.command(&[step]));
@@ -826,6 +852,16 @@ impl Player {
             },
         }
         cx.stop_propagation();
+    }
+
+    fn open_chat(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.chatting = open;
+        if open {
+            self.chat.update(cx, |chat, cx| chat.focus(window, cx));
+        } else {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
     }
 
     fn change_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -897,6 +933,13 @@ impl Player {
                     ),
             )
             .child(div().flex_1())
+            .when(self.shared.is_some(), |el| {
+                let ground = if self.chatting { colors.accent.opacity(0.3) } else { transparent_black() };
+                el.child(
+                    filled_icon_button("chat", "message", "Write to the others", ground, cx)
+                        .on_click(cx.listener(|player, _, window, cx| player.open_chat(!player.chatting, window, cx))),
+                )
+            })
             .child(together::corner(cx))
     }
 
@@ -1280,7 +1323,14 @@ impl Shape {
 
 impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let room = window.viewport_size();
+        let small = self.small;
+        let chatting = self.chatting && !small;
+        let mut room = window.viewport_size();
+        if chatting && compact(window) {
+            room.height *= 0.5;
+        } else if chatting {
+            room.width -= chat::WIDTH;
+        }
         let scale = window.scale_factor();
         if let Some(mpv) = &self.mpv {
             mpv.resize(f32::from(room.width * scale) as u32, f32::from(room.height * scale) as u32);
@@ -1302,22 +1352,45 @@ impl Render for Player {
         };
         let controls = self.controls || self.error.is_some() || self.opening;
         let skip = self.offer(cx);
-        let small = self.small;
-        div()
-            .id("player")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key))
-            .on_action(cx.listener(|_, _: &Back, window, cx| {
-                if window.is_fullscreen() {
-                    window.toggle_fullscreen();
-                } else {
-                    cx.propagate();
-                }
-            }))
-            .on_mouse_move(cx.listener(|player, _, _, cx| player.touched(cx)))
+        let party = self.party().filter(|_| !small);
+        let bubbles = party.as_ref().filter(|_| !chatting).map(|party| {
+            let low = px(if controls { 156. } else { 36. });
+            let left = px(if compact(window) { 12. } else { 32. });
+            let bubbles = chat::bubbles(party, cx);
+            div().absolute().left(left).bottom(low).flex().flex_col().items_start().gap(px(8.)).children(bubbles)
+        });
+        let signs = party.iter().flat_map(|party| chat::signs(party, cx)).collect::<Vec<_>>();
+        let beside = chatting.then(|| {
+            let colors = palette(cx);
+            let narrow = compact(window);
+            let close = icon_button("close-chat", "x", "Close the chat", cx)
+                .on_click(cx.listener(|player, _, window, cx| player.open_chat(false, window, cx)));
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .when(narrow, |el| el.w_full().h(relative(0.5)).pb(window.insets().effective().bottom + px(10.)))
+                .when(!narrow, |el| el.w(chat::WIDTH).h_full().pt(safe_top(window)).pb(px(12.)))
+                .px(px(14.))
+                .bg(colors.surface)
+                .text_color(colors.text)
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_between()
+                        .py(px(8.))
+                        .child(heading("Chat", cx))
+                        .child(close),
+                )
+                .child(div().flex_1().min_h_0().child(self.chat.clone()))
+        });
+        let stage = div()
             .relative()
-            .size_full()
-            .bg(black())
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
             .child(
                 div()
                     .id("picture")
@@ -1365,6 +1438,29 @@ impl Render for Player {
                     button.occlude().absolute().right(px(30.)).bottom(px(if controls { 156. } else { 40. }))
                 }),
             )
-            .when(self.panel && controls, |el| el.child(self.options(window, cx)))
+            .children(bubbles)
+            .children(signs)
+            .when(self.panel && controls, |el| el.child(self.options(window, cx)));
+        div()
+            .id("player")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .on_action(cx.listener(|player, _: &Back, window, cx| {
+                if player.chatting && !player.small {
+                    player.open_chat(false, window, cx);
+                } else if window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .on_mouse_move(cx.listener(|player, _, _, cx| player.touched(cx)))
+            .relative()
+            .size_full()
+            .bg(black())
+            .flex()
+            .when(chatting && compact(window), |el| el.flex_col())
+            .child(stage)
+            .children(beside)
     }
 }

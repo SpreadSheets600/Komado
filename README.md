@@ -24,9 +24,10 @@ Open something, and buttons, bars and the waves behind them take their colour fr
 
 - **Watch** with subtitles in any font and colour you like. Openings are skipped.
 - **Read** manga by the page, in pairs or as one long strip, and novels on the paper and in the letters you like.
-- **Listen** to novels. A voice on your own device reads them, with the screen off too, from chapter to chapter.
+- **Listen** to novels. A voice on your own device reads them, with the screen off too, from chapter to chapter. There
+  are two models with 23 voices, and one of them can read what the characters say.
 - **Watch together**: start a party and give friends its code. Everybody sees the same picture at the same moment, hears
-  each other and can pause it. The video goes straight from your device to theirs, as it is, and there is no account.
+  and writes to each other, and can pause it. The video goes straight from your device to theirs, as it is, and there is no account.
 - **Keep** a library that knows where you were. It stays alike with your **AniList**, in both directions, and
   tells five other sites too.
 - **Know when** the next episode airs. New ones are looked for, and downloaded if you want.
@@ -64,8 +65,11 @@ GitHub does: push a branch, and [`ci.yml`](.github/workflows/ci.yml) builds and 
 
 GPL-3.0-or-later. The extension host comes from [SCANCORE](https://github.com/medium-gh/scancore), titles and
 artwork from AniList, most icons from pixelarticons (MIT). Fonts: Jersey 20, Bricolage Grotesque, Comic Neue,
-PT Serif, Courier Prime and Literata (OFL). Novels are read by [Supertonic 3](https://huggingface.co/Supertone/supertonic-3)
-(OpenRAIL-M) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0). Friends find each other through
+PT Serif, Courier Prime and Literata (OFL). Novels are read by
+[Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), which learns how words sound from
+[loqui-g2p](https://github.com/Awakened-Labs/loqui) (MIT), and by
+[Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (OpenRAIL-M), both through
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0). Friends find each other through
 [iroh](https://www.iroh.computer) and hear each other through Opus. The cat is [ours](assets/mascot/draw.py).
 
 In the pictures: [Pepper & Carrot](https://www.peppercarrot.com) by David Revoy (CC BY 4.0),

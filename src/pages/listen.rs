@@ -7,7 +7,7 @@ use crate::overlay::{self, Item, dialog, menu, say};
 use crate::pixel::{LARGE, framed};
 use crate::theme::{DISPLAY, palette};
 use crate::ui::*;
-use crate::voice::{self, PEOPLE, SPEEDS};
+use crate::voice::{self, Model, SPEEDS};
 use gpui::{prelude::*, *};
 use std::{
     sync::Arc,
@@ -18,12 +18,34 @@ const LOOK: Duration = Duration::from_millis(120);
 
 pub fn listen(work: Work, entries: Arc<Vec<Entry>>, ix: usize, block: usize, window: &Window, cx: &mut App) {
     let core = Core::get(cx);
-    if voice::is_here(&core) {
+    let lang = aloud::spoken_in(&core, &work);
+    let model = Model::reader(&core, &lang);
+    if model.is_here(&core) {
         aloud::start(core, work, entries, ix, block);
         return follow(cx);
     }
-    let view = cx.new(|_| Fetching { asked: (work, entries, ix, block), state: State::Asks });
+    let view = cx.new(|_| Fetching {
+        asked: Some((work, entries, ix, block)),
+        model,
+        offers: Model::for_language(&lang),
+        state: State::Asks,
+    });
     dialog(view, window, cx);
+}
+
+pub fn get(model: Model, window: &Window, cx: &mut App) {
+    let view = cx.new(|_| Fetching { asked: None, model, offers: vec![model], state: State::Asks });
+    dialog(view, window, cx);
+}
+
+pub fn hear_sample(cx: &mut App) {
+    let core = Core::get(cx);
+    cx.spawn(async move |cx| {
+        if let Err(error) = blocking::unblock(move || aloud::sample(&core)).await {
+            cx.update(|cx| say(error.to_string(), cx));
+        }
+    })
+    .detach();
 }
 
 fn follow(cx: &mut App) {
@@ -53,7 +75,9 @@ enum State {
 }
 
 struct Fetching {
-    asked: (Work, Arc<Vec<Entry>>, usize, usize),
+    asked: Option<(Work, Arc<Vec<Entry>>, usize, usize)>,
+    model: Model,
+    offers: Vec<Model>,
     state: State,
 }
 
@@ -61,13 +85,20 @@ impl Fetching {
     fn fetch(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.state = State::Gets(0.);
         cx.notify();
-        let core = Core::get(cx);
+        let (core, model) = (Core::get(cx), self.model);
+        let chooses = self.asked.is_none() || self.offers.len() > 1;
         let handle = window.window_handle();
         let (told, mut hears) = futures::channel::mpsc::unbounded();
         let fetching = blocking::unblock(move || {
-            voice::fetch(&core, |done| {
-                told.unbounded_send(done).ok();
-            })
+            if !model.is_here(&core) {
+                model.fetch(&core, |done| {
+                    told.unbounded_send(done).ok();
+                })?;
+            }
+            if chooses {
+                core.store.set_setting(voice::MODEL, model.key())?;
+            }
+            Ok::<_, anyhow::Error>(())
         });
         cx.spawn(async move |this, cx| {
             while let Some(done) = futures::StreamExt::next(&mut hears).await {
@@ -80,11 +111,14 @@ impl Fetching {
             let fetched = fetching.await;
             this.update(cx, |page, cx| match fetched {
                 Ok(()) => {
-                    let (work, entries, ix, block) = page.asked.clone();
+                    let asked = page.asked.clone();
                     handle
                         .update(cx, |_, window, cx| {
                             overlay::close(window, cx);
-                            listen(work, entries, ix, block, window, cx);
+                            if let Some((work, entries, ix, block)) = asked {
+                                listen(work, entries, ix, block, window, cx);
+                            }
+                            cx.refresh_windows();
                         })
                         .ok();
                 }
@@ -103,7 +137,7 @@ impl Render for Fetching {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = palette(cx);
         let narrow = compact(window);
-        let size = voice::size() / 1_000_000;
+        let size = self.model.size() / 1_000_000;
         let words = |text: String| div().text_size(px(15.)).line_height(px(23.)).text_color(colors.muted).child(text);
         let cancel =
             button("cancel", "Not now", None, Tone::Quiet, cx).on_click(|_, window, cx| overlay::close(window, cx));
@@ -111,6 +145,29 @@ impl Render for Fetching {
             button("get-voice", label, Some("download"), Tone::Primary, cx)
                 .on_click(cx.listener(|page, _, window, cx| page.fetch(window, cx)))
         };
+        let asks = !matches!(self.state, State::Gets(_)) && self.offers.len() > 1;
+        let offers = asks.then(|| {
+            div().flex().flex_col().gap(px(10.)).children(self.offers.iter().enumerate().map(|(ix, model)| {
+                let (model, on) = (*model, *model == self.model);
+                let about = div().text_size(px(13.5)).line_height(px(20.)).text_color(colors.muted);
+                let name = format!("{}, {} MB", model.name(), model.size() / 1_000_000);
+                let line = if on { colors.accent } else { colors.line };
+                pressable(div().id(("model", ix)), name.clone(), cx)
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .p(px(14.))
+                    .child(framed(colors.raised, line, LARGE))
+                    .child(div().relative().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(name))
+                    .child(about.relative().child(model.about()))
+                    .on_click(cx.listener(move |page, _, _, cx| {
+                        page.model = model;
+                        page.state = State::Asks;
+                        cx.notify();
+                    }))
+            }))
+        });
         let below = match &self.state {
             State::Asks => div().flex().justify_end().gap(px(10.)).child(cancel).child(get("Get the voice")),
             State::Gets(done) => div()
@@ -136,6 +193,7 @@ impl Render for Fetching {
             .text_color(colors.text)
             .child(cat(Pose::Play, 112.))
             .child(div().font_family(DISPLAY).text_size(px(38.)).line_height(px(42.)).child("Komado reads to you"))
+            .children(offers)
             .child(words(format!(
                 "The voice is downloaded once, {size} MB. After that it works without a connection: it speaks on this device, and what you read stays here."
             )))
@@ -147,6 +205,7 @@ fn choose(
     key: &'static str,
     title: &'static str,
     choices: &'static [(&str, &str)],
+    usual: &'static str,
     at: Point<Pixels>,
     window: &Window,
     cx: &mut App,
@@ -154,7 +213,7 @@ fn choose(
     menu(title, at, window, cx, move |cx| {
         let now = Core::get(cx).store.setting(key);
         let items = choices.iter().map(|(value, label)| {
-            let on = now.as_deref().unwrap_or(if key == voice::SPEED { "1" } else { "0" }) == *value;
+            let on = now.as_deref().unwrap_or(usual) == *value;
             Item::choice(*label, on, move |_, cx| {
                 if let Err(error) = Core::get(cx).store.set_setting(key, value) {
                     return say(error.to_string(), cx);
@@ -202,10 +261,16 @@ pub fn controls(paused: bool, sleep: Sleep, cx: &App) -> [AnyElement; 7] {
         div().flex_1().into_any_element(),
         chip("speed", format!("{speed}×"), false, cx)
             .aria_label("Speed")
-            .on_click(|event, window, cx| choose(voice::SPEED, "Speed", SPEEDS, event.position(), window, cx))
+            .on_click(|event, window, cx| choose(voice::SPEED, "Speed", SPEEDS, "1", event.position(), window, cx))
             .into_any_element(),
         icon_button("who", "user", "Who reads", cx)
-            .on_click(|event, window, cx| choose(voice::WHO, "Who reads", PEOPLE, event.position(), window, cx))
+            .on_click(|event, window, cx| {
+                let core = Core::get(cx);
+                let lang = aloud::now().map_or_else(|| "en".to_owned(), |now| aloud::spoken_in(&core, &now.work));
+                let model = Model::reader(&core, &lang);
+                let people = model.people();
+                choose(model.who(), "Who reads", people, people[0].0, event.position(), window, cx)
+            })
             .into_any_element(),
         div()
             .flex()

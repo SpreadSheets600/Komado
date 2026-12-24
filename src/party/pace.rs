@@ -13,6 +13,7 @@ const NUDGE_EVERY: f64 = 0.25;
 const TO_START: f64 = 0.25;
 const EARLY: [f64; 2] = [11., 30.];
 const BEGINNING: f64 = 0.5;
+const ENOUGH: u8 = 4;
 const SAMPLES: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -117,6 +118,7 @@ pub enum Order {
 pub struct Follower {
     place: Option<u64>,
     sought: Option<(u64, f64)>,
+    tries: u8,
     landed: bool,
     early: f64,
     drift: Option<f64>,
@@ -134,6 +136,10 @@ impl Follower {
         self.early.min((to - BEGINNING).max(0.))
     }
 
+    pub fn starts_over(&self, to: f64) -> bool {
+        self.early > 0. && to < EARLY[0]
+    }
+
     pub fn steer(&mut self, scene: &Scene, shown: &Shown, now: f64) -> (Vec<Order>, bool) {
         let mut orders = Vec::new();
         let aim = scene.position(now);
@@ -147,16 +153,17 @@ impl Follower {
             }
             self.set_speed(scene.speed, &mut orders);
             let off = (shown.position - aim).abs();
+            let tired = self.tries >= ENOUGH && self.sought.is_some_and(|(place, _)| place == scene.place);
             let new = self.place != Some(scene.place) && off > CLOSE;
             let past = self.landed && shown.position > aim && self.early < EARLY[1];
             let lost = off > NEAR && (past || self.may_seek(now));
-            if (new || lost) && !shown.busy {
+            if (new || lost) && !shown.busy && !tired {
                 orders.push(self.seek(scene, shown, aim, now));
             }
             if !shown.busy {
                 self.place = Some(scene.place);
             }
-            return (orders, shown.paused && !shown.busy && off < NEAR);
+            return (orders, shown.paused && !shown.busy && (off < NEAR || tired));
         }
         if shown.duration > 0. && aim > shown.duration - NEAR {
             return (orders, true);
@@ -197,7 +204,9 @@ impl Follower {
     }
 
     fn seek(&mut self, scene: &Scene, shown: &Shown, to: f64, now: f64) -> Order {
-        let too_far = self.sought.is_some_and(|(place, _)| place == scene.place) && shown.position > to;
+        let again = self.sought.is_some_and(|(place, _)| place == scene.place);
+        let too_far = again && shown.position > to;
+        self.tries = if again { self.tries.saturating_add(1) } else { 1 };
         if too_far {
             self.early = if self.early > 0. { EARLY[1] } else { EARLY[0] };
         }
@@ -246,11 +255,12 @@ pub mod tests {
         slowness: f64,
         landing: Option<(f64, f64)>,
         apart: f64,
+        fresh: bool,
     }
 
     impl Screen {
         pub fn new(rate: f64, slowness: f64) -> Self {
-            Self { position: 0., paused: true, speed: 1., rate, slowness, landing: None, apart: 0. }
+            Self { position: 0., paused: true, speed: 1., rate, slowness, landing: None, apart: 0., fresh: false }
         }
 
         pub fn shown(&self) -> Shown {
@@ -273,10 +283,10 @@ pub mod tests {
 
         fn lands(&self, to: f64, early: f64) -> f64 {
             assert!(to >= early);
-            if self.apart == 0. || to - early < self.apart {
+            if self.apart == 0. || self.fresh && to < self.apart {
                 return to;
             }
-            to.max(((to - early) / self.apart).ceil() * self.apart)
+            to.max((((to - early) / self.apart).floor() + 1.) * self.apart)
         }
 
         pub fn obey(&mut self, orders: Vec<Order>, follower: &Follower, now: f64) {
@@ -285,6 +295,9 @@ pub mod tests {
                     Order::Play => self.paused = false,
                     Order::Pause => self.paused = true,
                     Order::Speed(speed) => self.speed = speed,
+                    Order::Seek(to) if follower.starts_over(to) => {
+                        (self.landing, self.fresh) = (Some((now + self.slowness, 0.)), true)
+                    }
                     Order::Seek(to) => self.landing = Some((now + self.slowness, self.lands(to, follower.early(to)))),
                 }
             }
@@ -346,6 +359,20 @@ pub mod tests {
         scene.go_on(now);
         let now = watch(&scene, &mut screen, 10.);
         assert!((scene.position(now) - screen.position).abs() < 0.1);
+    }
+
+    #[test]
+    fn nobody_waits_for_a_player_that_cannot_get_there() {
+        let mut follower = Follower::default();
+        let shown = Shown { position: 53.4, duration: 1400., paused: true, busy: false };
+        let mut scene = Scene::open(1, 53.);
+        let ready = |follower: &mut Follower, scene: &Scene, from: f64| {
+            (0..600).map(|step| follower.steer(scene, &shown, from + step as f64 * 0.02)).map(|(_, ready)| ready).last()
+        };
+        assert_eq!(ready(&mut follower, &scene, 0.), Some(true));
+        scene.act(Act::Seek(90.), 12.);
+        assert!(!follower.steer(&scene, &shown, 12.).1);
+        assert_eq!(ready(&mut follower, &scene, 12.), Some(true));
     }
 
     #[test]

@@ -9,6 +9,7 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
@@ -16,8 +17,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.Rational
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -26,10 +31,15 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -61,6 +71,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : Activity() {
@@ -80,6 +91,9 @@ class PlayerActivity : Activity() {
     private lateinit var choices: LinearLayout
     private lateinit var busy: View
     private lateinit var mic: ImageButton
+    private lateinit var talk: View
+    private lateinit var chat: View
+    private lateinit var words: EditText
 
     private val bold by lazy { Typeface.createFromAsset(assets, "BricolageGrotesque-SemiBold.ttf") }
     private var accent = 0
@@ -179,11 +193,17 @@ class PlayerActivity : Activity() {
         choices = findViewById(R.id.choices)
         busy = findViewById(R.id.busy)
         mic = findViewById(R.id.mic)
+        talk = findViewById(R.id.talk)
+        chat = findViewById(R.id.chat)
+        words = findViewById(R.id.words)
         findViewById<TextView>(R.id.series).text = about.optString("title")
         party = about.optBoolean("party")
         guest = about.optBoolean("guest")
         if (guest) skips = "button"
-        if (party) mic.visibility = View.VISIBLE
+        if (party) {
+            mic.visibility = View.VISIBLE
+            talk.visibility = View.VISIBLE
+        }
 
         skip.backgroundTintList = ColorStateList.valueOf(accent)
         playButton.backgroundTintList = ColorStateList.valueOf(accent)
@@ -205,6 +225,20 @@ class PlayerActivity : Activity() {
         press(R.id.previous) { beside("previous") }
         press(R.id.next) { beside("next") }
         press(R.id.mic) { event("mic", "", 0.0, 0.0) }
+        press(R.id.talk) { openChat(true) }
+        press(R.id.quiet) { openChat(false) }
+        press(R.id.send) { write() }
+        SIGNS.values.forEachIndexed { at, id -> press(id) { event("sign", "", at.toDouble(), 0.0) } }
+        words.typeface = bold
+        words.setOnEditorActionListener { _, _, _ ->
+            write()
+            true
+        }
+        chat.setOnApplyWindowInsetsListener { panel, insets ->
+            val keys = if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.ime()).bottom else 0
+            panel.setPadding(panel.paddingLeft, panel.paddingTop, panel.paddingRight, dp(10) + keys)
+            insets
+        }
         press(R.id.size) { changeSize() }
         press(R.id.lock) { lock(true) }
         press(R.id.unlock) { lock(false) }
@@ -328,10 +362,13 @@ class PlayerActivity : Activity() {
             "steer" -> steer(JSONObject(text))
             "scene" -> showScene(JSONObject(text))
             "hint" -> say(text, 0)
+            "said" -> hear(JSONObject(text))
             "alone" -> {
                 party = false
                 held = false
                 mic.visibility = View.GONE
+                talk.visibility = View.GONE
+                openChat(false)
                 together = ""
                 episode.text = label
                 player.setPlaybackSpeed(speed)
@@ -442,6 +479,80 @@ class PlayerActivity : Activity() {
         playButton.setImageResource(if (goes) R.drawable.pause else R.drawable.play)
         mic.setImageResource(if (told.getBoolean("muted")) R.drawable.mic_off else R.drawable.mic)
         load(held || player.playbackState == Player.STATE_BUFFERING)
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
+
+    private fun openChat(open: Boolean) {
+        val keyboard = getSystemService(InputMethodManager::class.java)
+        if (open) {
+            show(false)
+            openSheet(false)
+            findViewById<LinearLayout>(R.id.bubbles).removeAllViews()
+            chat.visibility = View.VISIBLE
+            toBottom()
+        } else if (chat.visibility == View.VISIBLE) {
+            keyboard.hideSoftInputFromWindow(words.windowToken, 0)
+            words.clearFocus()
+            chat.visibility = View.GONE
+            hideSystemBars()
+        }
+    }
+
+    private fun write() {
+        val text = words.text.toString()
+        if (text.isBlank()) return
+        event("say", text, 0.0, 0.0)
+        words.text.clear()
+    }
+
+    private fun toBottom() {
+        val scroll = findViewById<ScrollView>(R.id.scroll)
+        scroll.post { scroll.scrollTo(0, scroll.getChildAt(0).height) }
+    }
+
+    private fun hear(told: JSONObject) {
+        val new = told.getBoolean("new") && !isInPictureInPictureMode
+        if (!told.isNull("sign")) {
+            if (new) SIGNS[told.getString("sign")]?.let { rise((findViewById<ImageButton>(it)).drawable) }
+            return
+        }
+        val who = SpannableString("${told.getString("who")}  ${told.getString("text")}")
+        val ink = if (told.getBoolean("mine")) accent else getColor(R.color.muted)
+        who.setSpan(ForegroundColorSpan(ink), 0, told.getString("who").length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        fun line() = TextView(this).apply {
+            text = who
+            typeface = bold
+            textSize = 15f
+            setTextColor(getColor(R.color.text))
+        }
+        findViewById<View>(R.id.empty).visibility = View.GONE
+        findViewById<LinearLayout>(R.id.lines).addView(line().apply { setPadding(0, dp(4), 0, dp(4)) })
+        toBottom()
+        if (!new || chat.visibility == View.VISIBLE) return
+        val bubbles = findViewById<LinearLayout>(R.id.bubbles)
+        val bubble = line().apply {
+            maxWidth = dp(380)
+            setBackgroundResource(R.drawable.bubble)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+        }
+        val place = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        bubbles.addView(bubble, place.apply { topMargin = dp(6) })
+        if (bubbles.childCount > 3) bubbles.removeViewAt(0)
+        clock.postDelayed({ bubbles.removeView(bubble) }, 7000)
+    }
+
+    private fun rise(sign: Drawable) {
+        val sky = findViewById<FrameLayout>(R.id.rising)
+        val view = ImageView(this).apply {
+            setImageDrawable(sign.constantState?.newDrawable() ?: sign)
+            imageTintList = ColorStateList.valueOf(accent)
+        }
+        val place = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM or Gravity.START)
+        place.leftMargin = Random.nextInt(dp(150))
+        place.bottomMargin = dp(70)
+        sky.addView(view, place)
+        view.animate().translationY(-dp(220).toFloat()).alpha(0f).setDuration(2600).withEndAction { sky.removeView(view) }
     }
 
     private fun did(what: String, at: Long) = event("did", what, at / 1000.0, 0.0)
@@ -595,7 +706,11 @@ class PlayerActivity : Activity() {
                 }
 
                 override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
-                    if (sheet.visibility == View.VISIBLE) openSheet(false) else show(!shown)
+                    when {
+                        sheet.visibility == View.VISIBLE -> openSheet(false)
+                        chat.visibility == View.VISIBLE -> openChat(false)
+                        else -> show(!shown)
+                    }
                     return true
                 }
 
@@ -721,6 +836,7 @@ class PlayerActivity : Activity() {
     override fun onBackPressed() {
         when {
             sheet.visibility == View.VISIBLE -> openSheet(false)
+            chat.visibility == View.VISIBLE -> openChat(false)
             locked -> show(true)
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
@@ -840,8 +956,6 @@ class PlayerActivity : Activity() {
 
     private fun group(title: String, names: List<String>, on: Int, pick: (Int) -> Unit) {
         if (names.isEmpty() || names.size == 1 && on >= 0) return
-        val density = resources.displayMetrics.density
-        fun dp(value: Int) = (value * density).roundToInt()
         choices.addView(
             TextView(this).apply {
                 text = title
@@ -892,6 +1006,7 @@ class PlayerActivity : Activity() {
     override fun onPictureInPictureModeChanged(small: Boolean, config: Configuration) {
         super.onPictureInPictureModeChanged(small, config)
         openSheet(false)
+        openChat(false)
         show(!small)
     }
 
@@ -946,6 +1061,15 @@ class PlayerActivity : Activity() {
 
     companion object {
         private var current: PlayerActivity? = null
+
+        private val SIGNS = linkedMapOf(
+            "heart" to R.id.heart,
+            "laugh" to R.id.laugh,
+            "cry" to R.id.cry,
+            "shock" to R.id.shock,
+            "flame" to R.id.flame,
+            "clap" to R.id.clap,
+        )
 
         private val waiting = ArrayDeque<Pair<String, String>>()
 

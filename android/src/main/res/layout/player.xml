@@ -103,6 +103,13 @@
             </LinearLayout>
 
             <ImageButton
+                android:id="@+id/talk"
+                style="@style/PlayerButton"
+                android:contentDescription="@string/chat"
+                android:src="@drawable/message"
+                android:visibility="gone" />
+
+            <ImageButton
                 android:id="@+id/mic"
                 style="@style/PlayerButton"
                 android:contentDescription="@string/mic"
@@ -250,6 +257,167 @@
         android:textSize="15sp"
         android:textStyle="bold"
         android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/bubbles"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="start|bottom"
+        android:layout_marginStart="28dp"
+        android:layout_marginBottom="88dp"
+        android:orientation="vertical" />
+
+    <FrameLayout
+        android:id="@+id/rising"
+        android:layout_width="220dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="end"
+        android:importantForAccessibility="no" />
+
+    <LinearLayout
+        android:id="@+id/chat"
+        android:layout_width="320dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="end"
+        android:background="@drawable/sheet"
+        android:clickable="true"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:paddingHorizontal="14dp"
+        android:paddingVertical="10dp"
+        android:visibility="gone">
+
+        <ScrollView
+            android:id="@+id/scroll"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <LinearLayout
+                android:id="@+id/lines"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/empty"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/chat_empty"
+                    android:textColor="@color/muted"
+                    android:textSize="14sp" />
+            </LinearLayout>
+        </ScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/heart"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/heart"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/heart" />
+
+            <ImageButton
+                android:id="@+id/laugh"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/laugh"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/laugh" />
+
+            <ImageButton
+                android:id="@+id/cry"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/cry"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/cry" />
+
+            <ImageButton
+                android:id="@+id/shock"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/shock"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/shock" />
+
+            <ImageButton
+                android:id="@+id/flame"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/flame"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/flame" />
+
+            <ImageButton
+                android:id="@+id/clap"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/clap"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/clap" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageButton
+                android:id="@+id/quiet"
+                style="@style/PlayerButton"
+                android:contentDescription="@string/chat_close"
+                android:src="@drawable/close" />
+
+            <EditText
+                android:id="@+id/words"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@drawable/round"
+                android:hint="@string/chat_hint"
+                android:imeOptions="actionSend|flagNoExtractUi"
+                android:importantForAutofill="no"
+                android:inputType="textCapSentences|textAutoCorrect"
+                android:maxLength="600"
+                android:maxLines="1"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="10dp"
+                android:textColor="@color/text"
+                android:textColorHint="@color/muted"
+                android:textSize="15sp" />
+
+            <ImageButton
+                android:id="@+id/send"
+                style="@style/PlayerButton"
+                android:contentDescription="@string/chat_send"
+                android:src="@drawable/send" />
+        </LinearLayout>
+    </LinearLayout>
 
     <ScrollView
         android:id="@+id/sheet"

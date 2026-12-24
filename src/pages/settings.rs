@@ -11,14 +11,14 @@ use crate::overlay::{Item, menu, say};
 use crate::pages::{
     browse::field,
     keeping::{backups, locking, own_files, pictures, words},
-    subtitles,
+    listen, subtitles,
     tracking::accounts,
 };
 use crate::pixel::{STEP, block, stepped};
 use crate::theme::{ACCENTS, Base, DISPLAY, Theme, palette, palette_in};
 use crate::ui::*;
 use crate::updates::{EVERY, ONLY};
-use crate::voice;
+use crate::voice::{self, Model};
 use gpui::{prelude::*, *};
 use serde_json::{Map, Value};
 use std::rc::Rc;
@@ -222,6 +222,7 @@ fn save(key: &str, value: &str, cx: &mut App) {
     match key {
         "language" => keep_own(cx),
         "look.calm" => cx.set_reduce_motion(value == "1"),
+        key if key.starts_with("voice.") => aloud::again(),
         "art.space" => art::keep_within(&core),
         anilist_sync::LIBRARY | anilist_sync::REMOVE => anilist_sync::shortly(),
         _ => {}
@@ -472,6 +473,7 @@ fn keys(cx: &App) -> Div {
                 ("I", "Small window over the others"),
                 ("F", "Whole screen"),
                 ("V", "Mute yourself, when watching together"),
+                ("C", "Write to the others, when watching together"),
             ],
         ),
     ];
@@ -654,22 +656,52 @@ fn reading(cx: &App) -> Vec<Group> {
 
 fn reading_aloud(cx: &App) -> Vec<Row> {
     let core = Core::get(cx);
-    let mut rows = vec![
-        pick(voice::WHO, "Who reads", "Press the headphones in a novel to hear them.", voice::PEOPLE, "0", cx),
+    let chosen = Model::chosen(&core);
+    let mut rows: Vec<Row> =
+        Model::ALL.into_iter().enumerate().map(|(ix, model)| engine(ix, model, chosen, cx)).collect();
+    let people = chosen.people();
+    rows.extend([
+        pick(chosen.who(), "Who reads", "Press the headphones in a novel to hear them.", people, people[0].0, cx),
+        pick(
+            chosen.said(),
+            "Who speaks",
+            "Reads what people in the story say, between quotes.",
+            chosen.others(),
+            "",
+            cx,
+        ),
         pick(voice::SPEED, "How fast", "The voice stays as high as it is.", voice::SPEEDS, "1", cx),
-    ];
-    if voice::is_here(&core) {
-        let size = voice::size() / 1_000_000;
-        let remove = button("remove-voice", "Remove", Some("trash-2"), Tone::Quiet, cx).on_click(|_, _, cx| {
+        pick(voice::PAUSES, "Pauses", "Between sentences and paragraphs.", voice::REST, "1", cx),
+    ]);
+    if chosen.is_here(&core) {
+        let hear =
+            button("hear-voice", "Hear it", Some("play"), Tone::Quiet, cx).on_click(|_, _, cx| listen::hear_sample(cx));
+        rows.push(Row::new("Try it", "Three sentences, with what is chosen here.").control(hear));
+    }
+    rows
+}
+
+fn engine(ix: usize, model: Model, chosen: Model, cx: &App) -> Row {
+    let about = format!("{} {} MB.", model.about(), model.size() / 1_000_000);
+    let row = Row::new(model.name(), about);
+    if !model.is_here(&Core::get(cx)) {
+        let get = button(("get-model", ix), "Get", Some("download"), Tone::Quiet, cx)
+            .on_click(move |_, window, cx| listen::get(model, window, cx));
+        return row.control(get);
+    }
+    let remove = icon_button(("remove-model", ix), "trash-2", format!("Remove {}", model.name()), cx).on_click(
+        move |_, _, cx| {
             aloud::stop();
-            if let Err(error) = voice::remove(&Core::get(cx)) {
+            if let Err(error) = model.remove(&Core::get(cx)) {
                 say(format!("The voice was not removed. {error}"), cx);
             }
             cx.refresh_windows();
-        });
-        rows.push(Row::new("The voice", format!("It takes {size} MB, and can be downloaded again.")).control(remove));
-    }
-    rows
+        },
+    );
+    let in_use = model == chosen;
+    let using = chip(("use-model", ix), if in_use { "In use" } else { "Use" }, in_use, cx)
+        .on_click(move |_, _, cx| save(voice::MODEL, model.key(), cx));
+    row.control(div().flex().items_center().gap(px(6.)).child(using).child(remove))
 }
 
 fn watching(cx: &App) -> Vec<Group> {

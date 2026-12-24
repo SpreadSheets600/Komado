@@ -9,6 +9,9 @@ on:
       quick:
         description: Only format, lint and test
         type: boolean
+      files:
+        description: Only build what a release has, without testing it
+        type: boolean
 
 permissions:
   contents: read
@@ -27,6 +30,7 @@ env:
 jobs:
   check:
     name: Format, lint, test
+    if: ${{ !inputs.files }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -144,7 +148,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: "komado-${{ matrix.name }}", path: "komado-${{ matrix.name }}.*" }
       - name: Open it (Windows)
-        if: runner.os == 'Windows'
+        if: ${{ !inputs.files && runner.os == 'Windows' }}
         shell: pwsh
         env: { KOMADO_SIZE: 1000x700, RUST_LOG: info }
         run: |
@@ -165,14 +169,14 @@ jobs:
           if ($app.HasExited) { throw "Komado closed on its own: $($app.ExitCode)" }
           if ($app.MainWindowHandle -eq 0) { throw "Komado has no window." }
           Stop-Process $app
-      - if: ${{ !cancelled() && runner.os == 'Windows' }}
+      - if: ${{ !inputs.files && !cancelled() && runner.os == 'Windows' }}
         uses: actions/upload-artifact@v7
         with: { name: windows-screenshot, path: windows.png }
 
   try:
     name: End to end and screenshots
     needs: [host, desktop]
-    if: ${{ !cancelled() && needs.host.result == 'success' }}
+    if: ${{ !inputs.files && !cancelled() && needs.host.result == 'success' }}
     runs-on: ubuntu-24.04
     env:
       XDG_DATA_HOME: ${{ github.workspace }}/home/data
@@ -228,17 +232,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: arm64, abi: arm64-v8a, target: aarch64-linux-android }
-          - { name: x86_64, abi: x86_64, target: x86_64-linux-android }
+        name: ${{ fromJSON(inputs.files && '["arm64"]' || '["arm64", "x86_64"]') }}
     env:
       RUST_FONTCONFIG_DLOPEN: "on"
+      ABI: ${{ matrix.name == 'arm64' && 'arm64-v8a' || 'x86_64' }}
+      TARGET: ${{ matrix.name == 'arm64' && 'aarch64' || 'x86_64' }}-linux-android
     steps:
       - uses: actions/checkout@v7
         with: { submodules: true }
       - run: git -C vendor/gpui-mobile apply ../../android/gpui-mobile.patch
       - uses: dtolnay/rust-toolchain@stable
-        with: { targets: "${{ matrix.target }}" }
+        with: { targets: "${{ env.TARGET }}" }
       - uses: actions/setup-java@v6
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v6
@@ -256,11 +260,11 @@ jobs:
           export ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}"
           libs=android/src/main/jniLibs
           rm -rf target/sherpa-onnx-prebuilt
-          cargo clean --locked --release --target ${{ matrix.target }} -p sherpa-onnx-sys
-          cargo ndk -t ${{ matrix.abi }} -P 31 -o $libs build --locked --release --lib
-          voice=$(find target/sherpa-onnx-prebuilt -path '*jniLibs/${{ matrix.abi }}' -type d)
-          cp "$voice"/{libsherpa-onnx-c-api,libonnxruntime}.so $libs/${{ matrix.abi }}/
-          ls -l $libs/${{ matrix.abi }}
+          cargo clean --locked --release --target $TARGET -p sherpa-onnx-sys
+          cargo ndk -t $ABI -P 31 -o $libs build --locked --release --lib
+          voice=$(find target/sherpa-onnx-prebuilt -path "*jniLibs/$ABI" -type d)
+          cp "$voice"/{libsherpa-onnx-c-api,libonnxruntime}.so $libs/$ABI/
+          ls -l $libs/$ABI
       - name: Build and sign the APK
         working-directory: host
         env:
@@ -271,7 +275,7 @@ jobs:
             export KOMADO_KEYSTORE="$RUNNER_TEMP/komado.p12"
             base64 -d <<< "$KEYSTORE" > "$KOMADO_KEYSTORE"
           fi
-          ./gradlew --console=plain :app:assembleDebug -Pabi=${{ matrix.abi }}
+          ./gradlew --console=plain :app:assembleDebug -Pabi=$ABI
           if [ -n "$KEYSTORE" ]; then
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs ../android/build/outputs/apk/debug/*.apk |
               tee /dev/stderr | grep -q 717915122b618fcf42c6d778263a154b6456e1a13f5dfcc4505c1f3ab10fb4b3
