@@ -19,6 +19,7 @@ pub mod source;
 pub mod subtitles;
 pub mod surprise;
 pub mod title;
+pub mod together;
 pub mod tracking;
 pub mod welcome;
 

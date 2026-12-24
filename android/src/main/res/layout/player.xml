@@ -103,6 +103,13 @@
             </LinearLayout>
 
             <ImageButton
+                android:id="@+id/mic"
+                style="@style/PlayerButton"
+                android:contentDescription="@string/mic"
+                android:src="@drawable/mic"
+                android:visibility="gone" />
+
+            <ImageButton
                 android:id="@+id/lock"
                 style="@style/PlayerButton"
                 android:contentDescription="@string/lock"

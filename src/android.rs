@@ -3,6 +3,7 @@ use crate::core::Core;
 use crate::downloads;
 use crate::extensions::from_fastest;
 use crate::model::{Entry, Progress, Work, neighbour};
+use crate::party::{self, Act, Follower, Order, Party, Shown};
 use crate::subtitles::Style;
 use crate::theme::{self, Base, Palette, VERMILION};
 use crate::ui::tint;
@@ -16,9 +17,12 @@ use gpui_mobile::{StatusBarContentStyle, SystemChromeStyle};
 use jni::objects::JValue;
 use serde_json::json;
 use std::pin::Pin;
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 const PLAYER: &str = "io.github.spreadsheets600.komado.PlayerActivity";
@@ -65,10 +69,17 @@ enum Event {
 static PLAYING: AtomicBool = AtomicBool::new(false);
 static PLAYER_EVENTS: Mutex<Option<mpsc::UnboundedSender<Event>>> = Mutex::new(None);
 
+static GUEST: AtomicBool = AtomicBool::new(false);
+static OPENED: AtomicUsize = AtomicUsize::new(0);
+static SHOWN: AtomicU64 = AtomicU64::new(0);
+static PULSE: Mutex<Option<(Shown, Instant)>> = Mutex::new(None);
+
+const STEER: Duration = Duration::from_millis(20);
+
 pub fn play(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize) {
     let (tx, rx) = mpsc::unbounded();
     *PLAYER_EVENTS.lock().unwrap() = Some(tx);
-    PLAYING.store(true, Ordering::Relaxed);
+    let opened = opens(false);
     std::thread::spawn(move || {
         let number = |name: &str| choice(&core, &work, name).and_then(|text| text.parse::<f64>().ok());
         let about = json!({
@@ -84,17 +95,232 @@ pub fn play(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize) {
             "waits": core.store.setting("player.next").as_deref() != Some("now"),
             "goesOn": core.store.setting("player.next").as_deref() != Some("0"),
             "skips": core.store.setting("player.skip").unwrap_or("button".into()),
+            "party": is_hosting(),
         });
         if let Err(error) = tell(PLAYER, "open", &about.to_string()) {
             return log::error!("the player did not open: {error}");
         }
+        if is_hosting() {
+            std::thread::spawn(move || keep_step(opened));
+        }
         block_on(follow(core, work, entries, ix, rx));
+        if let Some(party) = party::get().filter(|party| party.hosts) {
+            party.put_away(SHOWN.load(Ordering::Relaxed));
+        }
     });
+}
+
+fn is_hosting() -> bool {
+    party::get().is_some_and(|party| party.hosts)
+}
+
+fn opens(guest: bool) -> usize {
+    PLAYING.store(true, Ordering::Relaxed);
+    GUEST.store(guest, Ordering::Relaxed);
+    SHOWN.store(0, Ordering::Relaxed);
+    *PULSE.lock().unwrap() = None;
+    OPENED.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+pub fn watch(core: Core) {
+    if PLAYING.load(Ordering::Relaxed) && GUEST.load(Ordering::Relaxed) {
+        return;
+    }
+    *PLAYER_EVENTS.lock().unwrap() = None;
+    let opened = opens(true);
+    std::thread::spawn(move || {
+        let color =
+            gpui::Rgba::from(Palette::new(theme::chosen(&core.store).1.unwrap_or(VERMILION), Base::Dark).accent);
+        let mut style = json!(Style::read(&core).told(&core));
+        if let Some(style) = style.as_object_mut() {
+            style.remove("groups");
+        }
+        let about = json!({
+            "accent": hex(color),
+            "style": style,
+            "step": step(&core),
+            "language": core.language(),
+            "party": true,
+            "guest": true,
+        });
+        if let Err(error) = tell(PLAYER, "open", &about.to_string()) {
+            PLAYING.store(false, Ordering::Relaxed);
+            return log::error!("the player did not open: {error}");
+        }
+        keep_step(opened);
+        if let Some(party) = party::get() {
+            party.watch(false);
+        }
+    });
+}
+
+fn keep_step(opened: usize) {
+    let guest = GUEST.load(Ordering::Relaxed);
+    let (mut follower, mut number, mut scene) = (Follower::default(), 0, None);
+    let mut seen = 0;
+    if let Some(party) = party::get() {
+        party.news(&mut seen);
+    }
+    while OPENED.load(Ordering::Relaxed) == opened && PLAYING.load(Ordering::Relaxed) {
+        std::thread::sleep(STEER);
+        let party = party::get();
+        let show = party.as_ref().and_then(|party| party.show());
+        let Some(party) = party.filter(|_| !guest || show.is_some()) else {
+            tell(PLAYER, if guest { "finish" } else { "alone" }, "").ok();
+            return;
+        };
+        for text in party.news(&mut seen) {
+            tell(PLAYER, "hint", &text).ok();
+        }
+        if !guest {
+            for wish in party.wishes() {
+                let event = if wish == Act::Next { Event::Next } else { Event::Previous };
+                if let Some(events) = PLAYER_EVENTS.lock().unwrap().as_ref() {
+                    events.unbounded_send(event).ok();
+                }
+            }
+        }
+        let current = if guest { show.as_ref().map_or(0, |show| show.number) } else { SHOWN.load(Ordering::Relaxed) };
+        if current != number {
+            number = current;
+            follower = Follower::default();
+            *PULSE.lock().unwrap() = None;
+            if let Some(show) = show.filter(|_| guest) {
+                let start = party.scene().at;
+                let about = json!({
+                    "title": show.title,
+                    "label": show.label,
+                    "start": start,
+                    "previous": show.previous,
+                    "next": show.next,
+                });
+                tell(PLAYER, "prepare", &about.to_string()).ok();
+                tell(PLAYER, "play", &json!(show.video).to_string()).ok();
+            }
+        }
+        let now = party.scene();
+        let look = (now.playing, now.playing && now.held, now.speed, party.is_muted(), party.members().len());
+        if scene != Some(look) {
+            scene = Some(look);
+            let (playing, held, speed, muted, members) = look;
+            let about = json!({
+                "playing": playing, "held": held, "speed": speed, "muted": muted, "members": members,
+            });
+            tell(PLAYER, "scene", &about.to_string()).ok();
+        }
+        if number == 0 {
+            continue;
+        }
+        let Some((mut shown, at)) = *PULSE.lock().unwrap() else {
+            continue;
+        };
+        if at.elapsed() > Duration::from_secs(1) {
+            party.watch(false);
+            continue;
+        }
+        if !shown.paused && !shown.busy {
+            shown.position += at.elapsed().as_secs_f64() * follower.speed();
+        }
+        let orders = party.steer(&mut follower, &shown);
+        if orders.is_empty() {
+            continue;
+        }
+        let mut told = serde_json::Map::new();
+        for order in orders {
+            let (name, value) = match order {
+                Order::Play => ("play", json!(true)),
+                Order::Pause => ("play", json!(false)),
+                Order::Seek(to) => ("seek", json!(to)),
+                Order::Speed(speed) => ("speed", json!(speed)),
+            };
+            told.insert(name.into(), value);
+        }
+        tell(PLAYER, "steer", &serde_json::Value::Object(told).to_string()).ok();
+    }
+}
+
+fn show(work: &Work, entries: &[Entry], ix: usize, video: &Video, start: f64) {
+    if let Some(party) = party::get().filter(|party| party.hosts) {
+        let beside = [false, true].map(|forward| neighbour(entries, ix, forward).is_some());
+        let start = PULSE.lock().unwrap().map_or(start, |(shown, _)| shown.position.max(start));
+        match party.present(&work.title, &entries[ix].label(work.kind), beside, video, start) {
+            Ok(number) => SHOWN.store(number, Ordering::Relaxed),
+            Err(error) => log::warn!("the others cannot see this: {error:#}"),
+        }
+    }
+    tell(PLAYER, "play", &json!(video).to_string()).ok();
+}
+
+#[derive(Default)]
+pub struct Together {
+    told: Option<(bool, usize)>,
+    heard: bool,
+    looks: u32,
+}
+
+impl Together {
+    pub fn tell(&mut self, party: Option<&Party>) {
+        self.looks += 1;
+        if party.is_some() && !self.heard && self.looks % 10 == 1 {
+            self.heard = ask(if self.looks == 1 { "record" } else { "may record" }) == "yes";
+            if self.heard {
+                self.told = None;
+                if let Some(party) = party {
+                    party.may_hear_me();
+                }
+            }
+        }
+        let now = party.map(|party| (party.is_muted(), party.members().len()));
+        if self.told != now || party.is_none() {
+            self.told = now;
+            let text = now.map(|(muted, members)| json!({ "muted": muted, "members": members }).to_string());
+            if let Err(error) = tell(PHONE, "party", &text.unwrap_or_default()) {
+                log::warn!("the system was not told of the party: {error}");
+            }
+        }
+    }
+}
+
+pub fn link() -> Option<String> {
+    Some(ask("link")).filter(|link| !link.is_empty())
+}
+
+pub fn share(text: &str) -> Result<()> {
+    tell(PHONE, "share", text)
+}
+
+fn ask(method: &'static str) -> String {
+    let answer = mobile::with_env(|env| {
+        let phone = mobile::find_app_class(env, PHONE)?;
+        let context = mobile::activity(env)?;
+        let method = env.new_string(method).map_err(|e| e.to_string())?;
+        let answer = env
+            .call_static_method(
+                &phone,
+                jni::jni_str!("ask"),
+                jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(&context), JValue::Object(&method)],
+            )
+            .and_then(|answer| answer.l())
+            .map_err(|error| {
+                env.exception_describe();
+                env.exception_clear();
+                error.to_string()
+            })?;
+        Ok(mobile::get_string(env, &answer))
+    });
+    answer.unwrap_or_else(|error| {
+        log::warn!("the phone did not say {method}: {error}");
+        String::new()
+    })
 }
 
 fn accent(core: &Core, work: &Work) -> String {
     let seed = theme::chosen(&core.store).1.or(tint(work)).unwrap_or(VERMILION);
-    let color = gpui::Rgba::from(Palette::new(seed, Base::Dark).accent);
+    hex(gpui::Rgba::from(Palette::new(seed, Base::Dark).accent))
+}
+
+fn hex(color: gpui::Rgba) -> String {
     let byte = |v: f32| (v * 255.).round() as u8;
     format!("#{:02x}{:02x}{:02x}", byte(color.r), byte(color.g), byte(color.b))
 }
@@ -132,7 +358,7 @@ async fn follow(
         let mut opened: Option<Opened> = None;
         let kept = downloads::video(&core, &work, entry);
         if let Some(video) = &kept {
-            tell(PLAYER, "play", &json!(video).to_string()).ok();
+            show(&work, &entries, ix, video, start);
         }
         let mut opening: Option<Opening> = match kept {
             Some(_) => None,
@@ -150,7 +376,7 @@ async fn follow(
                             "video": found.at,
                         });
                         tell(PLAYER, "choices", &choices.to_string()).ok();
-                        tell(PLAYER, "play", &json!(found.video).to_string()).ok();
+                        show(&work, &entries, ix, &found.video, start);
                         opened = Some(found);
                         continue;
                     }
@@ -210,6 +436,9 @@ async fn follow(
                     }
                 }
                 Some(Event::Parts(key, parts)) if key == entry.key() => {
+                    if let Some(party) = party::get().filter(|party| party.hosts) {
+                        party.parts(SHOWN.load(Ordering::Relaxed), &parts);
+                    }
                     tell(PLAYER, "parts", &json!({ "timestamps": parts }).to_string()).ok();
                 }
                 Some(Event::Parts(..)) => {}
@@ -237,6 +466,10 @@ async fn follow(
             core.finished(&work, &entries, ix);
         }
         let Some(other) = other else { return };
+        if let Some(party) = party::get().filter(|party| party.hosts) {
+            party.put_off(SHOWN.swap(0, Ordering::Relaxed));
+        }
+        *PULSE.lock().unwrap() = None;
         ix = other;
     }
 }
@@ -399,6 +632,19 @@ pub extern "system" fn Java_io_github_spreadsheets600_komado_ReadingService_even
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_spreadsheets600_komado_PartyService_event<'a>(
+    _env: jni::EnvUnowned<'a>,
+    _class: jni::objects::JClass<'a>,
+    name: jni::objects::JString<'a>,
+) {
+    match (name.to_string().as_str(), party::get()) {
+        ("mic", Some(party)) => party.mute(!party.is_muted()),
+        ("leave", _) => party::leave(),
+        _ => {}
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_spreadsheets600_komado_PlayerActivity_event<'a>(
     _env: jni::EnvUnowned<'a>,
     _class: jni::objects::JClass<'a>,
@@ -408,6 +654,32 @@ pub extern "system" fn Java_io_github_spreadsheets600_komado_PlayerActivity_even
     duration: jni::sys::jdouble,
 ) {
     let event = match name.to_string().as_str() {
+        "pulse" => {
+            let text = text.to_string();
+            let (paused, busy) = (text.contains('p'), text.contains('b'));
+            *PULSE.lock().unwrap() = Some((Shown { position, duration, paused, busy }, Instant::now()));
+            return;
+        }
+        "mic" => {
+            if let Some(party) = party::get() {
+                party.mute(!party.is_muted());
+            }
+            return;
+        }
+        "did" => {
+            let act = match text.to_string().as_str() {
+                "play" => Act::Play,
+                "pause" => Act::Pause(position),
+                "seek" => Act::Seek(position),
+                "speed" => Act::Speed(position),
+                "next" => Act::Next,
+                _ => Act::Previous,
+            };
+            if let Some(party) = party::get() {
+                party.act(act);
+            }
+            return;
+        }
         "at" => Event::At { position, duration },
         "failed" => Event::Failed(text.to_string()),
         "server" => Event::Server(position as usize),

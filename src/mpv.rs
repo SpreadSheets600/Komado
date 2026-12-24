@@ -13,6 +13,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::JoinHandle,
+    time::Instant,
 };
 
 const NAMES: &[&str] = if cfg!(windows) {
@@ -162,11 +163,23 @@ pub struct State {
     pub cached: f64,
     pub paused: bool,
     pub waiting: bool,
+    pub seeking: bool,
+    pub shown: Option<Instant>,
     pub ended: bool,
     pub loaded: u64,
     pub height: f64,
     pub tracks: Vec<Track>,
     pub error: Option<String>,
+}
+
+impl State {
+    pub fn place(&self, speed: f64) -> f64 {
+        if self.paused || self.waiting || self.seeking {
+            return self.position;
+        }
+        let since = self.shown.map_or(0., |shown| shown.elapsed().as_secs_f64());
+        self.position + since.min(0.25) * speed
+    }
 }
 
 struct Shared {
@@ -457,12 +470,15 @@ impl Shared {
         };
         let mut state = self.state.lock().unwrap();
         match name {
-            b"time-pos" if property.format != FORMAT_NONE => state.position = number,
+            b"time-pos" if property.format != FORMAT_NONE => {
+                (state.position, state.shown) = (number, Some(Instant::now()));
+            }
             b"duration" => state.duration = number,
             b"demuxer-cache-time" => state.cached = number,
             b"height" => state.height = number,
             b"pause" => state.paused = flag,
-            b"paused-for-cache" | b"seeking" => state.waiting = flag,
+            b"paused-for-cache" => state.waiting = flag,
+            b"seeking" => state.seeking = flag,
             b"eof-reached" => state.ended = flag,
             b"track-list" => state.tracks = text.and_then(|t| serde_json::from_slice(t).ok()).unwrap_or_default(),
             _ => {}

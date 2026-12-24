@@ -117,6 +117,7 @@ struct State {
     scene: Scene,
     show: Option<Show>,
     shows: u64,
+    between: bool,
     clock: Clock,
     acts: u32,
     guests: BTreeMap<u8, Guest>,
@@ -320,6 +321,7 @@ impl Party {
                 scene: Scene::default(),
                 show: None,
                 shows: 0,
+                between: false,
                 clock: Clock::default(),
                 acts: 0,
                 guests: BTreeMap::new(),
@@ -401,9 +403,9 @@ impl Party {
         self.state.lock().unwrap().show.as_ref().map(|show| show.number)
     }
 
-    pub fn waits_for(&self) -> Option<String> {
+    pub fn waits_for(&self) -> Option<&'static str> {
         let state = self.state.lock().unwrap();
-        (state.scene.playing && state.scene.held).then(|| "Waiting until everybody has the picture".into())
+        (state.scene.playing && state.scene.held).then_some("Waiting until everybody has the picture")
     }
 
     pub fn speaks(&self, id: u8) -> bool {
@@ -489,6 +491,7 @@ impl Party {
         let video = self.library.lend(video)?;
         let mut state = self.state.lock().unwrap();
         state.shows += 1;
+        state.between = false;
         let number = state.shows;
         let [previous, next] = beside;
         state.show = Some(Show { number, title: title.into(), label: label.into(), previous, next, video });
@@ -513,10 +516,24 @@ impl Party {
         }
     }
 
+    pub fn put_off(&self, number: u64) {
+        let mut state = self.state.lock().unwrap();
+        if state.show.as_ref().is_some_and(|show| show.number == number) {
+            let now = self.now(&state);
+            state.scene.hold(now);
+            state.scene.playing = true;
+            state.between = true;
+            self.tell_scene(&state);
+            drop(state);
+            self.changed();
+        }
+    }
+
     pub fn put_away(&self, number: u64) {
         let mut state = self.state.lock().unwrap();
         if state.show.as_ref().is_some_and(|show| show.number == number) {
             state.show = None;
+            state.between = false;
             self.library.clear();
             self.tell_guests(&state, |_| Down::Show(None));
             drop(state);
@@ -539,7 +556,7 @@ impl Party {
             return;
         }
         let mut state = self.state.lock().unwrap();
-        if state.show.is_none() {
+        if state.show.is_none() || state.between {
             return;
         }
         let now = self.now(&state);
@@ -573,7 +590,7 @@ impl Party {
     }
 
     fn settle(&self, state: &mut State, now: f64) -> bool {
-        if state.show.is_none() || !state.scene.playing {
+        if state.show.is_none() || state.between || !state.scene.playing {
             return false;
         }
         let (place, held) = (state.scene.place, state.scene.held);
@@ -869,9 +886,7 @@ impl Party {
             if let Some(last) = error.downcast_ref::<Last>() {
                 break Err(anyhow!("{}", last.0));
             }
-            let mut state = self.state.lock().unwrap();
-            if state.stage == Stage::On {
-                state.stage = Stage::Lost;
+            if self.lose() {
                 until = Instant::now() + REACHES;
             } else if left.is_zero() {
                 let text = match was {
@@ -880,7 +895,6 @@ impl Party {
                 };
                 break Err(anyhow!(text));
             }
-            drop(state);
             self.changed();
             log::info!("trying again: {error:#}");
             sleep(Duration::from_millis(700)).await;
@@ -889,6 +903,15 @@ impl Party {
         self.close();
         timeout(Duration::from_secs(3), endpoint.close()).await.ok();
         ended
+    }
+
+    fn lose(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        let was_on = state.stage == Stage::On;
+        if was_on {
+            state.stage = Stage::Lost;
+        }
+        was_on
     }
 
     async fn gives_up(&self, until: Instant) {

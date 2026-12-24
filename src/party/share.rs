@@ -219,7 +219,7 @@ impl Library {
         let mut start = Vec::new();
         body.by_ref().take(PLAYLIST.len() as u64).read_to_end(&mut start)?;
         if start != PLAYLIST {
-            return Ok((reply, Box::new(std::io::Cursor::new(start).chain(body))));
+            return Ok((reply, Box::new(Read::chain(std::io::Cursor::new(start), body))));
         }
         let mut list = start;
         if reply.status == 206 {

@@ -250,7 +250,7 @@ pub fn strip(window: &Window, cx: &App) -> Option<Div> {
     )
 }
 
-fn float(window: &Window, cx: &App) -> Div {
+pub fn float(window: &Window, cx: &App) -> Div {
     let colors = palette(cx);
     div()
         .occlude()

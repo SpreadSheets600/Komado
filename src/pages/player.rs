@@ -1,11 +1,12 @@
-use crate::app::{Back, back, pop_in, pop_out};
+use crate::app::{Back, back, pop_in, pop_out, stop_watching};
 use crate::core::Core;
 use crate::downloads;
 use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour};
 use crate::mpv::{Mpv, State, Track};
 use crate::overlay::say;
-use crate::pages::{pictures, stay_awake, subtitles};
+use crate::pages::{pictures, stay_awake, subtitles, together};
+use crate::party::{self, Act, Follower, Order, Party, Shown};
 use crate::pixel::stepped;
 use crate::subtitles::{Style, folder};
 use crate::theme::{DISPLAY, palette};
@@ -28,6 +29,7 @@ const CREDITS: f64 = 45.;
 const COUNTDOWN: u8 = 5;
 const ALONE: u8 = 4;
 const UNDO: Duration = Duration::from_secs(8);
+const STEER: Duration = Duration::from_millis(15);
 
 fn playlist(video: &Video, title: &str) -> String {
     let line = |text: &str| text.replace(['\r', '\n'], " ");
@@ -88,11 +90,39 @@ pub struct Player {
     _awake: Task<()>,
     _closed: Subscription,
     _dressed: Subscription,
+    guest: bool,
+    beside: [bool; 2],
+    shared: Option<u64>,
+    tried: bool,
+    follower: Follower,
+    _steering: Task<()>,
     _host: Arc<()>,
 }
 
 impl Player {
+    pub fn guest(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let work = Work::unknown("party".into(), 0);
+        let mut player = Self::made(work, Arc::new(vec![Entry::numbered(-1.)]), 0, window, cx);
+        player.guest = true;
+        player.show_controls(cx);
+        player
+    }
+
+    pub fn is_guest(&self) -> bool {
+        self.guest
+    }
+
     pub fn new(work: Work, entries: Arc<Vec<Entry>>, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut player = Self::made(work, entries, ix, window, cx);
+        if player.mpv.is_some() {
+            player.open(cx);
+            player.find_parts(cx);
+            player.show_controls(cx);
+        }
+        player
+    }
+
+    fn made(work: Work, entries: Arc<Vec<Entry>>, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let core = Core::get(cx);
         let (tx, mut rx) = futures::channel::mpsc::channel::<()>(1);
         let tx = std::sync::Mutex::new(tx);
@@ -114,7 +144,26 @@ impl Player {
                 }
             }
         });
+        let steering = cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let on = party::get().is_some();
+                cx.background_executor().timer(if on { STEER } else { STEER * 20 }).await;
+                if this.update_in(cx, |player, window, cx| player.keep_step(window, cx)).is_err() {
+                    return;
+                }
+            }
+        });
         let closed = cx.on_release(|player, cx| {
+            if let Some(party) = party::get() {
+                match player.shared {
+                    Some(number) if party.hosts => party.put_away(number),
+                    _ if player.guest => party.watch(false),
+                    _ => {}
+                }
+            }
+            if player.guest {
+                return;
+            }
             player.save(cx);
             let core = Core::get(cx);
             if is_finished(&core, player.state.position, player.state.duration) {
@@ -124,7 +173,7 @@ impl Player {
         let number = |name: &str| choice(&core, &work, name).and_then(|text| text.parse().ok());
         let speed = number("speed").unwrap_or(1.);
         let subtitle_delay = number("delay").unwrap_or(0.);
-        let mut player = Self {
+        Self {
             focus: cx.focus_handle(),
             start: 0.,
             volume: core.store.setting("volume").and_then(|v| v.parse().ok()).unwrap_or(1.),
@@ -168,14 +217,117 @@ impl Player {
             _awake: stay_awake("Playing video", cx),
             _closed: closed,
             _dressed: cx.observe_global::<Style>(|player, cx| player.dress(cx)),
+            guest: false,
+            beside: [false; 2],
+            shared: None,
+            tried: false,
+            follower: Follower::default(),
+            _steering: steering,
             _host: core.host.hold(),
-        };
-        if player.mpv.is_some() {
-            player.open(cx);
-            player.find_parts(cx);
-            player.show_controls(cx);
         }
-        player
+    }
+
+    fn party(&self) -> Option<Arc<Party>> {
+        self.shared.and_then(|_| party::get())
+    }
+
+    fn keep_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(party) = party::get() else {
+            if self.guest {
+                return stop_watching(window, cx);
+            }
+            self.tried = false;
+            if self.shared.take().is_some() {
+                self.follower = Follower::default();
+                self.set("speed", &self.speed.to_string());
+                cx.notify();
+            }
+            return;
+        };
+        if self.guest {
+            let Some(show) = party.show() else {
+                return stop_watching(window, cx);
+            };
+            if self.shared != Some(show.number) {
+                self.shared = Some(show.number);
+                self.follower = Follower::default();
+                self.work.title = show.title;
+                self.entries = Arc::new(vec![Entry { name: show.label, ..Entry::numbered(-1.) }]);
+                self.beside = [show.previous, show.next];
+                self.start = party.scene().at;
+                self.opening = true;
+                self.error = None;
+                self.skipped.clear();
+                self.forget();
+                self.load(show.video, cx);
+                cx.notify();
+            } else if let Some(playing) = self.playing.as_mut().filter(|playing| playing.timestamps.is_empty()) {
+                playing.timestamps = show.video.timestamps;
+            }
+        } else if party.hosts {
+            for wish in party.wishes() {
+                self.alone = 0;
+                self.open_beside(wish == Act::Next, cx);
+            }
+            if self.shared.is_none() && !self.tried && !self.opening && self.playing.is_some() {
+                self.start = self.state.position;
+                self.share(&party, cx);
+            }
+        }
+        if self.shared.is_none() {
+            return;
+        }
+        let State { duration, paused, waiting, seeking, .. } = self.state;
+        let shown = Shown {
+            position: self.state.place(self.follower.speed()),
+            duration,
+            paused,
+            busy: self.opening || waiting || seeking,
+        };
+        for order in party.steer(&mut self.follower, &shown) {
+            match order {
+                Order::Play => self.set("pause", "no"),
+                Order::Pause => self.set("pause", "yes"),
+                Order::Speed(speed) => self.set("speed", &speed.to_string()),
+                Order::Seek(to) => {
+                    if let Some(mpv) = &self.mpv {
+                        mpv.command(&["seek", &format!("{to:.3}"), "absolute+exact"]);
+                    }
+                }
+            }
+        }
+    }
+
+    fn share(&mut self, party: &Party, cx: &mut Context<Self>) {
+        self.tried = true;
+        let Some(video) = &self.playing else { return };
+        let beside = [false, true].map(|forward| neighbour(&self.entries, self.ix, forward).is_some());
+        let label = self.entry().label(self.work.kind);
+        match party.present(&self.work.title, &label, beside, video, self.start) {
+            Ok(number) => {
+                self.shared = Some(number);
+                self.follower = Follower::default();
+                party.parts(number, &self.parts);
+            }
+            Err(error) => say(format!("The others cannot see this. {error}"), cx),
+        }
+    }
+
+    fn is_paused(&self) -> bool {
+        self.party().map_or(self.state.paused, |party| !party.scene().playing)
+    }
+
+    fn has_beside(&self, forward: bool) -> bool {
+        if self.guest { self.beside[forward as usize] } else { neighbour(&self.entries, self.ix, forward).is_some() }
+    }
+
+    fn forget(&mut self) {
+        if let Some(mpv) = &self.mpv {
+            mpv.command(&["stop"]);
+            mpv.forget();
+            self.state = mpv.state();
+            self.prepared = self.state.loaded;
+        }
     }
 
     fn entry(&self) -> &Entry {
@@ -183,6 +335,10 @@ impl Player {
     }
 
     fn open(&mut self, cx: &mut Context<Self>) {
+        if self.guest {
+            self.shared = None;
+            return;
+        }
         let (core, work, entry) = (Core::get(cx), self.work.clone(), self.entry().clone());
         let progress = core.store.progress(&work.key).unwrap_or_default();
         self.start = progress.get(&entry.key()).filter(|p| !p.done).map_or(0., |p| p.position);
@@ -202,6 +358,9 @@ impl Player {
             this.update(cx, |player, _| {
                 if player.ix == ix {
                     player.parts = parts;
+                    if let (Some(number), Some(party)) = (player.shared, player.party()) {
+                        party.parts(number, &player.parts);
+                    }
                 }
             })
             .ok();
@@ -271,7 +430,12 @@ impl Player {
         }
     }
 
-    fn load(&mut self, video: Video, cx: &App) {
+    fn load(&mut self, video: Video, cx: &mut Context<Self>) {
+        self.playing = Some(video.clone());
+        let party = party::get().filter(|party| self.guest || party.hosts);
+        if let Some(party) = party.as_ref().filter(|_| !self.guest) {
+            self.share(party, cx);
+        }
         let store = &Core::get(cx).store;
         let Some(mpv) = &self.mpv else { return };
         mpv.command(&["change-list", "http-header-fields", "clr", ""]);
@@ -286,9 +450,8 @@ impl Player {
         self.dress(cx);
         mpv.set("sub-delay", &self.subtitle_delay.to_string());
         mpv.set("hwdec", if store.setting("player.decoder").as_deref() == Some("cpu") { "no" } else { "auto-copy" });
-        mpv.set("pause", "no");
+        mpv.set("pause", if party.is_some() { "yes" } else { "no" });
         mpv.open(&video.url);
-        self.playing = Some(video);
         self.picked = [false; 2];
         self.looked = 0;
     }
@@ -361,7 +524,8 @@ impl Player {
             self.playing = None;
             return self.next_video(error, cx);
         }
-        if let Some(part) = self.part().cloned()
+        if !self.guest
+            && let Some(part) = self.part().cloned()
             && !self.skipped.contains(&part.start)
             && Core::get(cx).store.setting("player.skip").as_deref() == Some("auto")
         {
@@ -370,6 +534,9 @@ impl Player {
             self.seek(part.end, cx);
         }
         self.pick_tracks(cx);
+        if self.guest {
+            return cx.notify();
+        }
         if self.ahead.is_none()
             && !self.opening
             && near_end(self.state.position, self.state.duration)
@@ -392,7 +559,7 @@ impl Player {
     }
 
     fn go_on(&mut self, at_once: bool, cx: &mut Context<Self>) {
-        self.alone += 1;
+        self.alone = if self.shared.is_some() { 0 } else { self.alone + 1 };
         if self.alone >= ALONE {
             self.next = Some(Next::Asks);
             return;
@@ -423,6 +590,9 @@ impl Player {
     }
 
     fn save(&mut self, cx: &App) {
+        if self.guest {
+            return;
+        }
         self.saved = Instant::now();
         let (position, total) = (self.state.position, self.state.duration);
         if self.opening || total <= 0. || position < 1. {
@@ -441,6 +611,12 @@ impl Player {
     }
 
     fn open_beside(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if self.guest {
+            if let Some(party) = self.party().filter(|_| self.beside[forward as usize]) {
+                party.act(if forward { Act::Next } else { Act::Previous });
+            }
+            return;
+        }
         let Some(ix) = neighbour(&self.entries, self.ix, forward) else { return };
         self.save(cx);
         let core = Core::get(cx);
@@ -458,11 +634,9 @@ impl Player {
         self.undo = None;
         self.next = None;
         self.ahead = None;
-        if let Some(mpv) = &self.mpv {
-            mpv.command(&["stop"]);
-            mpv.forget();
-            self.state = mpv.state();
-            self.prepared = self.state.loaded;
+        self.forget();
+        if let (Some(number), Some(party)) = (self.shared.take(), party::get()) {
+            party.put_off(number);
         }
         self.open(cx);
         self.find_parts(cx);
@@ -476,7 +650,11 @@ impl Player {
     }
 
     fn toggle_pause(&mut self, cx: &mut Context<Self>) {
-        self.set("pause", if self.state.paused { "no" } else { "yes" });
+        match self.party() {
+            Some(party) if self.is_paused() => party.act(Act::Play),
+            Some(party) => party.act(Act::Pause(self.state.place(self.follower.speed()))),
+            None => self.set("pause", if self.state.paused { "no" } else { "yes" }),
+        }
         self.save(cx);
         self.show_controls(cx);
     }
@@ -485,7 +663,9 @@ impl Player {
         let to = to.clamp(0., self.state.duration.max(0.));
         self.state.position = to;
         self.stay(cx);
-        if let Some(mpv) = &self.mpv {
+        if let Some(party) = self.party() {
+            party.act(Act::Seek(to));
+        } else if let Some(mpv) = &self.mpv {
             mpv.command(&["seek", &format!("{to:.2}"), "absolute"]);
         }
         self.show_controls(cx);
@@ -516,15 +696,23 @@ impl Player {
     }
 
     fn set_speed(&mut self, speed: f64, cx: &mut Context<Self>) {
+        if let Some(party) = self.party() {
+            party.act(Act::Speed(speed));
+            return self.show_controls(cx);
+        }
         self.speed = speed;
         self.set("speed", &speed.to_string());
         keep_choice(&Core::get(cx), &self.work, "speed", &speed.to_string());
         self.show_controls(cx);
     }
 
+    fn speed_now(&self) -> f64 {
+        self.party().map_or(self.speed, |party| party.scene().speed)
+    }
+
     fn change_speed(&mut self, up: bool, cx: &mut Context<Self>) {
         let mut speeds = SPEEDS.into_iter();
-        let now = self.speed;
+        let now = self.speed_now();
         let next = if up { speeds.find(|speed| *speed > now) } else { speeds.rev().find(|speed| *speed < now) };
         if let Some(speed) = next {
             self.set_speed(speed, cx);
@@ -534,7 +722,7 @@ impl Player {
 
     fn hold(&mut self, cx: &mut Context<Self>) {
         self.was_held = false;
-        if self.state.paused || self.opening {
+        if self.state.paused || self.opening || self.shared.is_some() {
             return;
         }
         self.holding = cx.spawn(async move |this, cx| {
@@ -593,7 +781,7 @@ impl Player {
         self.hiding = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(2800)).await;
             this.update(cx, |player, cx| {
-                player.controls = player.state.paused || player.panel || player.frame.is_none();
+                player.controls = player.is_paused() || player.panel || player.frame.is_none();
                 player.lift(cx);
                 cx.notify();
             })
@@ -625,7 +813,8 @@ impl Player {
             "]" => self.change_speed(true, cx),
             "s" => self.save_picture(cx),
             "i" => self.change_window(window, cx),
-            "," | "." if self.state.paused => {
+            "v" if self.shared.is_some() => together::toggle_mic(cx),
+            "," | "." if self.state.paused && self.shared.is_none() => {
                 let step = if event.keystroke.key == "," { "frame-back-step" } else { "frame-step" };
                 self.mpv.iter().for_each(|mpv| mpv.command(&[step]));
             }
@@ -705,6 +894,8 @@ impl Player {
                             .child(self.entry().label(self.work.kind)),
                     ),
             )
+            .child(div().flex_1())
+            .child(together::corner(cx))
     }
 
     fn bottom(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -720,9 +911,9 @@ impl Player {
         let volume = slider("volume", "Volume", if self.muted { 0. } else { self.volume }, cx, move |to, _, cx| {
             player.update(cx, |player, cx| player.set_volume(to, cx)).ok();
         });
-        let (pause, pause_label) = if self.state.paused { ("play", "Play") } else { ("pause", "Pause") };
+        let (pause, pause_label) = if self.is_paused() { ("play", "Play") } else { ("pause", "Pause") };
         let speaker = if self.muted || self.volume == 0. { "volume-x" } else { "volume-2" };
-        let beside = |forward| neighbour(&self.entries, self.ix, forward).is_some();
+        let beside = |forward| self.has_beside(forward);
         let time = |text: String| {
             div().flex_none().min_w(px(44.)).text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(text)
         };
@@ -861,7 +1052,7 @@ impl Player {
             ))
         });
         let speeds = SPEEDS.iter().enumerate().map(|(ix, speed)| {
-            chip(("speed", ix), format!("{speed}×"), *speed == self.speed, cx)
+            chip(("speed", ix), format!("{speed}×"), *speed == self.speed_now(), cx)
                 .on_click(cx.listener(move |player, _, _, cx| player.set_speed(*speed, cx)))
         });
         let subtitles = self.tracks("sub", "sid", true, cx);
@@ -908,7 +1099,7 @@ impl Player {
             .children(group("Audio", audio))
             .children(group("Speed", speeds.collect()))
             .children(group("Picture", shapes.collect()))
-            .when(self.playing.is_some(), |el| {
+            .when(self.playing.is_some() && !self.guest, |el| {
                 el.child(
                     button("elsewhere", "Open in another player", Some("external-link"), Tone::Quiet, cx)
                         .on_click(cx.listener(|player, _, _, cx| player.open_elsewhere(cx))),
@@ -979,7 +1170,7 @@ impl Player {
         }
         let State { position, duration, .. } = self.state;
         let near = duration > 300. && duration - position < CREDITS;
-        (near && !self.opening && neighbour(&self.entries, self.ix, true).is_some()).then(|| {
+        (near && !self.opening && self.has_beside(true)).then(|| {
             button("skip", "Next episode", Some("skip-forward"), Tone::Primary, cx)
                 .on_click(cx.listener(|player, _, _, cx| player.open_beside(true, cx)))
         })
@@ -1024,7 +1215,7 @@ impl Player {
 
     fn small_controls(&self, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
-        let (pause, label) = if self.state.paused { ("play", "Play") } else { ("pause", "Pause") };
+        let (pause, label) = if self.is_paused() { ("play", "Play") } else { ("pause", "Pause") };
         let fraction = if self.state.duration > 0. { self.state.position / self.state.duration } else { 0. };
         div()
             .absolute()
@@ -1100,8 +1291,10 @@ impl Render for Player {
                     .on_click(cx.listener(|player, _, _, cx| player.open(cx)))
             });
             Some(centre.p(px(24.)).child(notice(Pose::Worry, "This episode did not open", error, cx).children(again)))
-        } else if self.opening || self.state.waiting {
+        } else if self.opening || self.state.waiting || self.state.seeking {
             Some(centre.child(loading("player-loading", cx)))
+        } else if let Some(text) = self.party().and_then(|party| party.waits_for()) {
+            Some(centre.flex_col().gap(px(8.)).child(loading("player-waits", cx)).child(fact(text, cx)))
         } else {
             self.after(cx).map(|after| centre.child(after))
         };

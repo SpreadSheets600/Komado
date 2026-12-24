@@ -79,6 +79,7 @@ class PlayerActivity : Activity() {
     private lateinit var sheet: View
     private lateinit var choices: LinearLayout
     private lateinit var busy: View
+    private lateinit var mic: ImageButton
 
     private val bold by lazy { Typeface.createFromAsset(assets, "BricolageGrotesque-SemiBold.ttf") }
     private var accent = 0
@@ -91,6 +92,13 @@ class PlayerActivity : Activity() {
 
     @Volatile private var subtitleDelay = 0L
     private var goesOn = true
+
+    private var party = false
+    private var guest = false
+    private var goes = true
+    private var held = false
+    private var label = ""
+    private var together = ""
 
     private var waits = true
     private var counting = 0
@@ -122,6 +130,13 @@ class PlayerActivity : Activity() {
             showTime()
             if (ticks++ % 10 == 0 && player.isPlaying) report("at")
             clock.postDelayed(this, 500)
+        }
+    }
+    private val pulse = object : Runnable {
+        override fun run() {
+            if (!party) return
+            beat()
+            clock.postDelayed(this, 100)
         }
     }
     private val hide = Runnable { if (player.isPlaying && sheet.visibility != View.VISIBLE) show(false) }
@@ -163,7 +178,12 @@ class PlayerActivity : Activity() {
         sheet = findViewById(R.id.sheet)
         choices = findViewById(R.id.choices)
         busy = findViewById(R.id.busy)
+        mic = findViewById(R.id.mic)
         findViewById<TextView>(R.id.series).text = about.optString("title")
+        party = about.optBoolean("party")
+        guest = about.optBoolean("guest")
+        if (guest) skips = "button"
+        if (party) mic.visibility = View.VISIBLE
 
         skip.backgroundTintList = ColorStateList.valueOf(accent)
         playButton.backgroundTintList = ColorStateList.valueOf(accent)
@@ -182,8 +202,9 @@ class PlayerActivity : Activity() {
         press(R.id.play) { togglePlaying() }
         press(R.id.sooner) { jump(-step) }
         press(R.id.later) { jump(step) }
-        press(R.id.previous) { event("previous", "", 0.0, 0.0) }
-        press(R.id.next) { event("next", "", 0.0, 0.0) }
+        press(R.id.previous) { beside("previous") }
+        press(R.id.next) { beside("next") }
+        press(R.id.mic) { event("mic", "", 0.0, 0.0) }
         press(R.id.size) { changeSize() }
         press(R.id.lock) { lock(true) }
         press(R.id.unlock) { lock(false) }
@@ -201,7 +222,7 @@ class PlayerActivity : Activity() {
 
             override fun onScrubStop(timeBar: TimeBar, position: Long, canceled: Boolean) {
                 scrubbing = false
-                if (!canceled) player.seekTo(position)
+                if (!canceled) go(position)
                 show(true)
             }
         })
@@ -210,6 +231,7 @@ class PlayerActivity : Activity() {
         current = this
         while (waiting.isNotEmpty()) waiting.removeFirst().let { (method, text) -> receive(method, text) }
         clock.post(tick)
+        clock.post(pulse)
         show(true)
     }
 
@@ -259,10 +281,12 @@ class PlayerActivity : Activity() {
 
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
-            load(state == Player.STATE_BUFFERING)
+            load(state == Player.STATE_BUFFERING || held)
+            beat()
             if (state != Player.STATE_ENDED) return
             report("at")
             when {
+                guest -> show(true)
                 hasNext && goesOn && ++alone < 4 -> if (waits) counting = 10 else event("next", "", 0.0, 0.0)
                 hasNext -> show(true)
                 else -> finish()
@@ -270,11 +294,21 @@ class PlayerActivity : Activity() {
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            playButton.setImageResource(if (isPlaying) R.drawable.pause else R.drawable.play)
+            if (!party) playButton.setImageResource(if (isPlaying) R.drawable.pause else R.drawable.play)
             if (isPlaying) hideSoon() else if (!locked) show(true)
         }
 
+        override fun onPlayWhenReadyChanged(ready: Boolean, reason: Int) {
+            val taken = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS ||
+                reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY
+            if (party && !ready && taken) did("pause", player.currentPosition)
+        }
+
         override fun onPlayerError(error: PlaybackException) {
+            if (guest) {
+                receive("fail", error.message ?: error.errorCodeName)
+                return
+            }
             start = maxOf(start, player.currentPosition)
             event("failed", error.message ?: error.errorCodeName, 0.0, 0.0)
         }
@@ -291,12 +325,28 @@ class PlayerActivity : Activity() {
                 dress(JSONObject(text))
                 fillSheet()
             }
+            "steer" -> steer(JSONObject(text))
+            "scene" -> showScene(JSONObject(text))
+            "hint" -> say(text, 0)
+            "alone" -> {
+                party = false
+                held = false
+                mic.visibility = View.GONE
+                together = ""
+                episode.text = label
+                player.setPlaybackSpeed(speed)
+                load(player.playbackState == Player.STATE_BUFFERING)
+                playButton.setImageResource(if (player.isPlaying) R.drawable.pause else R.drawable.play)
+            }
+            "finish" -> finish()
             "prepare" -> {
                 val about = JSONObject(text)
+                if (about.has("title")) findViewById<TextView>(R.id.series).text = about.getString("title")
                 report("at")
                 player.stop()
                 player.clearMediaItems()
-                episode.text = about.getString("label")
+                label = about.getString("label")
+                episode.text = label + together
                 start = (about.getDouble("start") * 1000).toLong()
                 hasPrevious = about.getBoolean("previous")
                 hasNext = about.getBoolean("next")
@@ -364,8 +414,41 @@ class PlayerActivity : Activity() {
         readParts(video)
         message.visibility = View.GONE
         player.prepare()
-        player.play()
+        if (party) player.pause() else player.play()
     }
+
+    private fun beat() {
+        if (!party || away || player.playbackState == Player.STATE_IDLE) return
+        val busy = player.playbackState == Player.STATE_BUFFERING || player.playbackSuppressionReason != 0
+        val total = if (player.duration == C.TIME_UNSET) 0 else player.duration
+        val how = (if (player.playWhenReady) "" else "p") + if (busy) "b" else ""
+        event("pulse", how, player.currentPosition / 1000.0, total / 1000.0)
+    }
+
+    private fun steer(told: JSONObject) {
+        if (told.has("speed")) player.setPlaybackSpeed(told.getDouble("speed").toFloat())
+        if (told.has("seek")) player.seekTo((told.getDouble("seek") * 1000).toLong())
+        if (told.has("play") && !away) player.playWhenReady = told.getBoolean("play")
+        beat()
+    }
+
+    private fun showScene(told: JSONObject) {
+        goes = told.getBoolean("playing")
+        held = told.getBoolean("held")
+        speed = told.getDouble("speed").toFloat()
+        val members = told.getInt("members")
+        together = if (members > 1) " · $members together" else ""
+        episode.text = label + together
+        playButton.setImageResource(if (goes) R.drawable.pause else R.drawable.play)
+        mic.setImageResource(if (told.getBoolean("muted")) R.drawable.mic_off else R.drawable.mic)
+        load(held || player.playbackState == Player.STATE_BUFFERING)
+    }
+
+    private fun did(what: String, at: Long) = event("did", what, at / 1000.0, 0.0)
+
+    private fun beside(which: String) = if (guest) did(which, 0) else event(which, "", 0.0, 0.0)
+
+    private fun go(to: Long) = if (party) did("seek", to) else player.seekTo(to)
 
     private fun readParts(from: JSONObject) {
         val found = from.list("timestamps") {
@@ -426,6 +509,7 @@ class PlayerActivity : Activity() {
 
     private fun togglePlaying() {
         counting = 0
+        if (party) return did(if (goes) "pause" else "play", player.currentPosition)
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
         if (player.isPlaying) player.pause() else player.play()
     }
@@ -433,7 +517,7 @@ class PlayerActivity : Activity() {
     private fun jump(seconds: Int) {
         counting = 0
         val end = if (player.duration == C.TIME_UNSET) Long.MAX_VALUE else player.duration
-        player.seekTo((player.currentPosition + seconds * 1000L).coerceIn(0, end))
+        go((player.currentPosition + seconds * 1000L).coerceIn(0, end))
         showTime()
     }
 
@@ -478,12 +562,12 @@ class PlayerActivity : Activity() {
             counting > 0 -> offer("Next episode in ${(counting + 1) / 2}") { event("next", "", 0.0, 0.0) }
             part != null && skips == "auto" && !part.skipped -> {
                 part.skipped = true
-                player.seekTo(part.end)
+                go(part.end)
                 say(part.label.replace("Skip", "Skipped"), 0)
             }
-            part != null && skips != "off" -> offer(part.label) { player.seekTo(part.end) }
+            part != null && skips != "off" -> offer(part.label) { go(part.end) }
             hasNext && player.duration > 300_000 && left < 45_000 ->
-                offer(getString(R.string.next)) { event("next", "", 0.0, 0.0) }
+                offer(getString(R.string.next)) { beside("next") }
             else -> skip.visibility = View.GONE
         }
         if (isInPictureInPictureMode || locked) skip.visibility = View.GONE
@@ -533,7 +617,7 @@ class PlayerActivity : Activity() {
                 }
 
                 override fun onLongPress(event: MotionEvent) {
-                    if (locked || !player.isPlaying) return
+                    if (locked || party || !player.isPlaying) return
                     kind = "fast"
                     player.setPlaybackSpeed(2f)
                     say("2× while you hold", R.drawable.fast_forward)
@@ -586,7 +670,7 @@ class PlayerActivity : Activity() {
             taps.onTouchEvent(event)
             if (event.actionMasked == MotionEvent.ACTION_UP) {
                 if (kind == "seek") {
-                    seekTo?.let(player::seekTo)
+                    seekTo?.let(::go)
                 } else if (kind == "fast") {
                     player.setPlaybackSpeed(speed)
                 }
@@ -614,8 +698,8 @@ class PlayerActivity : Activity() {
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
         when (code) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> togglePlaying()
-            KeyEvent.KEYCODE_MEDIA_PLAY -> player.play()
-            KeyEvent.KEYCODE_MEDIA_PAUSE -> player.pause()
+            KeyEvent.KEYCODE_MEDIA_PLAY -> if (party) did("play", 0) else player.play()
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> if (party) did("pause", player.currentPosition) else player.pause()
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> jump(step)
             KeyEvent.KEYCODE_MEDIA_REWIND -> jump(-step)
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
@@ -678,12 +762,16 @@ class PlayerActivity : Activity() {
         }
         val speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
         group("Speed", speeds.map { "${it.toString().removeSuffix(".0")}×" }, speeds.indexOf(speed)) {
+            if (party) {
+                event("did", "speed", speeds[it].toDouble(), 0.0)
+                return@group
+            }
             speed = speeds[it]
             player.setPlaybackSpeed(speed)
             event("choice", "speed=$speed", 0.0, 0.0)
             fillSheet()
         }
-        playing?.takeIf { it.getString("url").startsWith("http") }?.let { video ->
+        playing?.takeIf { !party && it.getString("url").startsWith("http") }?.let { video ->
             group("Another player", listOf("Open in…"), -1) { openElsewhere(video) }
         }
     }
@@ -832,8 +920,16 @@ class PlayerActivity : Activity() {
         }
     }
 
+    private var away = false
+
+    override fun onStart() {
+        super.onStart()
+        away = false
+    }
+
     override fun onStop() {
         super.onStop()
+        away = true
         report("at")
         player.pause()
     }
