@@ -71,6 +71,9 @@ for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321" \
     shoot "$kind-calendar" "$size" calendar 9
     shoot "$kind-welcome" "$size" welcome 12
     shoot "$kind-keys" "$size" home 6 "key question"
+    KOMADO_PARTY=open shoot "$kind-together" "$size" home 9
+    KOMADO_PARTY=start:7KQ2M9XT shoot "$kind-party" "$size" home 14
+    KOMADO_PARTY=start:7KQ2M9XT shoot "$kind-party-player" "$size" "resume:$anime" 16 "mousemove_relative 20 90"
     shoot "$kind-activity" "$size" activity 6
     shoot "$kind-downloads" "$size" downloads 6
     shoot "$kind-extensions" "$size" extensions 5
