@@ -27,6 +27,7 @@ mod mpv;
 mod opening;
 mod overlay;
 mod pages;
+mod party;
 mod pixel;
 mod store;
 mod subtitles;

@@ -490,15 +490,15 @@ fn save_video(core: &Core, video: Video, folder: &Path, meter: &Meter) -> Result
     Ok(fs::write(folder.join(ABOUT), serde_json::to_vec(&about)?)?)
 }
 
-fn extension(url: &str) -> Option<String> {
+pub fn extension(url: &str) -> Option<String> {
     let url = Url::parse(url).ok()?;
     let (_, kind) = url.path().rsplit_once('.')?;
     ((1..5).contains(&kind.len()) && kind.chars().all(|c| c.is_ascii_alphanumeric())).then(|| kind.to_lowercase())
 }
 
-struct Web<'a> {
-    core: &'a Core,
-    headers: &'a HashMap<String, String>,
+pub struct Web<'a> {
+    pub core: &'a Core,
+    pub headers: &'a HashMap<String, String>,
 }
 
 pub fn answers(core: &Core, video: &Video) -> Result<()> {
@@ -507,7 +507,19 @@ pub fn answers(core: &Core, video: &Video) -> Result<()> {
 
 impl Web<'_> {
     fn ask(&self, url: &str, range: Option<(u64, u64)>) -> Result<ureq::http::Response<ureq::Body>> {
-        let mut request = self.core.http.get(url).config().timeout_global(Some(Duration::from_secs(600))).build();
+        let range = range.map(|(from, to)| format!("bytes={from}-{to}"));
+        self.request(url, range, Some(Duration::from_secs(600)))
+    }
+
+    pub fn request(
+        &self,
+        url: &str,
+        range: Option<String>,
+        patience: Option<Duration>,
+    ) -> Result<ureq::http::Response<ureq::Body>> {
+        let waits = patience.is_none().then_some(Duration::from_secs(30));
+        let config = self.core.http.get(url).config().timeout_global(patience).timeout_recv_response(waits);
+        let mut request = config.build();
         if !self.headers.keys().any(|name| name.eq_ignore_ascii_case("user-agent")) {
             request = request.header("User-Agent", USER_AGENT);
         }
@@ -516,8 +528,8 @@ impl Web<'_> {
                 request = request.header(name, value);
             }
         }
-        if let Some((from, to)) = range {
-            request = request.header("Range", format!("bytes={from}-{to}"));
+        if let Some(range) = range {
+            request = request.header("Range", range);
         }
         Ok(request.call()?)
     }
@@ -684,7 +696,7 @@ struct Variant<'a> {
     audio: Option<&'a str>,
 }
 
-fn attribute<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+pub fn attribute<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     let mut rest = line.split_once(':')?.1;
     while !rest.is_empty() {
         let (key, after) = rest.split_once('=')?;
