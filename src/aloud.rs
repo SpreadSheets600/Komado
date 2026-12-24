@@ -1,12 +1,12 @@
 use crate::core::Core;
 use crate::downloads;
 use crate::extensions::from_fastest;
-use crate::model::{Block, Entry, Progress, Work, neighbour};
+use crate::model::{Block, BlockKind, Entry, Progress, Run, Work, neighbour};
 use crate::pages::novel::fetch_text;
 use crate::voice::{Manner, Part, Voice, parts};
 use anyhow::{Context as _, Result, bail};
 use cpal::{
-    FromSample, SampleFormat, SizedSample, StreamConfig,
+    BufferSize, FromSample, SampleFormat, SizedSample, StreamConfig, SupportedBufferSize,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use futures::executor::block_on;
@@ -23,6 +23,8 @@ use std::{
 const AHEAD: f32 = 25.;
 const LOOK: Duration = Duration::from_millis(200);
 const LEFT_ALONE: Duration = Duration::from_secs(600);
+const FADE: f32 = 0.004;
+const SAMPLE: &str = "She stopped at the door and listened. “Is anybody there?” Nobody answered, and that was worse.";
 
 struct Clip {
     part: usize,
@@ -198,7 +200,7 @@ fn text(core: &Core, work: &Work, entry: &Entry) -> Result<Vec<Block>> {
     Ok(blocks)
 }
 
-fn spoken_in(core: &Core, work: &Work) -> String {
+pub fn spoken_in(core: &Core, work: &Work) -> String {
     let link = work.link.as_ref();
     let lang = link.and_then(|link| {
         let extension = core.store.extension(&link.pkg).ok()?;
@@ -213,13 +215,14 @@ fn read(core: &Core, number: usize) -> Result<()> {
     else {
         return Ok(());
     };
-    let voice = Voice::open(core, &spoken_in(core, &work))?;
-    let mut speaker = Speaker::open()?;
+    let lang = spoken_in(core, &work);
+    let mut voice = Voice::open(core, &lang)?;
+    let mut speaker = Speaker::open(from_session)?;
     loop {
         let entry = &entries[ix];
         let blocks = text(core, &work, entry)?;
-        let chapter = Chapter { core, work: &work, entry, number, blocks: blocks.len() };
-        if !chapter.read(&voice, &parts(&blocks), &mut speaker)? {
+        let chapter = Chapter { core, work: &work, entry, number, lang: &lang, blocks: &blocks };
+        if !chapter.read(&mut voice, &mut speaker)? {
             return Ok(());
         }
         core.finished(&work, &entries, ix);
@@ -243,17 +246,36 @@ struct Chapter<'a> {
     work: &'a Work,
     entry: &'a Entry,
     number: usize,
-    blocks: usize,
+    lang: &'a str,
+    blocks: &'a [Block],
 }
 
 impl Chapter<'_> {
-    fn read(&self, voice: &Voice, parts: &[Part], speaker: &mut Speaker) -> Result<bool> {
+    fn read(&self, voice: &mut Voice, speaker: &mut Speaker) -> Result<bool> {
         let mut next = None;
         let (mut marked, mut told) = (None, None);
+        let mut two = Manner::read(self.core, voice.model).has_two();
+        let mut parts = parts(self.blocks, two);
         loop {
             if speaker.broken.load(Ordering::Relaxed) {
-                *speaker = Speaker::open()?;
+                *speaker = Speaker::open(from_session)?;
                 again();
+            }
+            if !voice.is_wanted(self.core) {
+                *voice = Voice::open(self.core, self.lang)?;
+                again();
+            }
+            let manner = Manner::read(self.core, voice.model);
+            if manner.has_two() != two {
+                two = manner.has_two();
+                parts = crate::voice::parts(self.blocks, two);
+                next = None;
+                change(|now| {
+                    now.from = now.clips.front().map(|clip| clip.block).or(marked).unwrap_or(now.from);
+                    now.wanted = None;
+                    now.clips.clear();
+                    now.at = 0;
+                });
             }
             let Some(mut held) = session(self.number) else { return Ok(false) };
             let Some(now) = held.as_mut() else { return Ok(false) };
@@ -276,14 +298,14 @@ impl Chapter<'_> {
             let part = parts.get(at);
             if part.is_none() && now.clips.is_empty() {
                 drop(held);
-                self.mark(self.blocks.saturating_sub(1), true);
+                self.mark(self.blocks.len().saturating_sub(1), true);
                 return Ok(true);
             }
             let news = block.is_some() && block != marked || told != Some(paused);
             match part {
                 Some(part) if !full => {
                     drop(held);
-                    if self.speak(voice, at, part, speaker.rate)? {
+                    if self.speak(voice, &manner, at, part, speaker.rate)? {
                         next = Some(at + 1);
                     }
                 }
@@ -301,9 +323,8 @@ impl Chapter<'_> {
         }
     }
 
-    fn speak(&self, voice: &Voice, at: usize, part: &Part, rate: u32) -> Result<bool> {
-        let mut sound = voice.say(&part.text, &Manner::read(self.core), rate)?;
-        sound.resize(sound.len() + (part.pause * rate as f32) as usize, 0.);
+    fn speak(&self, voice: &Voice, manner: &Manner, at: usize, part: &Part, rate: u32) -> Result<bool> {
+        let sound = voice.say(part, manner, rate)?;
         let Some(mut held) = session(self.number) else { return Ok(false) };
         let Some(now) = held.as_mut().filter(|now| now.wanted.is_none()) else { return Ok(false) };
         now.clips.push_back(Clip { part: at, block: part.block, range: part.range.clone(), sound });
@@ -317,7 +338,7 @@ impl Chapter<'_> {
             entry: self.entry.key(),
             label: self.entry.label(self.work.kind),
             position: (block + 1) as f64,
-            total: self.blocks as f64,
+            total: self.blocks.len() as f64,
             done,
         };
         if let Err(error) = self.core.store.set_progress(self.work, &progress) {
@@ -333,6 +354,32 @@ fn tell_system(now: Option<(&Work, &Entry, bool)>) {
     let _ = now;
 }
 
+pub fn sample(core: &Core) -> Result<()> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let Ok(_held) = ONE_AT_A_TIME.try_lock() else { return Ok(()) };
+    pause(true);
+    let voice = Voice::open(core, "en")?;
+    let manner = Manner::read(core, voice.model);
+    let sound = Arc::new(Mutex::new(VecDeque::<f32>::new()));
+    let from = sound.clone();
+    let speaker = Speaker::open(move |block: &mut [f32]| {
+        let mut sound = from.lock().unwrap();
+        let count = block.len().min(sound.len());
+        block.iter_mut().zip(sound.drain(..count)).for_each(|(to, sample)| *to = sample);
+        count
+    })?;
+    let runs = vec![Run { text: SAMPLE.into(), bold: false, italic: false }];
+    let block = Block { kind: BlockKind::Text, runs, url: None };
+    let mut all = Vec::new();
+    for part in parts(&[block], manner.has_two()) {
+        all.extend(voice.say(&part, &manner, speaker.rate)?);
+    }
+    let long = Duration::from_secs_f32(all.len() as f32 / speaker.rate as f32);
+    sound.lock().unwrap().extend(all);
+    std::thread::sleep(long + Duration::from_millis(400));
+    Ok(())
+}
+
 struct Speaker {
     _stream: cpal::Stream,
     rate: u32,
@@ -340,46 +387,75 @@ struct Speaker {
 }
 
 impl Speaker {
-    fn open() -> Result<Self> {
+    fn open(source: impl FnMut(&mut [f32]) -> usize + Clone + Send + 'static) -> Result<Self> {
         let device = cpal::default_host().default_output_device().context("There is no speaker.")?;
         let offer = device.default_output_config().context("The speaker does not work.")?;
-        let config = offer.config();
-        let (stream, broken) = match offer.sample_format() {
-            SampleFormat::F32 => play::<f32>(&device, config)?,
-            SampleFormat::I16 => play::<i16>(&device, config)?,
-            SampleFormat::I32 => play::<i32>(&device, config)?,
-            SampleFormat::U16 => play::<u16>(&device, config)?,
+        let rate = offer.sample_rate();
+        let calm = match offer.buffer_size() {
+            SupportedBufferSize::Range { max, .. } if cfg!(target_os = "macos") => (rate * 3 / 20).min(*max),
+            _ => rate * 3 / 20,
+        };
+        let play = |config: StreamConfig| match offer.sample_format() {
+            SampleFormat::F32 => play::<f32>(&device, config, source.clone()),
+            SampleFormat::I16 => play::<i16>(&device, config, source.clone()),
+            SampleFormat::I32 => play::<i32>(&device, config, source.clone()),
+            SampleFormat::U16 => play::<u16>(&device, config, source.clone()),
             format => bail!("A speaker with {format} sound cannot be used."),
         };
-        Ok(Self { _stream: stream, rate: offer.sample_rate(), broken })
+        let calmly = StreamConfig { buffer_size: BufferSize::Fixed(calm), ..offer.config() };
+        let (stream, broken) = play(calmly).or_else(|error| {
+            log::info!("sound in small pieces: {error}");
+            play(offer.config())
+        })?;
+        Ok(Self { _stream: stream, rate, broken })
     }
+}
+
+fn from_session(block: &mut [f32]) -> usize {
+    let mut held = SESSION.lock().unwrap();
+    let Some(now) = held.as_mut().filter(|now| now.paused.is_none()) else { return 0 };
+    let (mut turned, mut count) = (false, 0);
+    for sample in block {
+        while now.clips.front().is_some_and(|clip| now.at >= clip.sound.len()) {
+            now.clips.pop_front();
+            now.at = 0;
+            turned = true;
+        }
+        let Some(clip) = now.clips.front() else { break };
+        *sample = clip.sound[now.at];
+        now.at += 1;
+        count += 1;
+    }
+    drop(held);
+    if turned {
+        changed();
+    }
+    count
 }
 
 fn play<T: SizedSample + FromSample<f32>>(
     device: &cpal::Device,
     config: StreamConfig,
+    mut source: impl FnMut(&mut [f32]) -> usize + Send + 'static,
 ) -> Result<(cpal::Stream, Arc<AtomicBool>)> {
     let broken = Arc::new(AtomicBool::new(false));
     let trouble = broken.clone();
     let channels = usize::from(config.channels);
+    let step = 1. / (FADE * config.sample_rate as f32);
+    let (mut block, mut level, mut last) = (Vec::<f32>::new(), 0_f32, 0_f32);
     let fill = move |out: &mut [T], _: &_| {
-        out.fill(T::EQUILIBRIUM);
-        let mut held = SESSION.lock().unwrap();
-        let Some(now) = held.as_mut().filter(|now| now.paused.is_none()) else { return };
-        let mut turned = false;
-        for frame in out.chunks_mut(channels) {
-            while now.clips.front().is_some_and(|clip| now.at >= clip.sound.len()) {
-                now.clips.pop_front();
-                now.at = 0;
-                turned = true;
+        block.clear();
+        block.resize(out.len() / channels, 0.);
+        let count = source(&mut block);
+        for (at, frame) in out.chunks_mut(channels).enumerate() {
+            if at < count {
+                level = (level + step).min(1.);
+                last = block[at] * level;
+            } else {
+                level = 0.;
+                last *= 1. - step;
             }
-            let Some(clip) = now.clips.front() else { break };
-            frame.fill(T::from_sample(clip.sound[now.at]));
-            now.at += 1;
-        }
-        drop(held);
-        if turned {
-            changed();
+            frame.fill(T::from_sample(last));
         }
     };
     let failed = move |error: cpal::Error| {

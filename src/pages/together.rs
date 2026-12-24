@@ -3,7 +3,11 @@ use crate::core::Core;
 use crate::input::{FieldEvent, TextField};
 use crate::mascot::{Pose, cat};
 use crate::overlay::{self, dialog, say};
-use crate::pages::{browse::field, listen::float};
+use crate::pages::{
+    browse::field,
+    chat::{self, Chat},
+    listen::float,
+};
 use crate::party::{self, Member, Party, Stage, name};
 use crate::pixel::{LARGE, STEP, block, framed};
 use crate::theme::{DISPLAY, palette};
@@ -32,7 +36,7 @@ pub fn open(code: Option<String>, window: &Window, cx: &mut App) {
                     page.join(cx);
                 }
             });
-            Together { field, wrong: None, _typed: typed }
+            Together { field, chat: cx.new(|cx| Chat::new(window, cx)), wrong: None, _typed: typed }
         });
         dialog(view, window, cx);
     });
@@ -90,6 +94,11 @@ fn follow(cx: &mut App) {
             };
             if code != party.code {
                 (code, seen, opened) = (party.code.clone(), 0, None);
+                chat::forget();
+            }
+            for said in chat::unread(&party) {
+                let text = format!("{}: {}", name(said.from), said.text().unwrap_or_default());
+                cx.update(|cx| say(text, cx));
             }
             for text in party.news(&mut seen) {
                 cx.update(|cx| say(text, cx));
@@ -107,9 +116,24 @@ fn follow(cx: &mut App) {
     .detach();
 }
 
+pub fn face_of(id: u8, size: f32, cx: &App) -> Div {
+    let colors = palette(cx);
+    drawn(id, size, colors.raised, colors.text)
+}
+
 fn face(member: &Member, speaks: bool, size: f32, cx: &App) -> Div {
     let colors = palette(cx);
     let (ground, sign) = if speaks { (colors.accent, colors.on_accent) } else { (colors.raised, colors.text) };
+    drawn(member.id, size, ground, sign).when(member.muted, |el| {
+        el.child(div().absolute().right(px(-3.)).bottom(px(-3.)).p(px(2.)).bg(colors.bg).child(icon(
+            "mic-off",
+            12.,
+            colors.muted,
+        )))
+    })
+}
+
+fn drawn(id: u8, size: f32, ground: Hsla, sign: Hsla) -> Div {
     div()
         .relative()
         .flex()
@@ -118,14 +142,7 @@ fn face(member: &Member, speaks: bool, size: f32, cx: &App) -> Div {
         .justify_center()
         .size(px(size))
         .child(block(ground, STEP))
-        .child(icon(FACES[usize::from(member.id) % FACES.len()], 24., sign))
-        .when(member.muted, |el| {
-            el.child(div().absolute().right(px(-3.)).bottom(px(-3.)).p(px(2.)).bg(colors.bg).child(icon(
-                "mic-off",
-                12.,
-                colors.muted,
-            )))
-        })
+        .child(icon(FACES[usize::from(id) % FACES.len()], 24., sign))
 }
 
 fn faces(party: &Party, size: f32, most: usize, cx: &App) -> Div {
@@ -198,6 +215,7 @@ pub fn strip(window: &Window, cx: &App) -> Option<Div> {
 
 struct Together {
     field: Entity<TextField>,
+    chat: Entity<Chat>,
     wrong: Option<String>,
     _typed: Subscription,
 }
@@ -341,6 +359,9 @@ impl Together {
                 div().flex().items_center().gap(px(10.)).children(waits).child(words(hint.into()).flex_1().min_w_0()),
             )
             .child(div().flex().flex_col().gap(px(12.)).children(people))
+            .when(party.members().len() > 1, |el| {
+                el.child(div().h(px(290.)).pt(px(16.)).border_t_1().border_color(colors.line).child(self.chat.clone()))
+            })
             .child(words("Headphones keep the film out of your microphone.".into()))
             .child(
                 div()

@@ -12,7 +12,10 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use bytes::Bytes;
 use iroh::{
     Endpoint, EndpointAddr, RelayMode, SecretKey,
-    endpoint::{Connection, Incoming, QuicTransportConfig, SendStream, VarInt, presets},
+    endpoint::{
+        ConnectError, ConnectingError, Connection, ConnectionError, Incoming, QuicTransportConfig, SendStream, VarInt,
+        presets,
+    },
 };
 use pace::{Clock, LEAD};
 use serde::{Deserialize, Serialize};
@@ -34,7 +37,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-const ALPN: &[u8] = b"komado/party/1";
+const ALPN: &[u8] = b"komado/party/2";
 const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const LENGTH: usize = 8;
 const LINK: &str = "komado://party/";
@@ -50,11 +53,56 @@ const STALLED: f64 = 0.7;
 const WAITS: f64 = 15.;
 const OVER: u32 = 1;
 const REFUSED: u32 = 2;
+const OTHER_VERSION: u64 = 0x100 + 120;
+const LONGEST_LINE: usize = 600;
+const LINES: usize = 300;
+const NOTED: f64 = 4.;
 
 pub const NAMES: [&str; MOST] = ["Cat", "Fox", "Owl", "Bear", "Frog", "Duck", "Rabbit", "Crab"];
 
 pub fn name(id: u8) -> &'static str {
     NAMES[usize::from(id) % MOST]
+}
+
+pub const SIGNS: [&str; 6] = ["heart", "laugh", "cry", "shock", "flame", "clap"];
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Line {
+    Text(String),
+    Sign(u8),
+}
+
+impl Line {
+    fn is_sane(&self) -> bool {
+        match self {
+            Line::Text(text) => !text.trim().is_empty() && text.chars().count() <= LONGEST_LINE,
+            Line::Sign(sign) => usize::from(*sign) < SIGNS.len(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Said {
+    pub number: usize,
+    pub from: u8,
+    pub line: Line,
+    pub at: Instant,
+}
+
+impl Said {
+    pub fn text(&self) -> Option<&str> {
+        match &self.line {
+            Line::Text(text) => Some(text),
+            Line::Sign(_) => None,
+        }
+    }
+
+    pub fn sign(&self) -> Option<&'static str> {
+        match self.line {
+            Line::Text(_) => None,
+            Line::Sign(sign) => SIGNS.get(usize::from(sign)).copied(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -82,6 +130,7 @@ enum Up {
     Did { number: u32, act: Act },
     Ready { place: u64, ready: bool },
     Am { muted: bool, watching: bool },
+    Say(Line),
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -93,6 +142,7 @@ enum Down {
     Show(Option<Box<Show>>),
     Members(Vec<Member>),
     Told(String),
+    Said { from: u8, line: Line },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -127,6 +177,9 @@ struct State {
     wishes: Vec<Act>,
     news: VecDeque<String>,
     told: usize,
+    chat: VecDeque<Said>,
+    lines: usize,
+    noted: f64,
 }
 
 pub struct Party {
@@ -331,6 +384,9 @@ impl Party {
                 wishes: Vec::new(),
                 news: VecDeque::new(),
                 told: 0,
+                chat: VecDeque::new(),
+                lines: 0,
+                noted: 0.,
             }),
             version: AtomicUsize::new(0),
             muted: AtomicBool::new(false),
@@ -373,6 +429,56 @@ impl Party {
         let new = (state.told - (*seen).min(state.told)).min(state.news.len());
         *seen = state.told;
         state.news.iter().skip(state.news.len() - new).cloned().collect()
+    }
+
+    pub fn write(&self, line: Line) {
+        let line = match line {
+            Line::Text(text) => Line::Text(text.trim().chars().take(LONGEST_LINE).collect()),
+            sign => sign,
+        };
+        if !line.is_sane() {
+            return;
+        }
+        if self.hosts {
+            return self.pass_on(HOST, line);
+        }
+        self.keep(self.me(), line.clone());
+        self.ask(Up::Say(line));
+    }
+
+    fn pass_on(&self, from: u8, line: Line) {
+        if !line.is_sane() {
+            return;
+        }
+        let state = self.state.lock().unwrap();
+        for (id, guest) in &state.guests {
+            if *id != from {
+                guest.down.send(Down::Said { from, line: line.clone() }).ok();
+            }
+        }
+        drop(state);
+        self.keep(from, line);
+    }
+
+    fn keep(&self, from: u8, line: Line) {
+        let mut state = self.state.lock().unwrap();
+        state.lines += 1;
+        let number = state.lines;
+        state.chat.push_back(Said { number, from, line, at: Instant::now() });
+        if state.chat.len() > LINES {
+            state.chat.pop_front();
+        }
+        drop(state);
+        self.changed();
+    }
+
+    pub fn chat(&self, after: usize) -> Vec<Said> {
+        let state = self.state.lock().unwrap();
+        state.chat.iter().filter(|said| said.number > after).cloned().collect()
+    }
+
+    pub fn lines(&self) -> usize {
+        self.state.lock().unwrap().lines
     }
 
     pub fn stage(&self) -> Stage {
@@ -475,6 +581,12 @@ impl Party {
         }
         let now = self.now(&state);
         let (orders, ready) = follower.steer(&state.scene, shown, now);
+        if self.own_now() > state.noted + NOTED {
+            state.noted = self.own_now();
+            let off = shown.position - state.scene.position(now);
+            let waits = if state.scene.playing && state.scene.held { ", waiting" } else { "" };
+            log::info!("in step: at {:.1}, {off:+.2} s off{waits}", shown.position);
+        }
         let ready = (state.scene.place, ready);
         if state.ready != ready {
             state.ready = ready;
@@ -603,11 +715,13 @@ impl Party {
             if late.is_empty() || now < state.scene.since + LEAD {
                 return false;
             }
+            log::info!("waiting for {late:?} at {:.1}", state.scene.position(now));
             state.scene.hold(now);
             state.held_since = now;
             return true;
         }
         if late.is_empty() || now - state.held_since > WAITS {
+            log::info!("going on at {:.1}, {:.1} s later, without {late:?}", state.scene.at, now - state.held_since);
             for id in late {
                 if let Some(guest) = state.guests.get_mut(&id) {
                     guest.counts = false;
@@ -787,6 +901,7 @@ impl Party {
                         }
                         self.member_is(id, muted, watching);
                     }
+                    Up::Say(line) => self.pass_on(id, line),
                 }
             }
         };
@@ -870,7 +985,7 @@ impl Party {
             }
             let left = until.saturating_duration_since(Instant::now());
             let calling = async {
-                let line = endpoint.connect(host.clone(), ALPN).await?;
+                let line = endpoint.connect(host.clone(), ALPN).await.map_err(why_refused)?;
                 self.stay(&line, token, &mut was).await
             };
             let on = self.stage() == Stage::On;
@@ -1000,6 +1115,13 @@ impl Party {
                 drop(state);
                 return self.say(text);
             }
+            Down::Said { from, line } => {
+                drop(state);
+                if line.is_sane() {
+                    self.keep(from, line);
+                }
+                return;
+            }
             Down::Welcome(_) | Down::No(_) => return,
         }
         drop(state);
@@ -1018,8 +1140,22 @@ impl std::fmt::Display for Last {
 
 impl std::error::Error for Last {}
 
+fn why_refused(error: ConnectError) -> anyhow::Error {
+    let ended = match &error {
+        ConnectError::Connection { source, .. }
+        | ConnectError::Connecting { source: ConnectingError::ConnectionError { source, .. }, .. } => Some(source),
+        _ => None,
+    };
+    match ended {
+        Some(ConnectionError::ConnectionClosed(closed)) if u64::from(closed.error_code) == OTHER_VERSION => {
+            Last("Your friend has another version of Komado. Both of you need the newest one.".into()).into()
+        }
+        _ => error.into(),
+    }
+}
+
 fn why_ended(line: &Connection) -> Option<anyhow::Error> {
-    let iroh::endpoint::ConnectionError::ApplicationClosed(closed) = line.close_reason()? else { return None };
+    let ConnectionError::ApplicationClosed(closed) = line.close_reason()? else { return None };
     let code = u64::from(closed.error_code);
     let text = if code == u64::from(OVER) { "The party is over." } else { "This code is not right." };
     Some(Last(text.into()).into())

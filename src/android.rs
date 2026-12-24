@@ -3,7 +3,8 @@ use crate::core::Core;
 use crate::downloads;
 use crate::extensions::from_fastest;
 use crate::model::{Entry, Progress, Work, neighbour};
-use crate::party::{self, Act, Follower, Order, Party, Shown};
+use crate::pages::chat;
+use crate::party::{self, Act, Follower, Line, Order, Party, Shown};
 use crate::subtitles::Style;
 use crate::theme::{self, Base, Palette, VERMILION};
 use crate::ui::tint;
@@ -157,7 +158,7 @@ pub fn watch(core: Core) {
 fn keep_step(opened: usize) {
     let guest = GUEST.load(Ordering::Relaxed);
     let (mut follower, mut number, mut scene) = (Follower::default(), 0, None);
-    let mut seen = 0;
+    let (mut seen, mut told) = (0, 0);
     if let Some(party) = party::get() {
         party.news(&mut seen);
     }
@@ -172,6 +173,18 @@ fn keep_step(opened: usize) {
         for text in party.news(&mut seen) {
             tell(PLAYER, "hint", &text).ok();
         }
+        for said in party.chat(told) {
+            told = said.number;
+            let about = json!({
+                "who": if said.from == party.me() { "You" } else { party::name(said.from) },
+                "mine": said.from == party.me(),
+                "text": said.text(),
+                "sign": said.sign(),
+                "new": said.at.elapsed() < Duration::from_secs(5),
+            });
+            tell(PLAYER, "said", &about.to_string()).ok();
+        }
+        chat::read(&party);
         if !guest {
             for wish in party.wishes() {
                 let event = if wish == Act::Next { Event::Next } else { Event::Previous };
@@ -225,7 +238,7 @@ fn keep_step(opened: usize) {
         if orders.is_empty() {
             continue;
         }
-        let mut told = serde_json::Map::new();
+        let mut steps = serde_json::Map::new();
         for order in orders {
             let (name, value) = match order {
                 Order::Play => ("play", json!(true)),
@@ -233,9 +246,9 @@ fn keep_step(opened: usize) {
                 Order::Seek(to) => ("seek", json!(to)),
                 Order::Speed(speed) => ("speed", json!(speed)),
             };
-            told.insert(name.into(), value);
+            steps.insert(name.into(), value);
         }
-        tell(PLAYER, "steer", &serde_json::Value::Object(told).to_string()).ok();
+        tell(PLAYER, "steer", &serde_json::Value::Object(steps).to_string()).ok();
     }
 }
 
@@ -663,6 +676,13 @@ pub extern "system" fn Java_io_github_spreadsheets600_komado_PlayerActivity_even
         "mic" => {
             if let Some(party) = party::get() {
                 party.mute(!party.is_muted());
+            }
+            return;
+        }
+        "say" | "sign" => {
+            if let Some(party) = party::get() {
+                let sign = name.to_string() == "sign";
+                party.write(if sign { Line::Sign(position as u8) } else { Line::Text(text.to_string()) });
             }
             return;
         }

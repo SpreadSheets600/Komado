@@ -2,7 +2,17 @@
 <resources>
     <string name="app_name">Komado</string>
     <string name="back">Back</string>
+    <string name="chat">Write to the others</string>
+    <string name="chat_close">Close the chat</string>
+    <string name="chat_empty">What you write here is gone when the party ends. Nobody keeps it.</string>
+    <string name="chat_hint">Write to everybody</string>
+    <string name="chat_send">Send</string>
+    <string name="clap">Clap</string>
+    <string name="cry">Cry</string>
     <string name="downloads">Downloads</string>
+    <string name="flame">This is fire</string>
+    <string name="heart">Send a heart</string>
+    <string name="laugh">Laugh</string>
     <string name="leave">Leave</string>
     <string name="library">Library</string>
     <string name="lock">Lock the controls</string>
@@ -18,6 +28,7 @@
     <string name="sentence_after">The next sentence</string>
     <string name="sentence_before">The sentence before</string>
     <string name="settings">Quality, subtitles and speed</string>
+    <string name="shock">Be shocked</string>
     <string name="size">Size of the picture</string>
     <string name="sooner">Back 10 seconds</string>
     <string name="later">Forward 10 seconds</string>

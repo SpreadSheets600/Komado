@@ -12,6 +12,7 @@ git push
 gh run watch --exit-status        # or: gh run view --log-failed
 gh run download -n screenshots    # what the UI looks like
 gh workflow run ci.yml --ref <branch> -f quick=true    # only format, lint and test: a minute
+gh workflow run ci.yml --ref <branch> -f files=true    # only the four files of a release, untested
 ```
 
 Only `rustfmt` runs locally (`rustfmt --check src/main.rs src/lib.rs`): it formats, it does not build.
@@ -40,7 +41,8 @@ those images after any UI change.
 | `src/extensions.rs` | Extension repositories, installing, title matching |
 | `src/trial.rs` | Trying a source out, from the search to a page or a video, also without installing it |
 | `src/store.rs` | SQLite: library, progress, settings |
-| `src/voice.rs` | The voice novels are read with: its files, and a chapter in sentences |
+| `src/voice.rs` | The voices novels are read with: two models and their files, who reads, and a chapter in sentences |
+| `src/pages/chat.rs` | What people in a party write to each other. It is kept in memory, and gone with the party |
 | `src/aloud.rs` | Reading a novel aloud, from chapter to chapter, whichever page is open |
 | `src/party/` | Watching together: `mod.rs` who is there and what they are told, `pace.rs` how players stay in step, `share.rs` the video from the host to the guests, `talk.rs` the voices |
 | `src/updates.rs` | Looking for new episodes and chapters |
