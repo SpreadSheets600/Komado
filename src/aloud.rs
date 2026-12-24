@@ -6,7 +6,7 @@ use crate::pages::novel::fetch_text;
 use crate::voice::{Manner, Part, Voice, parts};
 use anyhow::{Context as _, Result, bail};
 use cpal::{
-    FromSample, Sample, SampleFormat, SizedSample, StreamConfig,
+    FromSample, SampleFormat, SizedSample, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 use futures::executor::block_on;
@@ -202,7 +202,7 @@ fn spoken_in(core: &Core, work: &Work) -> String {
     let link = work.link.as_ref();
     let lang = link.and_then(|link| {
         let extension = core.store.extension(&link.pkg).ok()?;
-        extension.package.sources.iter().find(|source| source.id == link.source).map(|source| source.lang.clone())
+        extension.sources.iter().find(|source| source.id == link.source).map(|source| source.lang.clone())
     });
     lang.filter(|lang| !["", "all", "multi", "other"].contains(&lang.as_str())).unwrap_or_else(|| core.language())
 }
