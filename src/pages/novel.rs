@@ -119,10 +119,6 @@ impl Novel {
         novel
     }
 
-    pub fn is_heard(&self) -> bool {
-        self.aloud.is_some()
-    }
-
     pub fn heard(&mut self, cx: &mut Context<Self>) {
         let here = |now: &Now| now.work.key == self.work.key;
         let before = std::mem::replace(&mut self.aloud, aloud::now().filter(here));

@@ -253,7 +253,11 @@ fn shorter(text: &str, mut range: Range<usize>) -> Vec<Range<usize>> {
         let piece = &text[range.clone()];
         let limit = piece.char_indices().nth(LONGEST).map_or(piece.len(), |(at, _)| at);
         let after = |marks: &[char]| {
-            piece[..limit].char_indices().filter(|(_, c)| marks.contains(c)).map(|(at, c)| at + c.len_utf8()).last()
+            piece[..limit]
+                .char_indices()
+                .filter(|(_, c)| marks.contains(c))
+                .map(|(at, c)| at + c.len_utf8())
+                .next_back()
         };
         let cut = after(&[',', ';', ':', '—', '、', '，', '；']).filter(|at| *at > limit / 4);
         let cut = cut.or_else(|| after(&[' '])).unwrap_or(limit);
@@ -292,7 +296,7 @@ mod tests {
         assert_eq!(parts[1].text, "Mr. Smith came in.");
         assert!(parts.iter().all(|part| part.block != 2 && part.block != 3 && part.text.chars().count() <= LONGEST));
         let of = |ix: usize| parts.iter().filter(move |part| part.block == ix);
-        assert_eq!(of(1).last().unwrap().pause, 1.1);
+        assert_eq!(of(1).next_back().unwrap().pause, 1.1);
         assert_eq!(of(5).map(|part| part.range.len()).sum::<usize>(), long.len());
         for part in &parts {
             let text: String = blocks[part.block].runs.iter().map(|run| run.text.as_str()).collect();
