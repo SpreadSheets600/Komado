@@ -76,6 +76,16 @@ tap 80 380
 shoot entries 8
 tap 275 671
 shoot script 8
+launch
+tap 382 84
+shoot settings 4
+tap 157 288
+shoot sync 3
+tap 120 739
+shoot sign-in 15 CheckActivity
+back=http://127.0.0.1:52817/
+adb shell "am start -n $app/.CheckActivity --es url '$back#access_token=nobody&expires_in=60' --es until '$back'"
+shoot signed-in 6
 
 launch
 adb shell input keyevent BACK

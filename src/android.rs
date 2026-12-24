@@ -307,6 +307,10 @@ pub fn pass(check: &crate::host::Check) -> Result<()> {
     tell(PHONE, "check", &json!({ "url": check.url, "agent": check.agent }).to_string())
 }
 
+pub fn sign_in(url: &str) -> Result<()> {
+    tell(PHONE, "check", &json!({ "url": url, "until": crate::trackers::RETURN }).to_string())
+}
+
 pub fn save_file(path: &std::path::Path, name: &str) -> Result<()> {
     tell(PHONE, "keep", &json!({ "path": path, "name": name }).to_string())
 }

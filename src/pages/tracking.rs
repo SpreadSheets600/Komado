@@ -247,7 +247,9 @@ pub fn connect(service: Service, window: &Window, cx: &mut App) {
     }
     let Some(client) = service.built_in() else { return connect::open(service, window, cx) };
     let account = connect::visit(service, client.into(), String::new(), cx);
-    say("Agree in your browser, then come back here.", cx);
+    if !cfg!(target_os = "android") {
+        say("Agree in your browser, then come back here.", cx);
+    }
     cx.spawn(async move |cx| {
         let found = account.await;
         cx.update(|cx| {
