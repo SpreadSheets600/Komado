@@ -78,12 +78,11 @@ impl Service {
     }
 
     pub fn built_in(self) -> Option<&'static str> {
-        let id = match self {
-            Self::AniList => option_env!("KOMADO_ANILIST_ID"),
-            Self::MyAnimeList => option_env!("KOMADO_MAL_ID"),
+        match self {
+            Self::AniList => Some("61220"),
+            Self::MyAnimeList => option_env!("KOMADO_MAL_ID").filter(|id| !id.is_empty()),
             _ => None,
-        };
-        id.filter(|id| !id.is_empty())
+        }
     }
 
     pub fn has(self, kind: Kind) -> bool {

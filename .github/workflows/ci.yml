@@ -20,7 +20,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  KOMADO_ANILIST_ID: ${{ vars.KOMADO_ANILIST_ID }}
   LINUX_PACKAGES: >-
     clang libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev
     libzstd-dev libvulkan1

@@ -76,6 +76,18 @@ tap 80 380
 shoot entries 8
 tap 275 671
 shoot script 8
+launch
+tap 382 84
+shoot settings 4
+tap 157 288
+shoot sync 3
+tap 120 713
+shoot sign-in 15 CheckActivity
+back=http://127.0.0.1:52817/
+adb shell "am start -n $app/.CheckActivity --es url '$back#access_token=nobody&expires_in=60' --es until '$back'"
+sleep 3
+adb shell am start -n "$app/dev.gpui.mobile.GpuiActivity"
+shoot signed-in 2
 
 launch
 adb shell input keyevent BACK

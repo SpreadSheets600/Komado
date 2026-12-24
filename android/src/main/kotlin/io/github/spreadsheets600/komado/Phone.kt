@@ -43,7 +43,7 @@ object Phone {
                 }
                 "check" -> JSONObject(message).let {
                     val check = Intent(context, CheckActivity::class.java)
-                    check.putExtra("url", it.getString("url")).putExtra("agent", it.getString("agent"))
+                    for (key in it.keys()) check.putExtra(key, it.getString(key))
                     context.startActivity(check)
                 }
                 "downloading" -> DownloadService.tell(context, message)

@@ -39,6 +39,9 @@ pub fn visit(service: Service, client: String, secret: String, cx: &App) -> Task
     let core = Core::get(cx);
     cx.spawn(async move |cx| {
         let visit = blocking::unblock(move || trackers::visit(service, &client, &secret)).await?;
+        #[cfg(target_os = "android")]
+        crate::android::sign_in(&visit.url)?;
+        #[cfg(not(target_os = "android"))]
         cx.update(|cx| cx.open_url(&visit.url));
         blocking::unblock(move || trackers::finish(&core, visit)).await
     })
@@ -103,7 +106,7 @@ impl Connect {
             return self.fail(error.to_string(), cx);
         }
         let account = visit(self.service, id, secret, cx);
-        self.follow("Agree in your browser. This goes on by itself.", window, cx, account);
+        self.follow("Agree on the site. This goes on by itself.", window, cx, account);
     }
 
     fn take_token(&mut self, window: &Window, cx: &mut Context<Self>) {

@@ -937,6 +937,35 @@ impl Settings {
             .child(label)
             .on_click(cx.listener(move |page, _, window, cx| page.show(part, window, cx)))
     }
+
+    fn tile(
+        &self,
+        (part, label, name, _): (Part, &'static str, &'static str, &str),
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let colors = palette(cx);
+        let on = part == self.part && self.wanted.read(cx).text().is_empty();
+        let ground = if on { colors.accent } else { colors.raised };
+        let over = if on { transparent_black() } else { colors.text.opacity(0.08) };
+        let ink = if on { colors.on_accent } else { colors.text };
+        stepped(pressable(div().id(label), label, cx), ground, over)
+            .aria_selected(on)
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(4.))
+            .min_w_0()
+            .h(px(64.))
+            .text_size(px(13.))
+            .line_height(px(17.))
+            .whitespace_nowrap()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(ink)
+            .child(icon(name, 24., if on { ink } else { colors.muted }))
+            .child(label)
+            .on_click(cx.listener(move |page, _, window, cx| page.show(part, window, cx)))
+    }
 }
 
 impl Render for Settings {
@@ -946,14 +975,9 @@ impl Render for Settings {
         let shown = self.shown(compact(window), window, cx);
         let search = field("search", &self.wanted, cx);
         if narrow {
-            let parts = PARTS.map(|(part, label, name, _)| {
-                let on = part == self.part && self.wanted.read(cx).text().is_empty();
-                let color = if on { palette(cx).on_accent } else { palette(cx).muted };
-                chip(label, label, on, cx)
-                    .flex_row_reverse()
-                    .child(icon(name, 24., color))
-                    .on_click(cx.listener(move |page, _, window, cx| page.show(part, window, cx)))
-            });
+            let across = if page_width(window) < px(640.) { 4 } else { 8 };
+            let parts = PARTS.map(|part| self.tile(part, cx));
+            let parts = div().grid().grid_cols(across).gap(px(8.)).pl(left).pr(right).py(px(16.)).children(parts);
             return div()
                 .id("settings")
                 .size_full()
@@ -963,17 +987,7 @@ impl Render for Settings {
                 .pb(safe_bottom(window))
                 .child(page_title("Settings", None::<&str>, None, window, cx).px(left))
                 .child(div().pl(left).pr(right).pt(px(12.)).child(search))
-                .child(
-                    div()
-                        .id("parts")
-                        .flex()
-                        .gap(px(8.))
-                        .py(px(16.))
-                        .map(sideways)
-                        .child(div().flex_none().w(left - px(8.)))
-                        .children(parts)
-                        .child(div().flex_none().w(right - px(8.))),
-                )
+                .child(parts)
                 .child(div().pl(left).pr(right).pt(px(8.)).child(shown));
         }
         let top = safe_top(window) + px(32.);
