@@ -1,4 +1,5 @@
 mod ahead;
+mod aloud;
 #[cfg(target_os = "android")]
 mod android;
 mod anilist;
@@ -35,6 +36,7 @@ mod trial;
 mod ui;
 mod updates;
 mod video;
+mod voice;
 mod waves;
 
 use crate::core::Core;

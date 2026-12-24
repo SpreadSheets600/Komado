@@ -24,6 +24,7 @@ Open something, and buttons, bars and the waves behind them take their colour fr
 
 - **Watch** with subtitles in any font and colour you like. Openings are skipped.
 - **Read** manga by the page, in pairs or as one long strip, and novels on the paper and in the letters you like.
+- **Listen** to novels. A voice on your own device reads them, with the screen off too, from chapter to chapter.
 - **Keep** a library that knows where you were. It stays alike with your **AniList**, in both directions, and
   tells five other sites too.
 - **Know when** the next episode airs. New ones are looked for, and downloaded if you want.
@@ -61,7 +62,8 @@ GitHub does: push a branch, and [`ci.yml`](.github/workflows/ci.yml) builds and 
 
 GPL-3.0-or-later. The extension host comes from [SCANCORE](https://github.com/medium-gh/scancore), titles and
 artwork from AniList, most icons from pixelarticons (MIT). Fonts: Jersey 20, Bricolage Grotesque, Comic Neue,
-PT Serif, Courier Prime and Literata (OFL). The cat is [ours](assets/mascot/draw.py).
+PT Serif, Courier Prime and Literata (OFL). Novels are read by [Supertonic 3](https://huggingface.co/Supertone/supertonic-3)
+(OpenRAIL-M) through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0). The cat is [ours](assets/mascot/draw.py).
 
 In the pictures: [Pepper & Carrot](https://www.peppercarrot.com) by David Revoy (CC BY 4.0),
 [Sintel](https://durian.blender.org) © Blender Foundation (CC BY 3.0), and *Alice's Adventures in Wonderland*.

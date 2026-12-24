@@ -40,6 +40,8 @@ those images after any UI change.
 | `src/extensions.rs` | Extension repositories, installing, title matching |
 | `src/trial.rs` | Trying a source out, from the search to a page or a video, also without installing it |
 | `src/store.rs` | SQLite: library, progress, settings |
+| `src/voice.rs` | The voice novels are read with: its files, and a chapter in sentences |
+| `src/aloud.rs` | Reading a novel aloud, from chapter to chapter, whichever page is open |
 | `src/updates.rs` | Looking for new episodes and chapters |
 | `src/downloads.rs` | Episodes and chapters kept on the device |
 | `src/trackers.rs` | Lists on AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi |

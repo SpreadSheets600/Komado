@@ -35,7 +35,7 @@ db.execute("PRAGMA journal_mode = DELETE")
 PY
 owner=$(adb shell stat -c %U "/data/user/0/$app" | tr -d '\r')
 adb shell mkdir -p "$files"
-adb push "$data/komado.db" "$data/extensions" "$files/"
+adb push "$data/komado.db" "$data/extensions" "$data/voice" "$files/"
 adb shell chown -R "$owner:$owner" "$files"
 
 density=$(adb shell wm density | grep -oE '[0-9]+' | tail -1)
@@ -69,6 +69,18 @@ tap 360 775
 shoot reader 15
 tap 206 450
 shoot reader-controls 1
+tap 284 853
+shoot listening 25
+adb shell input keyevent HOME
+sleep 8
+adb shell cmd statusbar expand-notifications
+sleep 2
+adb exec-out screencap -p >"$out/listening-outside.png"
+if ! adb shell dumpsys activity services "$app/.ReadingService" | grep -q "isForeground=true"; then
+    echo "::error::Reading aloud does not go on outside the app"
+    failed=1
+fi
+adb shell cmd statusbar collapse
 launch
 tap 286 850
 shoot library 5

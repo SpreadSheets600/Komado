@@ -9,7 +9,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc, LazyLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -23,6 +23,8 @@ const COLUMN: Pixels = px(1020.);
 pub const SIDEBAR: Pixels = px(228.);
 pub static FOLDED: AtomicBool = AtomicBool::new(false);
 pub const TITLEBAR: Pixels = px(36.);
+pub const STRIP: Pixels = px(58.);
+pub static STRIPS: AtomicUsize = AtomicUsize::new(0);
 pub const SLANT: f32 = 0.2;
 pub const SNAPPY: SpringConfig = SpringConfig::new(420., 36., 1.);
 
@@ -68,7 +70,8 @@ pub fn safe_top(window: &Window) -> Pixels {
 }
 
 pub fn safe_bottom(window: &Window) -> Pixels {
-    window.insets().effective().bottom + if compact(window) { px(100.) } else { px(48.) }
+    let strips = (STRIP + px(8.)) * STRIPS.load(Ordering::Relaxed) as f32;
+    window.insets().effective().bottom + strips + if compact(window) { px(100.) } else { px(48.) }
 }
 
 pub fn icon(name: &'static str, size: f32, color: Hsla) -> Svg {

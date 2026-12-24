@@ -10,6 +10,9 @@
     <string name="picture_in_picture">Picture in picture</string>
     <string name="play">Play or pause</string>
     <string name="previous">Previous episode</string>
+    <string name="reading">Reading aloud</string>
+    <string name="sentence_after">The next sentence</string>
+    <string name="sentence_before">The sentence before</string>
     <string name="settings">Quality, subtitles and speed</string>
     <string name="size">Size of the picture</string>
     <string name="sooner">Back 10 seconds</string>
