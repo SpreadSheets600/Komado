@@ -9,7 +9,7 @@ use sonora::{
     config::{AdaptiveDigital, EchoCanceller, GainController2, MaxProcessingRate, NoiseSuppression, Pipeline},
 };
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, VecDeque, hash_map::Entry},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
@@ -119,15 +119,14 @@ impl Mixer {
     pub fn hear(&self, from: u8, packet: &[u8]) {
         let Some((number, sound)) = packet.split_first_chunk() else { return };
         let mut voices = self.0.lock().unwrap();
-        if !voices.contains_key(&from) {
-            match Voice::new() {
-                Ok(voice) => drop(voices.insert(from, voice)),
+        let voice = match voices.entry(from) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => match Voice::new() {
+                Ok(voice) => new.insert(voice),
                 Err(error) => return log::warn!("a voice cannot be played: {error}"),
-            }
-        }
-        if let Some(voice) = voices.get_mut(&from) {
-            voice.hear(u32::from_be_bytes(*number), sound);
-        }
+            },
+        };
+        voice.hear(u32::from_be_bytes(*number), sound);
     }
 
     pub fn speaks(&self, id: u8) -> bool {
@@ -188,6 +187,7 @@ struct Mic {
 
 enum Wake {
     Broken,
+    #[cfg(target_os = "android")]
     Again,
     Stop,
 }
@@ -219,6 +219,7 @@ impl Sound {
                 drop((speaker, microphone));
                 match woke {
                     Ok(Wake::Broken) => std::thread::sleep(PAUSE),
+                    #[cfg(target_os = "android")]
                     Ok(Wake::Again) => {}
                     Ok(Wake::Stop) | Err(_) => return,
                 }
@@ -232,6 +233,7 @@ impl Sound {
         Ok(Self { mic, wake })
     }
 
+    #[cfg(target_os = "android")]
     pub fn again(&self) {
         self.wake.send(Wake::Again).ok();
     }

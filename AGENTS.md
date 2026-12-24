@@ -42,6 +42,7 @@ those images after any UI change.
 | `src/store.rs` | SQLite: library, progress, settings |
 | `src/voice.rs` | The voice novels are read with: its files, and a chapter in sentences |
 | `src/aloud.rs` | Reading a novel aloud, from chapter to chapter, whichever page is open |
+| `src/party/` | Watching together: `mod.rs` who is there and what they are told, `pace.rs` how players stay in step, `share.rs` the video from the host to the guests, `talk.rs` the voices |
 | `src/updates.rs` | Looking for new episodes and chapters |
 | `src/downloads.rs` | Episodes and chapters kept on the device |
 | `src/trackers.rs` | Lists on AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi |
@@ -94,7 +95,7 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
 - `KOMADO_OPEN=welcome|home|surprise|manga|novels|anime|library|calendar|activity|downloads|browse|extensions|settings|opening|title:<anilist id>|resume:<work key>` opens a
   screen directly (`settings:watching` a part of the settings, `settings:subtitles` and `settings:connect` a dialog) and
   `KOMADO_SIZE=390x844` sets the window size. `KOMADO_FRAME=own` draws the title bar Windows has, where the
-  system would. CI uses all three for screenshots.
+  system would. `KOMADO_PARTY=start:<code>|join:<code>|open` opens a party. CI uses all four.
 - `tests/site/anilist.py <port>` stands in for AniList, and `KOMADO_ANILIST=http://127.0.0.1:<port>` makes Komado
   ask it. Two-way sync is tested against it, never against someone's account.
 - No comments and no docstrings, in any language: names and structure say what code does, and commits why. The

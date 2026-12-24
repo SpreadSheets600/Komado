@@ -90,7 +90,7 @@ enum Down {
     No(String),
     Pong { asked: f64, now: f64 },
     Scene { scene: Scene, heard: u32 },
-    Show(Option<Show>),
+    Show(Option<Box<Show>>),
     Members(Vec<Member>),
     Told(String),
 }
@@ -115,7 +115,7 @@ struct State {
     me: u8,
     members: Vec<Member>,
     scene: Scene,
-    show: Option<Show>,
+    show: Option<Box<Show>>,
     shows: u64,
     between: bool,
     clock: Clock,
@@ -392,7 +392,7 @@ impl Party {
     }
 
     pub fn show(&self) -> Option<Show> {
-        let mut show = self.state.lock().unwrap().show.clone()?;
+        let mut show = *self.state.lock().unwrap().show.clone()?;
         if !self.hosts {
             show.video = share::at_home(&show.video, &self.home.lock().unwrap());
         }
@@ -494,7 +494,7 @@ impl Party {
         state.between = false;
         let number = state.shows;
         let [previous, next] = beside;
-        state.show = Some(Show { number, title: title.into(), label: label.into(), previous, next, video });
+        state.show = Some(Box::new(Show { number, title: title.into(), label: label.into(), previous, next, video }));
         let speed = if state.scene.speed > 0. { state.scene.speed } else { 1. };
         state.scene = Scene { speed, ..Scene::open(state.scene.place + 1, at) };
         state.held_since = self.own_now();
@@ -659,6 +659,7 @@ impl Party {
         }
     }
 
+    #[cfg(target_os = "android")]
     pub fn may_hear_me(&self) {
         if let Some(sound) = self.sound.lock().unwrap().as_ref() {
             sound.again();
