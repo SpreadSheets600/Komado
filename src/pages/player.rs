@@ -290,6 +290,7 @@ impl Player {
                 Order::Pause => self.set("pause", "yes"),
                 Order::Speed(speed) => self.set("speed", &speed.to_string()),
                 Order::Seek(to) => {
+                    self.set("hr-seek-demuxer-offset", &self.follower.early().to_string());
                     if let Some(mpv) = &self.mpv {
                         mpv.command(&["seek", &format!("{to:.3}"), "absolute+exact"]);
                     }

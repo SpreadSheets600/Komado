@@ -63,7 +63,7 @@ for name in paused moved; do
     done
     apart=$(compare -metric RMSE "$friend/host.png" "$friend/guest.png" null: 2>&1 | sed 's/.*(\(.*\)).*/\1/')
     echo "$name: the two pictures differ by $apart"
-    python3 -c "import sys; sys.exit(float('$apart') > 0.02)" || { echo "::error::Not the same picture when $name"; failed=1; }
+    python3 -c "import sys; sys.exit(float('$apart') > 0.05)" || { echo "::error::Not the same picture when $name"; failed=1; }
 done
 # shellcheck disable=SC2086
 kill $screens

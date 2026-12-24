@@ -115,5 +115,7 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
   everything once before it drops pictures.
 - Clear squares of the waves keep the colour of the first shade: the graphics card mixes neighbours, and black
   would show as an outline.
+- mpv with an older FFmpeg lands past the moment it seeks to in HLS, on the next keyframe. `Follower::early`
+  makes it start from further back.
 - Android's Back arrives as Escape.
 - The app's version is in `Cargo.toml` and in `Cargo.lock`, and builds are `--locked`.
