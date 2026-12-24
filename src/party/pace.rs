@@ -12,6 +12,7 @@ const SEEKING: f64 = 2.5;
 const NUDGE_EVERY: f64 = 0.25;
 const TO_START: f64 = 0.25;
 const EARLY: [f64; 2] = [11., 30.];
+const BEGINNING: f64 = 0.5;
 const SAMPLES: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -129,8 +130,8 @@ impl Follower {
         self.speed.unwrap_or(1.)
     }
 
-    pub fn early(&self) -> f64 {
-        self.early
+    pub fn early(&self, to: f64) -> f64 {
+        self.early.min((to - BEGINNING).max(0.))
     }
 
     pub fn steer(&mut self, scene: &Scene, shown: &Shown, now: f64) -> (Vec<Order>, bool) {
@@ -271,16 +272,20 @@ pub mod tests {
         }
 
         fn lands(&self, to: f64, early: f64) -> f64 {
-            if self.apart > 0. { to.max(((to - early) / self.apart).ceil() * self.apart) } else { to }
+            assert!(to >= early);
+            if self.apart == 0. || to - early < self.apart {
+                return to;
+            }
+            to.max(((to - early) / self.apart).ceil() * self.apart)
         }
 
-        pub fn obey(&mut self, orders: Vec<Order>, early: f64, now: f64) {
+        pub fn obey(&mut self, orders: Vec<Order>, follower: &Follower, now: f64) {
             for order in orders {
                 match order {
                     Order::Play => self.paused = false,
                     Order::Pause => self.paused = true,
                     Order::Speed(speed) => self.speed = speed,
-                    Order::Seek(to) => self.landing = Some((now + self.slowness, self.lands(to, early))),
+                    Order::Seek(to) => self.landing = Some((now + self.slowness, self.lands(to, follower.early(to)))),
                 }
             }
         }
@@ -295,7 +300,7 @@ pub mod tests {
         let (mut now, mut furthest) = (0., 0_f64);
         while now < 60. {
             let (orders, _) = follower.steer(&scene, &screen.shown(), now);
-            screen.obey(orders, follower.early(), now);
+            screen.obey(orders, &follower, now);
             now += 0.02;
             screen.pass(0.02, now);
             if now > 12. {
@@ -307,7 +312,7 @@ pub mod tests {
         scene.act(Act::Pause(screen.position - 0.5), now);
         for _ in 0..60 {
             let (orders, _) = follower.steer(&scene, &screen.shown(), now);
-            screen.obey(orders, follower.early(), now);
+            screen.obey(orders, &follower, now);
             now += 0.02;
             screen.pass(0.02, now);
         }
@@ -324,7 +329,7 @@ pub mod tests {
             let until = now + seconds;
             while now < until {
                 let (orders, _) = follower.steer(scene, &screen.shown(), now);
-                screen.obey(orders, follower.early(), now);
+                screen.obey(orders, &follower, now);
                 now += 0.02;
                 screen.pass(0.02, now);
             }
@@ -335,6 +340,9 @@ pub mod tests {
         scene.act(Act::Seek(30.), now);
         let now = watch(&scene, &mut screen, 1.);
         assert_eq!(screen.position, 30.);
+        scene.act(Act::Seek(2.), now);
+        let now = watch(&scene, &mut screen, 1.);
+        assert_eq!(screen.position, 2.);
         scene.go_on(now);
         let now = watch(&scene, &mut screen, 10.);
         assert!((scene.position(now) - screen.position).abs() < 0.1);

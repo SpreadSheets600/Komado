@@ -290,7 +290,7 @@ impl Player {
                 Order::Pause => self.set("pause", "yes"),
                 Order::Speed(speed) => self.set("speed", &speed.to_string()),
                 Order::Seek(to) => {
-                    self.set("hr-seek-demuxer-offset", &self.follower.early().to_string());
+                    self.set("hr-seek-demuxer-offset", &self.follower.early(to).to_string());
                     if let Some(mpv) = &self.mpv {
                         mpv.command(&["seek", &format!("{to:.3}"), "absolute+exact"]);
                     }
@@ -445,6 +445,7 @@ impl Player {
                 mpv.command(&["change-list", "http-header-fields", "append", &format!("{name}: {value}")]);
             }
         }
+        mpv.set("hr-seek-demuxer-offset", "0");
         mpv.set("start", &format!("{:.1}", self.start));
         mpv.set("volume", &format!("{:.0}", self.volume * 100.));
         mpv.set("speed", &self.speed.to_string());

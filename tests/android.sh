@@ -150,7 +150,8 @@ shoot together 5
 tap 100 729
 shoot party-started 12
 tap 325 607
-shoot party-given 6 ChooserActivity
+sleep 6
+adb exec-out screencap -p >"$out/party-given.png"
 adb shell uiautomator dump /sdcard/given.xml
 code=$(adb shell cat /sdcard/given.xml | grep -oE 'party/[0-9A-Z-]+' | head -1 | cut -d/ -f2 || true)
 if [ -z "$code" ]; then
@@ -164,7 +165,7 @@ else
     shoot party-hosted 25
     adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 400)" 1500
     sleep 2
-    tap 100 575
+    tap 343 575
     sleep 40
     both party-hosts
     xdotool mousemove 400 250 key space

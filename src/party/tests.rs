@@ -34,7 +34,7 @@ impl Seat {
         let now = self.party.own_now() - self.from;
         self.screen.pass(seconds, now);
         let orders = self.party.steer(&mut self.follower, &self.screen.shown());
-        self.screen.obey(orders, self.follower.early(), now);
+        self.screen.obey(orders, &self.follower, now);
     }
 }
 
