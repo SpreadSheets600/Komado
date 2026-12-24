@@ -3,9 +3,13 @@ set -euo pipefail
 apk=$1
 data=$2
 out=$3
+desktop=$4
 app=io.github.spreadsheets600.komado
 files=/data/user/0/$app/files
-mkdir -p "$out"
+friend=$(mktemp -d)
+mkdir -p "$out" "$friend/data"
+cp -r "$data" "$friend/data/komado"
+anime=$(cat "$KOMADO_TEST_EXTENSIONS/Anime.key")
 
 adb root
 adb wait-for-device
@@ -56,6 +60,19 @@ launch() {
     sleep 20
 }
 
+beside() {
+    KOMADO_PARTY=$1 KOMADO_OPEN=$2 KOMADO_SIZE=900x600 WAYLAND_DISPLAY='' RUST_LOG=warn,komado=debug \
+        XDG_DATA_HOME=$friend/data XDG_CACHE_HOME=$friend/cache "$desktop" >>"$out/party-desktop.log" 2>&1 &
+    komado=$!
+}
+alone() {
+    kill $komado || { echo "::error::Komado closed on its own on the desktop"; failed=1; }
+}
+both() {
+    import -window root "$out/$1-desktop.png"
+    shoot "$1" 0 PlayerActivity
+}
+
 sleep 45
 adb logcat -c
 launch
@@ -100,6 +117,63 @@ adb shell "am start -n $app/.CheckActivity --es url '$back#access_token=nobody&e
 sleep 3
 adb shell am start -n "$app/dev.gpui.mobile.GpuiActivity"
 shoot signed-in 2
+
+adb shell pm grant "$app" android.permission.RECORD_AUDIO
+adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
+export DISPLAY=:83
+Xvfb :83 -screen 0 900x600x24 -nolisten tcp >/dev/null 2>&1 &
+screen=$!
+code=$(python3 -c 'import secrets; print("".join(secrets.choice("0123456789ABCDEFGHJKMNPQRSTVWXYZ") for _ in range(8)))')
+beside "start:$code" "resume:$anime"
+sleep 30
+xdotool mousemove 400 250 key space
+launch
+adb shell am start -W -a android.intent.action.VIEW -d "komado://party/$code"
+shoot party-asked 8
+tap 350 843
+sleep 30
+both party-joined
+xdotool key space
+sleep 12
+both party-plays
+tap 200 200
+sleep 1
+adb shell input keyevent MEDIA_PAUSE
+sleep 4
+both party-stopped
+alone
+shoot party-lost 6 PlayerActivity
+
+launch
+tap 214 84
+shoot together 5
+tap 100 729
+shoot party-started 12
+tap 325 607
+sleep 6
+adb exec-out screencap -p >"$out/party-given.png"
+adb shell uiautomator dump /sdcard/given.xml
+code=$(adb shell cat /sdcard/given.xml | grep -oE 'party/[0-9A-Z-]+' | head -1 | cut -d/ -f2 || true)
+if [ -z "$code" ]; then
+    echo "::error::The phone gives no code to its friends"
+    failed=1
+else
+    adb shell input keyevent BACK
+    sleep 2
+    adb shell input keyevent BACK
+    beside "join:$code" anime
+    shoot party-hosted 25
+    adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 400)" 1500
+    sleep 2
+    tap 343 575
+    sleep 40
+    both party-hosts
+    xdotool mousemove 400 250 key space
+    sleep 4
+    both party-hosts-stopped
+    alone
+fi
+kill $screen
 
 launch
 adb shell input keyevent BACK

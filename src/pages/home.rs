@@ -5,7 +5,7 @@ use crate::art::{ArtKey, Fit, fetch, preload};
 use crate::core::Core;
 use crate::mascot::Pose;
 use crate::model::{Kind, Progress, Work};
-use crate::pages::{library::work_menu, surprise};
+use crate::pages::{library::work_menu, surprise, together};
 use crate::pixel;
 use crate::store::now;
 use crate::theme::{DISPLAY, palette, palette_of};
@@ -269,6 +269,11 @@ impl Home {
                         icon_button("surprise", "dice", "Surprise me", cx)
                             .w(px(42.))
                             .on_click(|_, window, cx| surprise::open(window, cx)),
+                    )
+                    .child(
+                        icon_button("party", "users", "Watch together", cx)
+                            .w(px(42.))
+                            .on_click(|_, window, cx| together::open(None, window, cx)),
                     )
                     .children(places.into_iter().map(|(label, name, tab)| {
                         icon_button(label, name, label, cx)

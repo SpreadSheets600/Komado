@@ -1,0 +1,181 @@
+use super::{pace::tests::Screen, *};
+use std::{
+    io::{Read, Write},
+    net::{Ipv4Addr, TcpStream},
+};
+
+fn core(name: &str) -> (std::path::PathBuf, Core) {
+    let folder = std::env::temp_dir().join(format!("komado-party-{name}-{}", std::process::id()));
+    std::fs::remove_dir_all(&folder).ok();
+    std::fs::create_dir_all(&folder).unwrap();
+    let core = Core::open(folder.join("data"), folder.join("cache")).unwrap();
+    (folder, core)
+}
+
+fn skewed(mut party: Arc<Party>, skew: f64) -> Arc<Party> {
+    Arc::get_mut(&mut party).unwrap().skew = skew;
+    party
+}
+
+struct Seat {
+    party: Arc<Party>,
+    follower: Follower,
+    screen: Screen,
+    from: f64,
+}
+
+impl Seat {
+    fn new(party: &Arc<Party>, rate: f64, slowness: f64) -> Self {
+        let from = party.own_now();
+        Self { party: party.clone(), follower: Follower::default(), screen: Screen::new(rate, slowness), from }
+    }
+
+    fn step(&mut self, seconds: f64) {
+        let now = self.party.own_now() - self.from;
+        self.screen.pass(seconds, now);
+        let orders = self.party.steer(&mut self.follower, &self.screen.shown());
+        self.screen.obey(orders, &self.follower, now);
+    }
+}
+
+fn play(seats: &mut [Seat], seconds: f64, mut look: impl FnMut(f64, f64)) {
+    let start = Instant::now();
+    let mut before = start;
+    while start.elapsed().as_secs_f64() < seconds {
+        std::thread::sleep(Duration::from_millis(10));
+        let passed = before.elapsed().as_secs_f64();
+        before = Instant::now();
+        for seat in seats.iter_mut() {
+            seat.step(passed);
+        }
+        let places = || seats.iter().map(|seat| seat.screen.position);
+        let apart = places().fold(f64::MIN, f64::max) - places().fold(f64::MAX, f64::min);
+        look(start.elapsed().as_secs_f64(), apart);
+    }
+}
+
+fn wait_for(what: &str, mut there: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !there() {
+        assert!(start.elapsed() < Duration::from_secs(20), "{what} did not happen");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn get(url: &str, range: Option<&str>) -> (String, Vec<u8>) {
+    let url = url::Url::parse(url).unwrap();
+    let mut line = TcpStream::connect((url.host_str().unwrap(), url.port().unwrap())).unwrap();
+    let range = range.map(|range| format!("Range: {range}\r\n")).unwrap_or_default();
+    line.write_all(format!("GET {} HTTP/1.1\r\nHost: x\r\n{range}\r\n", url.path()).as_bytes()).unwrap();
+    let mut all = Vec::new();
+    line.read_to_end(&mut all).unwrap();
+    let end = all.windows(4).position(|four| four == b"\r\n\r\n").unwrap();
+    (String::from_utf8(all[..end].to_vec()).unwrap(), all[end + 4..].to_vec())
+}
+
+#[test]
+fn codes_are_read_as_people_write_them() {
+    let code = new_code().unwrap();
+    assert_eq!(read_code(&code), Some(code.clone()));
+    assert_eq!(read_code(&invitation(&code)), Some(code.clone()));
+    assert_eq!(read_code(" 7kq2 m9xo "), Some("7KQ2-M9X0".into()));
+    assert_eq!(read_code("7KQ2-M9X"), None);
+    assert_eq!(read_code("7KQ2-M9X!"), None);
+    assert_ne!(keys("7KQ2-M9X0").unwrap().1, keys("7KQ2-M9X1").unwrap().1);
+}
+
+#[test]
+fn a_party_sees_the_same_picture() {
+    let (folder, core) = core("same");
+    let film: Vec<u8> = (0..3_000_000_u32).map(|n| (n.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+    let path = folder.join("film.mkv");
+    std::fs::write(&path, &film).unwrap();
+    let video = Video {
+        id: String::new(),
+        url: path.to_string_lossy().into_owned(),
+        title: String::new(),
+        preferred: false,
+        headers: Default::default(),
+        subtitles: Vec::new(),
+        audio: Vec::new(),
+        timestamps: Vec::new(),
+    };
+
+    let (key, token) = keys("7KQ2-M9X0").unwrap();
+    let host = Party::new(&core, "7KQ2-M9X0".into(), true);
+    let place = RUNTIME.block_on(async {
+        let endpoint = endpoint(key, true).await.unwrap();
+        let port = endpoint.bound_sockets().iter().find(|place| place.is_ipv4()).unwrap().port();
+        let place = EndpointAddr::new(endpoint.id()).with_ip_addr((Ipv4Addr::LOCALHOST, port).into());
+        tokio::spawn(host.clone().host(endpoint, token));
+        place
+    });
+    let come = |token: [u8; 32], skew: f64| {
+        let guest = skewed(Party::new(&core, "7KQ2-M9X0".into(), false), skew);
+        let (party, place) = (guest.clone(), place.clone());
+        let visit = RUNTIME.spawn(async move {
+            let endpoint = endpoint(SecretKey::generate(), true).await?;
+            party.visit(&endpoint, place, token).await
+        });
+        (guest, visit)
+    };
+    let (_, refused) = come([7; 32], 0.);
+    let refused = RUNTIME.block_on(refused).unwrap().unwrap_err();
+    assert_eq!(refused.to_string(), "This code is not right.");
+
+    let (fox, _fox_visit) = come(token, 5000.);
+    wait_for("the first guest", || fox.stage() == Stage::On);
+    let (owl, owl_visit) = come(token, -300.);
+    wait_for("the second guest", || owl.stage() == Stage::On);
+    wait_for("everybody", || [&host, &fox, &owl].iter().all(|party| party.members().len() == 3));
+
+    host.present("A film", "Episode 1", [false, true], &video, 40.).unwrap();
+    wait_for("the film", || fox.show().is_some() && owl.show().is_some());
+    let shared = fox.show().unwrap();
+    assert_eq!((shared.title.as_str(), shared.label.as_str(), shared.next), ("A film", "Episode 1", true));
+    let (head, body) = get(&shared.video.url, None);
+    assert!(head.starts_with("HTTP/1.1 200") && body == film);
+    let (head, body) = get(&shared.video.url, Some("bytes=1000000-1999999"));
+    assert!(head.starts_with("HTTP/1.1 206") && body == film[1_000_000..2_000_000]);
+    assert!(get(&format!("{}x", shared.video.url), None).0.starts_with("HTTP/1.1 404"));
+
+    let mut seats = [Seat::new(&host, 1., 0.2), Seat::new(&fox, 1.001, 0.5), Seat::new(&owl, 0.999, 0.1)];
+    let mut furthest = 0_f64;
+    play(&mut seats, 14., |at, apart| furthest = if at > 9. { furthest.max(apart) } else { 0. });
+    assert!(seats.iter().all(|seat| !seat.screen.paused && seat.screen.position > 45.));
+    println!("furthest apart while playing: {:.1} ms", furthest * 1000.);
+    assert!(furthest < 0.08, "{furthest} seconds apart");
+
+    fox.act(Act::Pause(seats[1].screen.position));
+    play(&mut seats, 2., |_, _| {});
+    let stopped = seats[1].screen.position;
+    println!("paused at {stopped}: {:?}", seats.iter().map(|seat| seat.screen.position).collect::<Vec<_>>());
+    assert!(seats.iter().all(|seat| seat.screen.paused && (seat.screen.position - stopped).abs() < 0.07));
+
+    owl.act(Act::Seek(900.));
+    play(&mut seats, 2., |_, _| {});
+    assert!(seats.iter().all(|seat| (seat.screen.position - 900.).abs() < 0.01));
+
+    host.act(Act::Play);
+    play(&mut seats, 2., |_, _| {});
+    let now = seats[1].from;
+    let stall = fox.own_now() - now;
+    seats[1].screen.stall(stall, 3.);
+    let mut held = false;
+    play(&mut seats, 3., |_, _| held |= host.scene().held);
+    assert!(held, "nobody waited");
+    let mut furthest = 0_f64;
+    play(&mut seats, 7., |at, apart| furthest = if at > 5. { furthest.max(apart) } else { 0. });
+    assert!(furthest < 0.08 && !seats[1].screen.paused, "{furthest} seconds apart after waiting");
+
+    fox.act(Act::Next);
+    wait_for("the wish", || host.wishes() == [Act::Next]);
+    owl.close();
+    RUNTIME.block_on(owl_visit).unwrap().unwrap();
+    wait_for("the goodbye", || host.members().len() == 2);
+    let mut seen = 0;
+    assert!(host.news(&mut seen).contains(&"Owl left".to_owned()) && host.news(&mut seen).is_empty());
+    host.close();
+    wait_for("the end", || fox.over.load(Relaxed));
+    std::fs::remove_dir_all(folder).ok();
+}

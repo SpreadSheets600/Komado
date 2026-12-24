@@ -16,6 +16,7 @@ use crate::pages::{
     home::{save_button, works},
     reader::bookmarks_menu,
     source::check_button,
+    together,
 };
 use crate::pixel::{self, stepped};
 use crate::store::now;
@@ -1154,6 +1155,10 @@ impl TitlePage {
         let edit = button("edit", "Edit", Some("pencil"), Tone::Quiet, cx)
             .aria_label("Edit where you are with it")
             .on_click(cx.listener(|page, _, window, cx| edit(page.work.clone(), window, cx)));
+        let party = (self.work.kind == Kind::Anime).then(|| {
+            button("party", "Watch together", Some("users"), Tone::Quiet, cx)
+                .on_click(|_, window, cx| together::open(None, window, cx))
+        });
         let whole = self.whole_blurb;
         let blurb = self.work.blurb.clone().filter(|blurb| !blurb.is_empty()).map(|blurb| {
             pressable(div().id("blurb"), if whole { "Show less" } else { "Show all of it" }, cx)
@@ -1197,7 +1202,17 @@ impl TitlePage {
             .children(
                 self.work.credit.clone().map(|name| div().text_size(px(14.)).text_color(colors.muted).child(name)),
             )
-            .child(div().flex().flex_wrap().gap(px(12.)).py(px(4.)).children(start).child(save).child(edit))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(12.))
+                    .py(px(4.))
+                    .children(start)
+                    .child(save)
+                    .child(edit)
+                    .children(party),
+            )
             .children(blurb)
             .when(!self.work.genres.is_empty(), |el| {
                 el.child(

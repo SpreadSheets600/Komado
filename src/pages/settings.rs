@@ -442,6 +442,7 @@ fn keys(cx: &App) -> Div {
                 ("B", "Bookmark the page"),
                 ("S", "Settings"),
                 ("F", "Whole screen"),
+                ("V", "Mute yourself, when watching together"),
             ],
         ),
         (
@@ -470,6 +471,7 @@ fn keys(cx: &App) -> Div {
                 ("S", "Save the picture"),
                 ("I", "Small window over the others"),
                 ("F", "Whole screen"),
+                ("V", "Mute yourself, when watching together"),
             ],
         ),
     ];

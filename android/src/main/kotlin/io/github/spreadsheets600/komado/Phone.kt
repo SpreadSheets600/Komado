@@ -23,6 +23,18 @@ import java.io.IOException
 
 object Phone {
     private const val CHANNEL = "library"
+    var link = ""
+
+    @JvmStatic
+    fun ask(context: Context, method: String): String {
+        if (method == "link") return link.also { link = "" }
+        val permission = Manifest.permission.RECORD_AUDIO
+        if (context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) return "yes"
+        if (method == "record") {
+            (context as? Activity)?.run { runOnUiThread { requestPermissions(arrayOf(permission), 2) } }
+        }
+        return ""
+    }
 
     @JvmStatic
     fun tell(context: Context, method: String, message: String) {
@@ -45,6 +57,11 @@ object Phone {
                     val check = Intent(context, CheckActivity::class.java)
                     for (key in it.keys()) check.putExtra(key, it.getString(key))
                     context.startActivity(check)
+                }
+                "party" -> PartyService.tell(context, message)
+                "share" -> {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, message)
+                    context.startActivity(Intent.createChooser(send, null))
                 }
                 "reading" -> ReadingService.tell(context, message)
                 "downloading" -> DownloadService.tell(context, message)

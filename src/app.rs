@@ -12,6 +12,7 @@ use crate::pages::{
     self, activity::Activity, browse::Browse, calendar::Calendar, downloads::Downloads, extensions::Extensions,
     home::Home, library::Library, novel::Novel, reader::Reader, settings::Settings, title::TitlePage, welcome::Welcome,
 };
+use crate::party;
 use crate::pixel::{LARGE, STEP, block, framed, stepped};
 use crate::theme::{DISPLAY, Palette, SANS, Theme, VERMILION, palette};
 use crate::trackers::Service;
@@ -146,6 +147,39 @@ pub fn heard(cx: &mut App) {
             cx.notify();
         });
     }
+}
+
+pub fn watch(cx: &mut App) {
+    #[cfg(target_os = "android")]
+    crate::android::watch(Core::get(cx));
+    #[cfg(not(target_os = "android"))]
+    {
+        let main = cx.global::<Nav>().window;
+        let shown = main.update(cx, |_, window, cx| {
+            with_root(window, cx, |root, window, cx| {
+                if root.small.is_some() || root.is_watching(cx) {
+                    return;
+                }
+                let player = cx.new(|cx| Player::guest(window, cx));
+                root.stack.push(Page::Player(player));
+                root.arrive(window, cx);
+            });
+        });
+        if let Err(error) = shown {
+            log::warn!("the app's window is gone: {error}");
+        }
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn stop_watching(window: &Window, cx: &mut App) {
+    with_root(window, cx, |root, window, cx| {
+        if let Some(small) = root.small.take() {
+            small.update(cx, |_, window, _| window.remove_window()).ok();
+        } else if root.is_watching(cx) {
+            root.pop(window, cx);
+        }
+    });
 }
 
 pub fn rest(cx: &mut App) {
@@ -327,6 +361,8 @@ impl Root {
                 root.lock = Some(cx.new(|cx| Lock::new(window, cx)));
             }
             root.refresh(cx);
+            #[cfg(target_os = "android")]
+            root.open_party(window, cx);
         });
         let locked = lock::is_set(&Core::get(cx).store).then(|| cx.new(|cx| Lock::new(window, cx)));
         let mut root = Self {
@@ -389,7 +425,33 @@ impl Root {
                 }
             }
         }
+        root.open_party(window, cx);
         root
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn is_watching(&self, cx: &App) -> bool {
+        matches!(self.stack.last(), Some(Page::Player(player)) if player.read(cx).is_guest())
+    }
+
+    fn open_party(&self, window: &Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "android")]
+        if let Some(code) = crate::android::link().and_then(|link| party::read_code(&link)) {
+            pages::together::open(Some(code), window, cx);
+        }
+        #[cfg(not(target_os = "android"))]
+        if let Ok(asked) = std::env::var("KOMADO_PARTY") {
+            match asked.split_once(':') {
+                Some(("start", code)) => pages::together::start(party::read_code(code), cx),
+                Some(("join", code)) => {
+                    if let Err(error) = pages::together::join(code, cx) {
+                        log::warn!("{error}");
+                    }
+                }
+                _ if asked == "open" => pages::together::open(None, window, cx),
+                _ => log::warn!("KOMADO_PARTY is start:<code>, join:<code> or open"),
+            }
+        }
     }
 
     fn open_part(&mut self, screen: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -664,7 +726,7 @@ impl Root {
                 }
                 top += PLACE;
             }
-            top += GROUP + if ix == 0 { PLACE } else { 0. };
+            top += GROUP + if ix == 0 { PLACE * 2. } else { 0. };
         }
         let mark = at.map(|at| {
             let ground = block(colors.accent.opacity(0.16), STEP);
@@ -686,6 +748,10 @@ impl Root {
                         el.child(
                             Self::row("Surprise me", "dice", false, cx)
                                 .on_click(|_, window, cx| pages::surprise::open(window, cx)),
+                        )
+                        .child(
+                            Self::row("Watch together", "users", false, cx)
+                                .on_click(|_, window, cx| pages::together::open(None, window, cx)),
                         )
                     })
             }),
@@ -951,8 +1017,13 @@ impl Render for Root {
         let (page, immersive) = self.page(self.painted == Some(colors));
         self.painted = Some(colors);
         let narrow = compact(window);
-        let strip = if immersive { None } else { pages::listen::strip(window, cx) };
-        let strip = strip.map(|strip| {
+        let strips = if immersive {
+            Vec::new()
+        } else {
+            [pages::together::strip(window, cx), pages::listen::strip(window, cx)].into_iter().flatten().collect()
+        };
+        STRIPS.store(strips.len(), Ordering::Relaxed);
+        let strip = (!strips.is_empty()).then(|| {
             let safe = window.insets().safe_area;
             let bottom = if narrow { safe.bottom.max(px(6.)) + px(78.) } else { px(24.) };
             div()
@@ -961,9 +1032,11 @@ impl Render for Root {
                 .right_0()
                 .px(px(if narrow { 16. } else { 24. }))
                 .when(narrow, |el| el.left_0())
-                .child(strip)
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .children(strips)
         });
-        STRIPS.store(strip.is_some() as usize, Ordering::Relaxed);
         let from = self.from;
         let typing = window.insets().ime.bottom > px(0.);
         div()

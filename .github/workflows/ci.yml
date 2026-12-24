@@ -206,7 +206,9 @@ jobs:
         env: { RUST_LOG: "host=debug" }
       - run: cargo test --locked the_voice_speaks -- --nocapture
         env: { KOMADO_TEST_VOICE: 1 }
+      - run: tests/party.sh komado/komado screenshots
       - run: tests/screenshots.sh komado/komado screenshots
+        if: ${{ !cancelled() }}
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with: { name: screenshots, path: screenshots }
@@ -215,6 +217,7 @@ jobs:
           name: test-data
           path: |
             home/data/komado
+            extensions/Anime.key
             video
           retention-days: 5
 
@@ -281,10 +284,23 @@ jobs:
     name: Android on an emulator
     needs: [android, try]
     runs-on: ubuntu-24.04
+    env:
+      KOMADO_TEST_EXTENSIONS: ${{ github.workspace }}/extensions
+      KOMADO_RUNTIME: ${{ github.workspace }}/komado/runtime
+      KOMADO_JAVA_OPTS: -Dscancore.testext.base=http://fixture.test:8799
+      SCANCORE_HOST_TEST_LOOPBACK: 1
     steps:
       - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_PACKAGES libmpv2 mesa-vulkan-drivers xvfb imagemagick pulseaudio xdotool
+          echo "127.0.0.1 fixture.test" | sudo tee -a /etc/hosts
+          pulseaudio --start --exit-idle-time=-1 || true
       - uses: actions/download-artifact@v8
         with: { name: komado-android-x86_64 }
+      - uses: actions/download-artifact@v8
+        with: { name: komado-linux-x64 }
+      - run: tar -xzf komado-linux-x64.tar.gz
       - uses: actions/download-artifact@v8
         with: { name: test-data }
       - name: Let the emulator use KVM
@@ -300,7 +316,7 @@ jobs:
           arch: x86_64
           profile: pixel_6
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: tests/android.sh komado-android-x86_64.apk home/data/komado android-screenshots
+          script: tests/android.sh komado-android-x86_64.apk home/data/komado android-screenshots komado/komado
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with: { name: android-screenshots, path: android-screenshots }

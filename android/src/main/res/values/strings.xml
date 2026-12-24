@@ -3,10 +3,14 @@
     <string name="app_name">Komado</string>
     <string name="back">Back</string>
     <string name="downloads">Downloads</string>
+    <string name="leave">Leave</string>
     <string name="library">Library</string>
     <string name="lock">Lock the controls</string>
     <string name="unlock">Unlock the controls</string>
+    <string name="mic">Microphone</string>
+    <string name="mute">Mute yourself</string>
     <string name="next">Next episode</string>
+    <string name="party">Watching together</string>
     <string name="picture_in_picture">Picture in picture</string>
     <string name="play">Play or pause</string>
     <string name="previous">Previous episode</string>
@@ -17,4 +21,6 @@
     <string name="size">Size of the picture</string>
     <string name="sooner">Back 10 seconds</string>
     <string name="later">Forward 10 seconds</string>
+    <string name="together">%1$d together</string>
+    <string name="unmute">Let them hear you</string>
 </resources>
