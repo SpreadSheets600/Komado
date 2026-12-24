@@ -114,7 +114,9 @@ tap 120 713
 shoot sign-in 15 CheckActivity
 back=http://127.0.0.1:52817/
 adb shell "am start -n $app/.CheckActivity --es url '$back#access_token=nobody&expires_in=60' --es until '$back'"
-shoot signed-in 6
+sleep 3
+adb shell am start -n "$app/dev.gpui.mobile.GpuiActivity"
+shoot signed-in 2
 
 adb shell pm grant "$app" android.permission.RECORD_AUDIO
 adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
