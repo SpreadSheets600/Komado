@@ -354,9 +354,10 @@ impl Render for Overlay {
                 .justify_center()
                 .px(px(20.))
                 .child(
-                    surface(div().child(text.clone()))
+                    surface(div().min_w_0().child(text.clone()))
                         .id("said")
                         .role(Role::Status)
+                        .min_w_0()
                         .max_w(px(520.))
                         .px(px(20.))
                         .py(px(12.))
