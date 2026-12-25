@@ -89,6 +89,11 @@ for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321 520 324" \
     shoot "$kind-novel-aloud" "$size" "resume:$novel" 12 "key l sleep 9 click 1"
     shoot "$kind-novel-mark" "$size" "resume:$novel" 12 "key m sleep 1 key Tab key Tab key Return sleep 1 key m"
     shoot "$kind-novel-find" "$size" "resume:$novel" 12 "key slash sleep 1 type --args 1 the"
+    arrows="key --delay 700"
+    shoot "$kind-arrows-home" "$size" home 12 "$arrows Down Down Down Right Right"
+    shoot "$kind-arrows-menu" "$size" library 8 "mousemove $card_x $card_y click 3 sleep 1 $arrows Down Down"
+    shoot "$kind-arrows-reader" "$size" "resume:$manga" 14 "$arrows Return Right"
+    shoot "$kind-arrows-player" "$size" "resume:$anime" 16 "$arrows Tab Right"
     shoot "$kind-player" "$size" "resume:$anime" 16 "mousemove_relative 20 90"
     choose look.theme light
     shoot "$kind-light-home" "$size" home 12

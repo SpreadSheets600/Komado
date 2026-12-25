@@ -323,6 +323,17 @@ def buttons():
         bigger(out, 4).save(HERE / f"{file}.png", optimize=True)
 
 
+def television():
+    wide, high = 320, 180
+    out = waves(wide, high, 0.0, ORANGE, 0.5, (-0.2, 0.3))
+    cat, title = bigger(cats("play")[2], 2), letters("Komado", 60, TEXT)
+    out.paste(cat, (0, high - 144), cat)
+    out.paste(title, (130, (high - title.height) // 2), title)
+    folder = HERE.parent.parent / "android/src/main/res/drawable-xhdpi"
+    folder.mkdir(exist_ok=True)
+    out.save(folder / "banner.png", optimize=True)
+
+
 def home(shots):
     dot, wide, high = 4, 480, 306
     page = bigger(waves(wide, high, 1.2, ORANGE, 0.5, (0.0, 0.1)), dot)
@@ -403,7 +414,7 @@ def main():
     folder = Path(sys.argv[1])
     wanted = sys.argv[2:]
     shots = {path.stem: Image.open(path).convert("RGB") for path in folder.glob("*.png")}
-    for work in (banner, asleep, buttons):
+    for work in (banner, asleep, buttons, television):
         if not wanted or work.__name__ in wanted:
             work()
     for work in (home, comic, pocket, colours):

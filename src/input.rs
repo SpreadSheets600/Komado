@@ -516,6 +516,7 @@ impl Render for TextField {
             .overflow_hidden()
             .line_height(px(26.))
             .text_size(px(16.))
+            .child(crate::steer::mark())
             .child(Line(cx.entity()))
     }
 }

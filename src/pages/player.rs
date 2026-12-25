@@ -1,4 +1,4 @@
-use crate::app::{Back, back, pop_in, pop_out, stop_watching};
+use crate::app::{Back, NextControl, PreviousControl, back, pop_in, pop_out, stop_watching};
 use crate::core::Core;
 use crate::downloads;
 use crate::mascot::Pose;
@@ -12,6 +12,7 @@ use crate::pages::{
 use crate::party::{self, Act, Follower, Order, Party, Shown};
 use crate::pixel::stepped;
 use crate::playing::{self, Now, Playing, Press};
+use crate::steer::{self, Area};
 use crate::subtitles::{Style, folder};
 use crate::theme::{DISPLAY, palette};
 use crate::ui::*;
@@ -849,11 +850,11 @@ impl Player {
         self.alone = 0;
         let at = self.state.position;
         match event.keystroke.key.as_str() {
-            "space" | "k" => self.toggle_pause(cx),
+            "space" | "k" | "enter" => self.toggle_pause(cx),
             "left" => self.seek(at - step(&Core::get(cx)), cx),
             "right" => self.seek(at + step(&Core::get(cx)), cx),
-            "j" => self.seek(at - 10., cx),
-            "l" => self.seek(at + 10., cx),
+            "j" | "pageup" => self.seek(at - 10., cx),
+            "l" | "pagedown" => self.seek(at + 10., cx),
             "up" => self.set_volume(self.volume + 0.05, cx),
             "down" => self.set_volume(self.volume - 0.05, cx),
             "m" => self.toggle_mute(cx),
@@ -975,7 +976,8 @@ impl Player {
         let (at, total) = (self.state.position, self.state.duration);
         let player = cx.weak_entity();
         let fraction = if total > 0. { (at / total) as f32 } else { 0. };
-        let track = slider("seek", "Position", fraction, cx, move |to, _, cx| {
+        let beat = (10. / self.state.duration.max(100.)) as f32;
+        let track = slider_from("seek", "Position", fraction, beat, false, cx, move |to, _, cx| {
             player.update(cx, |player, cx| player.seek(to as f64 * player.state.duration, cx)).ok();
         });
         let player = cx.weak_entity();
@@ -1154,6 +1156,7 @@ impl Player {
             .overflow_y_scroll()
             .restrict_scroll_to_axis()
             .occlude()
+            .child(steer::area(Area::Open))
             .p(px(20.))
             .rounded(PANEL)
             .bg(colors.surface)
@@ -1474,6 +1477,13 @@ impl Render for Player {
             .id("player")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .capture_action(cx.listener(|player, _: &NextControl, _, cx| player.show_controls(cx)))
+            .capture_action(cx.listener(|player, _: &PreviousControl, _, cx| player.show_controls(cx)))
+            .capture_key_down(cx.listener(|player, _, window, cx| {
+                if player.controls && !player.focus.is_focused(window) {
+                    player.show_controls(cx);
+                }
+            }))
             .on_action(cx.listener(|player, _: &Back, window, cx| {
                 if player.chatting && !player.small {
                     player.open_chat(false, window, cx);

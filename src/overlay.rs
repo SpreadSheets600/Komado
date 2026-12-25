@@ -3,6 +3,7 @@ use crate::core::Core;
 use crate::input::{FieldEvent, TextField};
 use crate::pages::browse::field;
 use crate::pixel::{LARGE, framed};
+use crate::steer::{self, Area};
 use crate::theme::palette;
 use crate::ui::*;
 use anyhow::Result;
@@ -326,13 +327,14 @@ impl Render for Overlay {
         let colors = palette(cx);
         let narrow = compact(window);
         let insets = window.insets().effective();
-        let surface = |body: Div| {
+        let surface = |area: Area, body: Div| {
             div()
                 .occlude()
                 .relative()
                 .flex()
                 .flex_col()
                 .shadow(vec![BoxShadow::new(px(0.), px(12.), colors.shadow).blur_radius(px(40.))])
+                .child(steer::area(area))
                 .child(framed(colors.surface, colors.line, LARGE))
                 .child(body)
         };
@@ -370,7 +372,7 @@ impl Render for Overlay {
                     .justify_center()
                     .map(|el| if sheet { el.items_end() } else { el.items_center().p(px(24.)) })
                     .child(moved(
-                        surface(body).w_full().max_w(px(760.)).max_h(room * 0.92),
+                        surface(Area::Over, body).w_full().max_w(px(760.)).max_h(room * 0.92),
                         if sheet { 40. } else { -10. },
                     ))
                     .into_any_element(),
@@ -380,14 +382,18 @@ impl Render for Overlay {
                     .right_0()
                     .bottom_0()
                     .child(moved(
-                        surface(body).max_h(room * 0.75).px(px(10.)).pt(px(10.)).pb(insets.bottom + px(14.)),
+                        surface(Area::Over, body)
+                            .max_h(room * 0.75)
+                            .px(px(10.))
+                            .pt(px(10.))
+                            .pb(insets.bottom + px(14.)),
                         40.,
                     ))
                     .into_any_element(),
                 Layer::Menu(menu) => anchored()
                     .position(menu.at)
                     .snap_to_window_with_margin(px(12.))
-                    .child(moved(surface(body).w(px(270.)).max_h(room * 0.6).p(px(6.)), -6.))
+                    .child(moved(surface(Area::Over, body).w(px(270.)).max_h(room * 0.6).p(px(6.)), -6.))
                     .into_any_element(),
                 Layer::Form(_) => div()
                     .absolute()
@@ -397,7 +403,7 @@ impl Render for Overlay {
                     .flex()
                     .justify_center()
                     .px(px(16.))
-                    .child(moved(surface(body).w_full().max_w(px(440.)).p(px(12.)), -10.))
+                    .child(moved(surface(Area::Over, body).w_full().max_w(px(440.)).p(px(12.)), -10.))
                     .into_any_element(),
             };
             div().absolute().inset_0().child(shade).child(placed)
@@ -418,6 +424,7 @@ impl Render for Overlay {
                 .px(px(20.))
                 .child(
                     surface(
+                        Area::Fixed,
                         div()
                             .flex()
                             .items_center()

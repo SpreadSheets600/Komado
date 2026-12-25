@@ -2,6 +2,7 @@ use crate::art::{Art, ArtKey, Fit, soonest};
 use crate::mascot::{Pose, cat};
 use crate::model::Work;
 use crate::pixel::{self, LARGE, STEP, block, framed, stepped};
+use crate::steer::{self, Area};
 use crate::theme::{DISPLAY, Palette, Theme, palette, palette_of, parse_hex};
 use gpui::{prelude::*, *};
 use std::{
@@ -95,6 +96,7 @@ pub fn pressable(el: Stateful<Div>, label: impl Into<SharedString>, cx: &App) ->
         .border_2()
         .border_color(transparent_black())
         .focus_visible(move |s| s.border_color(accent))
+        .child(steer::mark())
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -411,6 +413,7 @@ pub fn choosing_bar(text: String, acts: Div, window: &Window, cx: &App) -> Div {
         .h(px(58.))
         .when(narrow, |el| el.w_full())
         .shadow(vec![lift(&colors)])
+        .child(steer::area(Area::Fixed))
         .child(framed(colors.surface, colors.line, LARGE))
         .child(text)
         .child(acts.flex_none());
@@ -487,13 +490,14 @@ pub fn slider(
     cx: &App,
     on_move: impl Fn(f32, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    slider_from(id, label, fraction, false, cx, on_move)
+    slider_from(id, label, fraction, 0.05, false, cx, on_move)
 }
 
 pub fn slider_from(
     id: &'static str,
     label: &'static str,
     fraction: f32,
+    step: f32,
     right: bool,
     cx: &App,
     on_move: impl Fn(f32, &mut Window, &mut App) + 'static,
@@ -521,6 +525,24 @@ pub fn slider_from(
         .items_center()
         .h(px(32.))
         .cursor_pointer()
+        .tab_index(0)
+        .border_2()
+        .border_color(transparent_black())
+        .focus_visible(move |s| s.border_color(colors.accent))
+        .child(steer::mark())
+        .on_key_down({
+            let on_move = on_move.clone();
+            move |event, window, cx| {
+                let forward = match event.keystroke.key.as_str() {
+                    "left" => right,
+                    "right" => !right,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                let to = if forward { fraction + step } else { fraction - step };
+                on_move(to.clamp(0., 1.), window, cx)
+            }
+        })
         .child(
             canvas(
                 {
@@ -538,7 +560,10 @@ pub fn slider_from(
         )
         .on_mouse_down(MouseButton::Left, {
             let on_move = on_move.clone();
-            move |event, window, cx| on_move(at(event.position.x, track.get()), window, cx)
+            move |event, window, cx| {
+                window.prevent_default();
+                on_move(at(event.position.x, track.get()), window, cx)
+            }
         })
         .on_drag(Grip(id), |_, _, _, cx| cx.new(|_| EmptyView))
         .on_drag_move::<Grip>(move |event, window, cx| {
@@ -584,6 +609,7 @@ pub fn popover(id: &'static str, window: &Window, cx: &App) -> Stateful<Div> {
         .overflow_y_scroll()
         .restrict_scroll_to_axis()
         .occlude()
+        .child(steer::area(Area::Open))
         .p(px(20.))
         .rounded(PANEL)
         .bg(colors.surface)
@@ -710,6 +736,7 @@ pub fn card(
         .border_2()
         .border_color(transparent_black())
         .rounded(RADIUS)
+        .child(steer::mark())
         .focus_visible(move |s| s.border_color(own.accent))
         .active(|s| s.opacity(0.8))
         .child(div().w(width).h(width * 1.5).child(cover))

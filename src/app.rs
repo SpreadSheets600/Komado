@@ -15,6 +15,7 @@ use crate::pages::{
 use crate::party;
 use crate::pixel::{LARGE, STEP, block, framed, stepped};
 use crate::setup;
+use crate::steer::{self, Area, Way};
 use crate::theme::{DISPLAY, Palette, SANS, Theme, VERMILION, palette};
 use crate::trackers::Service;
 use crate::ui::{
@@ -271,6 +272,14 @@ pub fn swap(route: Route, window: &Window, cx: &mut App) {
     with_root(window, cx, move |root, window, cx| {
         root.stack.pop();
         root.go(route, window, cx);
+    });
+}
+
+pub fn leave_controls(window: &Window, cx: &mut App) {
+    with_root(window, cx, |root, window, cx| {
+        if !matches!(root.stack.last(), None | Some(Page::Welcome(_) | Page::Title(_))) {
+            root.take_focus(window, cx);
+        }
     });
 }
 
@@ -832,6 +841,7 @@ impl Root {
             .overflow_y_scroll()
             .restrict_scroll_to_axis()
             .bg(colors.surface)
+            .child(steer::area(Area::Open))
             .border_r_1()
             .border_color(colors.line)
             .child(name)
@@ -952,6 +962,7 @@ impl Root {
             .right_0()
             .bottom_0()
             .block_mouse_except_scroll()
+            .child(steer::area(Area::Fixed))
             .pt(px(32.))
             .pb(safe.bottom.max(px(6.)) + px(8.))
             .child(scrim(0., colors.bg, 0.94))
@@ -1085,9 +1096,12 @@ impl Render for Root {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
+                .child(steer::area(Area::Fixed))
                 .children(strips)
         });
         let from = self.from;
+        steer::at(self.tab as usize, self.stack.len());
+        let ground = steer::area(if immersive { Area::Fixed } else { Area::Open });
         let typing = window.insets().ime.bottom > px(0.);
         div()
             .id("komado")
@@ -1122,8 +1136,9 @@ impl Render for Root {
                 root.go(Route::Tab(Tab::Settings), window, cx);
                 root.settings.update(cx, |page, cx| page.show_named("about", window, cx));
             }))
-            .on_action(cx.listener(|_, _: &NextControl, window, cx| window.focus_next(cx)))
-            .on_action(cx.listener(|_, _: &PreviousControl, window, cx| window.focus_prev(cx)))
+            .on_action(|_: &NextControl, window, _| steer::go(Way::Next, window))
+            .on_action(|_: &PreviousControl, window, _| steer::go(Way::Previous, window))
+            .on_key_down(steer::key)
             .relative()
             .size_full()
             .overflow_hidden()
@@ -1133,7 +1148,7 @@ impl Render for Root {
             .font_family(SANS)
             .flex()
             .when(!immersive && !narrow && !self.folded, |el| el.child(self.sidebar(window, cx)))
-            .child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().children(waves).child(
+            .child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().children(waves).child(ground).child(
                 div().relative().size_full().child(page).with_animation(
                     ("visit", self.visit),
                     Animation::new(Duration::from_millis(340)).with_easing(ease_out_quint()),
@@ -1147,5 +1162,6 @@ impl Render for Root {
             .child(self.overlay.clone())
             .children(opening)
             .children(measured)
+            .child(steer::painted())
     }
 }

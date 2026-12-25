@@ -7,6 +7,7 @@ use crate::pages::{
     keeping::bring_in,
     settings::{language, listed, look},
 };
+use crate::steer::{self, Area};
 use crate::theme::{DISPLAY, palette};
 use crate::ui::*;
 use gpui::{prelude::*, *};
@@ -95,35 +96,42 @@ impl Render for Welcome {
                     .child(div().absolute().top_0().left_0().bottom_0().w(relative(0.4)).bg(colors.bg))
             })
             .child(
-                div().id("welcome").relative().size_full().overflow_y_scroll().restrict_scroll_to_axis().child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(16.))
-                        .w_full()
-                        .max_w(px(620.))
-                        .px(px(if narrow { 18. } else { 48. }))
-                        .pt(safe.top + px(if narrow { 60. } else { 44. }))
-                        .pb(safe.bottom + px(32.))
-                        .child(cat(Pose::Wait, if narrow { 128. } else { 192. }))
-                        .child(
-                            div()
-                                .font_family(DISPLAY)
-                                .text_size(px(if narrow { 44. } else { 62. }))
-                                .line_height(relative(0.92))
-                                .child("All your anime, manga and novels, in one window"),
-                        )
-                        .child(
-                            div()
-                                .pb(px(8.))
-                                .text_size(px(16.))
-                                .line_height(px(25.))
-                                .text_color(colors.text.opacity(0.75))
-                                .child(about),
-                        )
-                        .child(listed(look(cx).into_iter().chain([language(cx)]).collect(), narrow, cx))
-                        .child(actions),
-                ),
+                div()
+                    .id("welcome")
+                    .relative()
+                    .size_full()
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
+                    .child(steer::area(Area::Open))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(16.))
+                            .w_full()
+                            .max_w(px(620.))
+                            .px(px(if narrow { 18. } else { 48. }))
+                            .pt(safe.top + px(if narrow { 60. } else { 44. }))
+                            .pb(safe.bottom + px(32.))
+                            .child(cat(Pose::Wait, if narrow { 128. } else { 192. }))
+                            .child(
+                                div()
+                                    .font_family(DISPLAY)
+                                    .text_size(px(if narrow { 44. } else { 62. }))
+                                    .line_height(relative(0.92))
+                                    .child("All your anime, manga and novels, in one window"),
+                            )
+                            .child(
+                                div()
+                                    .pb(px(8.))
+                                    .text_size(px(16.))
+                                    .line_height(px(25.))
+                                    .text_color(colors.text.opacity(0.75))
+                                    .child(about),
+                            )
+                            .child(listed(look(cx).into_iter().chain([language(cx)]).collect(), narrow, cx))
+                            .child(actions),
+                    ),
             )
     }
 }

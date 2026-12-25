@@ -11,6 +11,8 @@ mod backup;
 #[cfg(not(target_os = "android"))]
 mod browser;
 mod cbz;
+#[cfg(not(target_os = "android"))]
+mod controller;
 mod core;
 mod downloads;
 #[cfg(all(test, not(target_os = "android")))]
@@ -38,6 +40,7 @@ mod pixel;
 mod playing;
 mod search;
 mod setup;
+mod steer;
 mod store;
 mod subtitles;
 mod theme;
@@ -86,6 +89,8 @@ fn start(core: Core, cx: &mut App) {
     };
     cx.open_window(options, |window, cx| cx.new(|cx| app::Root::new(window, cx))).detach_and_log_err(cx);
     cx.activate(true);
+    #[cfg(not(target_os = "android"))]
+    controller::start(cx);
     updates::check_if_due(cx);
     follow_downloads(cx);
     pages::settings::keep_own(cx);

@@ -421,11 +421,12 @@ fn keys(cx: &App) -> Div {
     let sidebar = if cfg!(target_os = "macos") { "⌘B" } else { "Ctrl B" };
     let surprise = if cfg!(target_os = "macos") { "⌘R" } else { "Ctrl R" };
     let undo = if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl Z" };
-    let places: [(&str, &[(&str, &str)]); 4] = [
+    let places: [(&str, &[(&str, &str)]); 5] = [
         (
             "Everywhere",
             &[
                 (search, "Search"),
+                ("← → ↑ ↓", "Move, and Enter opens"),
                 ("Tab", "Next control"),
                 ("Esc", "Back"),
                 (sidebar, "Show or hide the sidebar"),
@@ -479,6 +480,19 @@ fn keys(cx: &App) -> Div {
                 ("F", "Whole screen"),
                 ("V", "Mute yourself, when watching together"),
                 ("C", "Write to the others, when watching together"),
+            ],
+        ),
+        (
+            "Controller",
+            &[
+                ("Cross, stick", "Move, turn pages, volume"),
+                ("A", "Open, play and pause"),
+                ("B", "Back"),
+                ("X", "Search"),
+                ("Y", "Whole screen"),
+                ("LB, RB", "Controls of a video or a chapter"),
+                ("LT, RT", "Back and on"),
+                ("Right stick", "Scroll"),
             ],
         ),
     ];

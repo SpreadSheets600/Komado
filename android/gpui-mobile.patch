@@ -1,5 +1,5 @@
 diff --git a/src/android/jni.rs b/src/android/jni.rs
-index e2bc9a6..5105bda 100644
+index e2bc9a6..38ab397 100644
 --- a/src/android/jni.rs
 +++ b/src/android/jni.rs
 @@ -98,7 +98,8 @@ static BACK_DOWN_CONSUMED: AtomicBool = AtomicBool::new(false);
@@ -12,16 +12,52 @@ index e2bc9a6..5105bda 100644
          return false;
      }
      if is_down {
+@@ -472,6 +473,10 @@ fn process_input_events(app: &AndroidApp) {
+ 
+                     match event {
+                         InputEvent::MotionEvent(motion_event) => {
++                            if motion_event.source() == android_activity::input::Source::Joystick {
++                                return android_activity::InputStatus::Unhandled;
++                            }
++
+                             let action = motion_event.action();
+                             let pointer_count = motion_event.pointer_count();
+ 
 diff --git a/src/android/keyboard.rs b/src/android/keyboard.rs
-index 0f17a72..0b62fb1 100644
+index 0f17a72..2f73f87 100644
 --- a/src/android/keyboard.rs
 +++ b/src/android/keyboard.rs
-@@ -298,12 +298,14 @@ pub fn android_keycode_to_key(key_code: i32) -> Option<String> {
+@@ -60,6 +60,15 @@ pub const AKEYCODE_DPAD_DOWN: i32 = 20;
+ pub const AKEYCODE_DPAD_LEFT: i32 = 21;
+ pub const AKEYCODE_DPAD_RIGHT: i32 = 22;
+ pub const AKEYCODE_DPAD_CENTER: i32 = 23;
++pub const AKEYCODE_BUTTON_A: i32 = 96;
++pub const AKEYCODE_BUTTON_B: i32 = 97;
++pub const AKEYCODE_BUTTON_X: i32 = 99;
++pub const AKEYCODE_BUTTON_Y: i32 = 100;
++pub const AKEYCODE_BUTTON_R1: i32 = 103;
++pub const AKEYCODE_BUTTON_L2: i32 = 104;
++pub const AKEYCODE_BUTTON_R2: i32 = 105;
++pub const AKEYCODE_BUTTON_START: i32 = 108;
++pub const AKEYCODE_BUTTON_SELECT: i32 = 109;
+ pub const AKEYCODE_A: i32 = 29;
+ pub const AKEYCODE_B: i32 = 30;
+ pub const AKEYCODE_C: i32 = 31;
+@@ -298,12 +307,23 @@ pub fn android_keycode_to_key(key_code: i32) -> Option<String> {
          // Menu key (context menu on some keyboards)
          AKEYCODE_MENU => "menu",
          AKEYCODE_BACK => "escape", // Map Android back button to escape
 +        AKEYCODE_VOLUME_UP => "volumeup",
 +        AKEYCODE_VOLUME_DOWN => "volumedown",
++        AKEYCODE_BUTTON_A => "enter",
++        AKEYCODE_BUTTON_B => "escape",
++        AKEYCODE_BUTTON_X => "/",
++        AKEYCODE_BUTTON_Y => "f",
++        AKEYCODE_BUTTON_R1 => "tab",
++        AKEYCODE_BUTTON_L2 => "pageup",
++        AKEYCODE_BUTTON_R2 => "pagedown",
++        AKEYCODE_BUTTON_START => "space",
++        AKEYCODE_BUTTON_SELECT => "?",
  
          // Ignore pure modifier keys, volume, etc.
          AKEYCODE_SHIFT_LEFT | AKEYCODE_SHIFT_RIGHT | AKEYCODE_CTRL_LEFT | AKEYCODE_CTRL_RIGHT
@@ -32,7 +68,7 @@ index 0f17a72..0b62fb1 100644
          | AKEYCODE_SYSRQ | AKEYCODE_BREAK => return None,
  
          // Unknown / unmapped
-@@ -517,8 +519,6 @@ mod tests {
+@@ -517,8 +537,6 @@ mod tests {
  
      #[test]
      fn volume_keys_are_ignored() {

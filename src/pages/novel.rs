@@ -1,5 +1,5 @@
 use crate::aloud::{self, Now, Sleep};
-use crate::app::{Route, Search, back, swap};
+use crate::app::{NextControl, PreviousControl, Route, Search, back, swap};
 use crate::art::{self, ArtKey, Fit, Origin};
 use crate::assets;
 use crate::core::Core;
@@ -13,6 +13,7 @@ use crate::pages::find::{self, Here};
 use crate::pages::reader::{PAST_END, bottom_bar, chapter_end, chapters_menu, top_bar};
 use crate::pages::stay_awake;
 use crate::pages::{give, listen};
+use crate::steer::{self, Way};
 use crate::theme::{MARKS, Paper, READING, SANS, WARMTH, palette};
 use crate::ui::*;
 use crate::undo;
@@ -550,6 +551,10 @@ impl Novel {
                 self.settings = !self.settings;
                 self.show_controls(true, cx);
             }
+            "enter" => {
+                self.show_controls(true, cx);
+                steer::go(Way::Next, window);
+            }
             "=" | "+" => self.resize(1, cx),
             "-" => self.resize(-1, cx),
             _ => return,
@@ -827,7 +832,8 @@ impl Novel {
         let colors = palette(cx);
         let count = self.blocks.len();
         let novel = cx.weak_entity();
-        let track = slider("place", "Place in the chapter", self.fraction(), cx, move |to, _, cx| {
+        let step = 1. / count.saturating_sub(1).clamp(1, 20) as f32;
+        let track = slider_from("place", "Place in the chapter", self.fraction(), step, false, cx, move |to, _, cx| {
             novel
                 .update(cx, |novel, cx| {
                     novel.go_to((to * count.saturating_sub(1) as f32).round() as usize, cx);
@@ -936,6 +942,13 @@ impl Render for Novel {
             .id("novel")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .capture_action(cx.listener(|novel, _: &NextControl, _, cx| novel.show_controls(true, cx)))
+            .capture_action(cx.listener(|novel, _: &PreviousControl, _, cx| novel.show_controls(true, cx)))
+            .capture_key_down(cx.listener(|novel, _, window, cx| {
+                if novel.controls && !novel.focus.is_focused(window) {
+                    novel.show_controls(true, cx);
+                }
+            }))
             .on_action(cx.listener(|novel, _: &Search, window, cx| novel.find(window, cx)))
             .relative()
             .size_full()

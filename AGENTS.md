@@ -32,7 +32,7 @@ those images after any UI change.
 | `src/pages/` | One file per screen. `home.rs` is Home, Manga, Novels and Anime; `surprise.rs` is a title at random; `welcome.rs` is what someone new sees |
 | `src/waves.rs` | The dithered waves behind every page, and the rule that nothing moves when nobody is there |
 | `src/opening.rs` | What Komado opens with |
-| `assets/readme/draw.py` | The README's pictures, from a folder of screenshots taken at `GPUI_X11_SCALE_FACTOR=2` |
+| `assets/readme/draw.py` | The README's pictures, from a folder of screenshots taken at `GPUI_X11_SCALE_FACTOR=2`, and the one Komado has on a television |
 | `src/mascot.rs` | The cat that plays while something loads. Drawn by `assets/mascot/draw.py` |
 | `src/measure.rs` | How long frames take, with `KOMADO_MEASURE` |
 | `src/art.rs` | Images: disk cache, decoding, how much memory they take, and what goes once nobody is there |
@@ -66,6 +66,8 @@ those images after any UI change.
 | `src/ahead.rs` | The next chapter or episode, got ready while this one is on screen |
 | `src/video.rs` | From an episode to an address a player can open |
 | `src/subtitles.rs` | How subtitles look, for both players, and the fonts they come in. The only other file with colours |
+| `src/steer.rs` | Moving from control to control with the arrows, a remote or a controller |
+| `src/controller.rs` | Game controllers, told to the window as keys (desktop) |
 | `src/playing.rs` | What plays, told to the system, and its media keys (desktop) |
 | `src/mpv.rs` | libmpv, loaded at run time (desktop) |
 | `src/android.rs` | Android's entry point, and the bridge to its player |

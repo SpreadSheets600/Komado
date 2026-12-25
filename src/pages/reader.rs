@@ -1,4 +1,4 @@
-use crate::app::{Route, back, swap};
+use crate::app::{NextControl, PreviousControl, Route, back, swap};
 use crate::art::{self, Art, ArtKey, Fit, Origin};
 use crate::core::Core;
 use crate::downloads;
@@ -8,6 +8,7 @@ use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour, story_order};
 use crate::overlay::{Ask, Item, form, menu, say};
 use crate::pages::stay_awake;
+use crate::steer::{self, Way};
 use crate::store::{Bookmark, Own, now};
 use crate::theme::{Backdrop, WARMTH, palette};
 use crate::ui::{self, *};
@@ -719,6 +720,10 @@ impl Reader {
                 self.settings = !self.settings;
                 self.show_controls(true, cx);
             }
+            "enter" => {
+                self.show_controls(true, cx);
+                steer::go(Way::Next, window);
+            }
             "=" | "+" => self.zoom_to(self.zoom * 1.2, middle, cx),
             "-" => self.zoom_to(self.zoom / 1.2, middle, cx),
             "0" => self.zoom_to(1., middle, cx),
@@ -1133,8 +1138,9 @@ impl Reader {
         let count = self.pages.len();
         let backwards = self.right_to_left && !self.strip();
         let fraction = if count > 1 { self.at as f32 / (count - 1) as f32 } else { 1. };
+        let step = 1. / count.saturating_sub(1).clamp(1, 20) as f32;
         let reader = cx.weak_entity();
-        let track = slider_from("page", "Page", fraction, backwards, cx, move |to, _, cx| {
+        let track = slider_from("page", "Page", fraction, step, backwards, cx, move |to, _, cx| {
             reader
                 .update(cx, |reader, cx| {
                     reader.turn_to((to * (count.max(1) - 1) as f32).round() as usize, cx);
@@ -1484,6 +1490,13 @@ impl Render for Reader {
             .id("reader")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .capture_action(cx.listener(|reader, _: &NextControl, _, cx| reader.show_controls(true, cx)))
+            .capture_action(cx.listener(|reader, _: &PreviousControl, _, cx| reader.show_controls(true, cx)))
+            .capture_key_down(cx.listener(|reader, _, window, cx| {
+                if reader.controls && !reader.focus.is_focused(window) {
+                    reader.show_controls(true, cx);
+                }
+            }))
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
             .relative()
             .size_full()
