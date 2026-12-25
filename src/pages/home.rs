@@ -271,7 +271,7 @@ impl Home {
                             .on_click(|_, window, cx| surprise::open(window, cx)),
                     )
                     .child(
-                        icon_button("party", "users", "Watch together", cx)
+                        icon_button("party", "users", "Together", cx)
                             .w(px(42.))
                             .on_click(|_, window, cx| together::open(None, window, cx)),
                     )

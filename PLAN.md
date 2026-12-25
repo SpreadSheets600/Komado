@@ -70,8 +70,9 @@ Linux and Windows is a project of its own.
 ## 5. Read together
 
 The party people already know, for manga and novels: same code, chat and voices. Whoever turns the page leads, everybody
-sees who is where, and one press brings you back to the others. Pages come from each reader's own source, or from the
-host where a guest has none. "Follow" can be switched off to read at your own pace.
+sees who is where, and one press brings you back to the others. Pages always come from the
+host: two sources cut the same chapter into different pages, and then nobody would be at the same place. "Follow" can be
+switched off to read at your own pace.
 
 ## 6. Finish
 

@@ -70,7 +70,7 @@ fn follow(cx: &mut App) {
     }
     cx.spawn(async move |cx| {
         let mut before = None;
-        let (mut code, mut seen, mut opened) = (String::new(), 0, None);
+        let (mut code, mut seen, mut opened, mut read) = (String::new(), 0, None, None);
         #[cfg(target_os = "android")]
         let mut service = crate::android::Together::default();
         loop {
@@ -90,6 +90,9 @@ fn follow(cx: &mut App) {
             #[cfg(target_os = "android")]
             service.tell(party.as_deref());
             let Some(party) = party else {
+                if read.is_some() {
+                    cx.update(app::read_along);
+                }
                 FOLLOWS.store(false, Ordering::Relaxed);
                 return;
             };
@@ -111,6 +114,13 @@ fn follow(cx: &mut App) {
                     cx.update(app::watch);
                 }
             }
+            let book = party.book_number().map(|number| (party.code.clone(), number));
+            if book != read {
+                read = book;
+                if !party.hosts {
+                    cx.update(app::read_along);
+                }
+            }
             cx.background_executor().timer(LOOK).await;
         }
     })
@@ -122,7 +132,7 @@ pub fn face_of(id: u8, size: f32, cx: &App) -> Div {
     drawn(id, size, colors.raised, colors.text)
 }
 
-fn face(member: &Member, speaks: bool, size: f32, cx: &App) -> Div {
+pub fn face(member: &Member, speaks: bool, size: f32, cx: &App) -> Div {
     let colors = palette(cx);
     let (ground, sign) = if speaks { (colors.accent, colors.on_accent) } else { (colors.raised, colors.text) };
     drawn(member.id, size, ground, sign).when(member.muted, |el| {
@@ -159,7 +169,7 @@ fn faces(party: &Party, size: f32, most: usize, cx: &App) -> Div {
         .when(more > 0, |el| el.child(div().text_size(px(13.)).child(format!("+{more}"))))
 }
 
-fn mic(party: &Party, cx: &App) -> Stateful<Div> {
+pub fn mic(party: &Party, cx: &App) -> Stateful<Div> {
     let colors = palette(cx);
     let (sign, label, ground) = if party.is_muted() {
         ("mic-off", "Let them hear you", colors.accent.opacity(0.3))
@@ -171,7 +181,7 @@ fn mic(party: &Party, cx: &App) -> Stateful<Div> {
 
 pub fn corner(cx: &App) -> Div {
     let row = div().flex().flex_none().items_center().gap(px(10.));
-    let more = icon_button("party", "users", "Watch together", cx).on_click(|_, window, cx| open(None, window, cx));
+    let more = icon_button("party", "users", "Together", cx).on_click(|_, window, cx| open(None, window, cx));
     match party::get().filter(|party| party.stage() != Stage::Opening) {
         Some(party) => row.child(faces(&party, 34., 4, cx)).child(mic(&party, cx)).child(more),
         None => row.child(more),
@@ -182,22 +192,29 @@ pub fn strip(window: &Window, cx: &App) -> Option<Div> {
     let party = party::get()?;
     let colors = palette(cx);
     let members = party.members().len();
-    let (title, about) = match (party.stage(), party.show()) {
+    let shown = party.show().map(|show| (show.title, "Back to the picture"));
+    let open_now = shown.or_else(|| Some((party.book()?.title, "Back to the pages")));
+    let (title, about) = match (party.stage(), open_now) {
         (Stage::Opening, _) if party.hosts => ("Opening the party".to_owned(), "A moment".to_owned()),
         (Stage::Opening, _) => ("Looking for the party".to_owned(), party.code.clone()),
         (Stage::Lost, _) => ("The connection is gone".to_owned(), "Trying again".to_owned()),
-        (Stage::On, Some(show)) => (show.title, "Back to the picture".to_owned()),
+        (Stage::On, Some((title, about))) => (title, about.to_owned()),
         (Stage::On, None) if members < 2 => ("Nobody is here yet".to_owned(), format!("Your code is {}", party.code)),
-        (Stage::On, None) if party.hosts => (format!("{members} together"), "Open an episode".to_owned()),
-        (Stage::On, None) => (format!("{members} together"), format!("{} chooses what plays", name(0))),
+        (Stage::On, None) if party.hosts => (format!("{members} together"), "Open an episode or a chapter".to_owned()),
+        (Stage::On, None) => (format!("{members} together"), format!("{} chooses what opens", name(0))),
     };
     let plays = !party.hosts && party.show_number().is_some();
+    let reads = !party.hosts && party.book_number().is_some();
     let words = pressable(div().id("together"), format!("{title}. {about}"), cx)
         .flex_1()
         .min_w_0()
         .child(div().text_size(px(14.)).line_height(px(19.)).font_weight(FontWeight::BOLD).truncate().child(title))
         .child(div().text_size(px(12.5)).line_height(px(17.)).truncate().text_color(colors.muted).child(about))
-        .on_click(move |_, window, cx| if plays { app::watch(cx) } else { open(None, window, cx) });
+        .on_click(move |_, window, cx| match (plays, reads) {
+            (true, _) => app::watch(cx),
+            (_, true) => app::read_along(cx),
+            _ => open(None, window, cx),
+        });
     Some(
         float(window, cx)
             .child(if members == 0 {
@@ -236,9 +253,9 @@ impl Together {
             .flex_col()
             .gap(px(18.))
             .child(cat(Pose::Play, 112.))
-            .child(title("Watch together"))
+            .child(title("Together"))
             .child(words(
-                "Everybody sees the same picture at the same moment and hears each other. No account and no name, only a code."
+                "Watch the same picture at the same moment, or read the same pages, and hear each other. No account and no name, only a code."
                     .into(),
             ))
             .child(
@@ -307,7 +324,7 @@ impl Together {
                 about.push("You");
             }
             if member.id == 0 {
-                about.push("Chooses what plays");
+                about.push("Chooses what opens");
             }
             if member.muted {
                 about.push("Muted");
@@ -328,9 +345,9 @@ impl Together {
             Stage::Opening => "Looking for the party. This can take a few seconds.",
             Stage::Lost => "The connection is gone. Trying again.",
             Stage::On if party.hosts => {
-                "Give them the code, then open an episode. Everybody can pause, go on and move in it."
+                "Give them the code, then open an episode or a chapter. Everybody can pause it, move in it and turn its pages."
             }
-            Stage::On => "The picture opens by itself. Everybody can pause, go on and move in it.",
+            Stage::On => "What is chosen opens by itself. Everybody can pause it, move in it and turn its pages.",
         };
         let waits = (party.stage() != Stage::On).then(|| spinner("party-waits", cx));
         let leave =

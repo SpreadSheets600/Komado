@@ -96,7 +96,6 @@ enum Peek {
 
 struct Nav {
     root: WeakEntity<Root>,
-    #[cfg(not(target_os = "android"))]
     window: AnyWindowHandle,
     overlay: Entity<Overlay>,
 }
@@ -153,12 +152,34 @@ pub fn downloading(cx: &mut App) {
 pub fn heard(cx: &mut App) {
     if let Some(root) = cx.global::<Nav>().root.upgrade() {
         root.update(cx, |root, cx| {
-            if let Some(Page::Novel(page)) = root.stack.last() {
-                page.update(cx, |page, cx| page.heard(cx));
+            match root.stack.last() {
+                Some(Page::Novel(page)) => page.update(cx, |page, cx| page.heard(cx)),
+                Some(Page::Reader(page)) => page.update(cx, |page, cx| page.heard(cx)),
+                _ => {}
             }
             cx.notify();
         });
     }
+}
+
+pub fn read_along(cx: &mut App) {
+    let main = cx.global::<Nav>().window;
+    let shown = main.update(cx, |_, window, cx| with_root(window, cx, Root::read_along));
+    if let Err(error) = shown {
+        log::warn!("the app's window is gone: {error}");
+    }
+}
+
+pub fn stop_reading(cx: &mut App) {
+    cx.defer(|cx| {
+        let Some(root) = cx.global::<Nav>().root.upgrade() else { return };
+        let reads = |page: &Page| matches!(page, Page::Reader(_) | Page::Novel(_));
+        if !root.read(cx).stack.iter().any(reads)
+            && let Some(party) = party::get()
+        {
+            party.close_book();
+        }
+    });
 }
 
 pub fn watch(cx: &mut App) {
@@ -393,12 +414,7 @@ pub struct Root {
 impl Root {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let overlay = cx.new(Overlay::new);
-        cx.set_global(Nav {
-            root: cx.weak_entity(),
-            #[cfg(not(target_os = "android"))]
-            window: window.window_handle(),
-            overlay: overlay.clone(),
-        });
+        cx.set_global(Nav { root: cx.weak_entity(), window: window.window_handle(), overlay: overlay.clone() });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let focus_lost = cx.on_focus_lost(window, |root, window, cx| root.take_focus(window, cx));
@@ -570,6 +586,21 @@ impl Root {
             },
         }
         self.arrive(window, cx);
+    }
+
+    fn read_along(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let borrowed = |page: &Page, cx: &App| match page {
+            Page::Reader(page) => page.read(cx).is_guest(),
+            Page::Novel(page) => page.read(cx).is_guest(),
+            _ => false,
+        };
+        let shown = self.stack.last().is_some_and(|page| borrowed(page, cx));
+        self.stack.retain(|page| !borrowed(page, cx));
+        match party::get().filter(|party| !party.hosts).and_then(|party| party.book()) {
+            Some(book) => self.go(pages::company::borrow(&book), window, cx),
+            None if shown => self.arrive(window, cx),
+            None => {}
+        }
     }
 
     fn pop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -808,7 +839,7 @@ impl Root {
                                 .on_click(|_, window, cx| pages::surprise::open(window, cx)),
                         )
                         .child(
-                            Self::row("Watch together", "users", false, cx)
+                            Self::row("Together", "users", false, cx)
                                 .on_click(|_, window, cx| pages::together::open(None, window, cx)),
                         )
                     })

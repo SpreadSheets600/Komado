@@ -2,6 +2,7 @@ pub mod activity;
 pub mod browse;
 pub mod calendar;
 pub mod chat;
+pub mod company;
 pub mod connect;
 pub mod downloads;
 pub mod entry;
