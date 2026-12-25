@@ -34,6 +34,8 @@ mod overlay;
 mod pages;
 mod party;
 mod pixel;
+#[cfg(not(target_os = "android"))]
+mod playing;
 mod search;
 mod setup;
 mod store;
@@ -138,7 +140,10 @@ fn follow_downloads(cx: &mut App) {
                 core.host.rest();
             }
             #[cfg(not(target_os = "android"))]
-            cx.update(app::follow_links);
+            cx.update(|cx| {
+                app::follow_links(cx);
+                playing::tell(cx);
+            });
             let there = waves::awake();
             if !there && !rested {
                 cx.update(app::rest);

@@ -218,6 +218,17 @@ pub fn follow_links(cx: &mut App) {
     }
 }
 
+#[cfg(windows)]
+pub fn handle(cx: &mut App) -> Option<*mut std::ffi::c_void> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let main = cx.global::<Nav>().window;
+    main.update(cx, |_, window, _| match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as *mut std::ffi::c_void),
+        _ => None,
+    })
+    .ok()?
+}
+
 pub fn rest(cx: &mut App) {
     #[cfg(not(target_os = "android"))]
     if let Some(root) = cx.global::<Nav>().root.upgrade() {

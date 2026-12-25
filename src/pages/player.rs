@@ -11,6 +11,7 @@ use crate::pages::{
 };
 use crate::party::{self, Act, Follower, Order, Party, Shown};
 use crate::pixel::stepped;
+use crate::playing::{self, Now, Playing, Press};
 use crate::subtitles::{Style, folder};
 use crate::theme::{DISPLAY, palette};
 use crate::ui::*;
@@ -129,6 +130,7 @@ impl Player {
     }
 
     fn made(work: Work, entries: Arc<Vec<Entry>>, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        playing::follow(cx.weak_entity(), cx);
         let core = Core::get(cx);
         let (tx, mut rx) = futures::channel::mpsc::channel::<()>(1);
         let tx = std::sync::Mutex::new(tx);
@@ -336,6 +338,25 @@ impl Player {
 
     fn is_paused(&self) -> bool {
         self.party().map_or(self.state.paused, |party| !party.scene().playing)
+    }
+
+    pub fn now(&self, cx: &App) -> Option<Now> {
+        self.playing.as_ref()?;
+        let what = Playing::new(&Core::get(cx), &self.work, self.entry(), self.state.duration);
+        Some(Now { what, paused: self.is_paused(), at: self.state.position })
+    }
+
+    pub fn press(&mut self, press: Press, cx: &mut Context<Self>) {
+        self.alone = 0;
+        match press {
+            Press::Toggle => self.toggle_pause(cx),
+            Press::Pause(on) if on != self.is_paused() => self.toggle_pause(cx),
+            Press::Stop if !self.is_paused() => self.toggle_pause(cx),
+            Press::Beside(forward) => self.open_beside(forward, cx),
+            Press::By(seconds) => self.seek(self.state.position + seconds, cx),
+            Press::To(place) => self.seek(place, cx),
+            Press::Pause(_) | Press::Stop => {}
+        }
     }
 
     fn beside(&self, forward: bool, cx: &App) -> Option<usize> {

@@ -66,6 +66,7 @@ those images after any UI change.
 | `src/ahead.rs` | The next chapter or episode, got ready while this one is on screen |
 | `src/video.rs` | From an episode to an address a player can open |
 | `src/subtitles.rs` | How subtitles look, for both players, and the fonts they come in. The only other file with colours |
+| `src/playing.rs` | What plays, told to the system, and its media keys (desktop) |
 | `src/mpv.rs` | libmpv, loaded at run time (desktop) |
 | `src/android.rs` | Android's entry point, and the bridge to its player |
 | `src/end_to_end.rs` | Real extensions through the real host, against `tests/site` (CI only) |
