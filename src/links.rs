@@ -14,7 +14,7 @@ pub fn asked() -> Option<String> {
 
 pub fn enter(data: &Path, link: Option<&str>) -> Result<Option<File>> {
     fs::create_dir_all(data)?;
-    let door = File::create(data.join("open.lock"))?;
+    let door = File::options().write(true).create(true).truncate(false).open(data.join("open.lock"))?;
     let taken = matches!(door.try_lock(), Err(TryLockError::WouldBlock));
     let Some(link) = link else { return Ok(Some(door)) };
     leave(data, link)?;
