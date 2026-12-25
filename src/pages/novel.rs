@@ -15,6 +15,7 @@ use crate::pages::stay_awake;
 use crate::pages::{give, listen};
 use crate::theme::{MARKS, Paper, READING, SANS, WARMTH, palette};
 use crate::ui::*;
+use crate::undo;
 use crate::voice::sentence_at;
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
@@ -272,7 +273,8 @@ impl Novel {
                     "Take the mark away",
                     "trash-2",
                     act(|novel, mark, _, cx| {
-                        novel.changed(Core::get(cx).store.remove_mark(&novel.work.key, mark), cx);
+                        undo::remove_mark(&novel.work.key, mark, cx);
+                        novel.place_marks(cx);
                     }),
                 ));
             }

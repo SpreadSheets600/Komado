@@ -14,8 +14,8 @@ use crate::pages::{
 };
 use crate::store::Saved;
 use crate::theme::palette;
-use crate::trackers;
 use crate::ui::*;
+use crate::undo;
 use crate::updates;
 use gpui::{prelude::*, *};
 use std::{cmp::Reverse, collections::HashSet};
@@ -198,10 +198,7 @@ impl Library {
                         .map(|(label, name, done)| {
                             let works = works.clone();
                             Item::new(label, name, move |_, cx| {
-                                for work in &works {
-                                    mark_all(work, done, cx);
-                                }
-                                refresh(cx);
+                                mark_all(&works, done, cx);
                             })
                         })
                         .into()
@@ -215,25 +212,11 @@ impl Library {
         let download = on("download", "download", "Download", cx).on_click(cx.listener(
             |library, event: &ClickEvent, window, cx| download_menu(library.picked(), event.position(), window, cx),
         ));
-        let remove = on("remove", "trash-2", "Remove from library", cx).on_click(cx.listener(
-            |library, event: &ClickEvent, window, cx| {
-                let works = library.picked();
-                let library = cx.weak_entity();
-                menu(some(works.len()), event.position(), window, cx, move |_| {
-                    let (works, library) = (works.clone(), library.clone());
-                    vec![Item::new("Remove from library", "trash-2", move |_, cx| {
-                        for work in &works {
-                            if let Err(error) = Core::get(cx).store.set_in_library(work, false) {
-                                say(error.to_string(), cx);
-                            }
-                        }
-                        anilist_sync::shortly();
-                        library.update(cx, |library, _| library.chosen = None).ok();
-                        refresh(cx);
-                    })]
-                });
-            },
-        ));
+        let remove = on("remove", "trash-2", "Remove from library", cx).on_click(cx.listener(|library, _, _, cx| {
+            undo::keep(&library.picked(), false, cx);
+            library.chosen = None;
+            cx.notify();
+        }));
         let done = icon_button("done", "x", "Stop choosing", cx).on_click(cx.listener(|library, _, _, cx| {
             library.chosen = None;
             cx.notify();
@@ -396,7 +379,7 @@ fn arrange_menu(at: Point<Pixels>, window: &Window, cx: &mut App) {
 
 fn category_menu(id: i64, name: String, at: Point<Pixels>, window: &Window, cx: &mut App) {
     menu(name.clone(), at, window, cx, move |cx| {
-        let name = name.clone();
+        let (name, gone) = (name.clone(), name.clone());
         let store = &Core::get(cx).store;
         let named = |setting: &'static str, label: &'static str, inside: bool| {
             let there = store.lists_with(setting).contains(&id);
@@ -424,8 +407,9 @@ fn category_menu(id: i64, name: String, at: Point<Pixels>, window: &Window, cx: 
                 });
             }),
             Item::new("Delete, and keep its titles", "trash-2", move |_, cx| {
-                Core::get(cx).store.remove_category(id).ok();
-                refresh(cx);
+                let works = Core::get(cx).store.works_in(id).unwrap_or_default();
+                let text = format!("The list “{gone}” is gone. Its titles are still here.");
+                undo::change(text, &works, |core| core.store.remove_category(id), |_| anilist_sync::shortly(), cx);
             }),
         ]
     });
@@ -468,17 +452,10 @@ fn picked(width: Pixels, cx: &App) -> Div {
         )))
 }
 
-fn mark_all(work: &Work, done: bool, cx: &mut App) {
+fn mark_all(works: &[Work], done: bool, cx: &mut App) {
     let core = Core::get(cx);
-    let entries = core.store.entries(&work.key).unwrap_or_default();
-    let all: Vec<&Entry> = entries.iter().collect();
-    if let Err(error) = core.store.set_done(work, &all, done) {
-        say(error.to_string(), cx);
-    } else if done {
-        trackers::reached(&core, work, all);
-    } else {
-        anilist_sync::went_back(&core, work);
-    }
+    let entries = |work: &Work| core.store.entries(&work.key).unwrap_or_default();
+    undo::finish(works.iter().map(|work| (work.clone(), entries(work))).collect(), done, cx);
 }
 
 fn lists_menu(works: Vec<Work>, at: Point<Pixels>, window: &Window, cx: &mut App) {
@@ -548,9 +525,7 @@ pub fn work_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
             if saved { ("Remove from library", "bookmark-check") } else { ("Add to library", "bookmark") };
         let own = work.clone();
         items.push(Item::new(label, name, move |_, cx| {
-            Core::get(cx).store.set_in_library(&own, !saved).ok();
-            anilist_sync::shortly();
-            refresh(cx);
+            undo::keep(std::slice::from_ref(&own), !saved, cx);
         }));
         let own = work.clone();
         items.push(Item::new("Edit", "pencil", move |window, cx| edit(own.clone(), window, cx)));
@@ -560,8 +535,7 @@ pub fn work_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
             {
                 let own = work.clone();
                 items.push(Item::new(label, name, move |_, cx| {
-                    mark_all(&own, done, cx);
-                    refresh(cx);
+                    mark_all(std::slice::from_ref(&own), done, cx);
                 }));
             }
         }

@@ -1,5 +1,5 @@
 use crate::core::Core;
-use crate::model::Work;
+use crate::model::{Link, Work};
 use crate::pixel::steps;
 use crate::ui::SLANT;
 use anyhow::{Context as _, Result};
@@ -68,6 +68,16 @@ impl ArtKey {
         Self { origin: Origin::Url(url.into()), fit }
     }
 
+    pub fn of_source(link: &Link, cover: &str, fit: Fit) -> Self {
+        let origin = Origin::Source {
+            pkg: link.pkg.clone().into(),
+            source: link.source.clone().into(),
+            page: json!({ "index": 0, "url": "", "imageUrl": cover }),
+            cover: true,
+        };
+        Self { origin, fit }
+    }
+
     pub fn cover(work: &Work, fit: Fit) -> Option<Self> {
         let mut cover = work.cover.clone()?;
         if cover.starts_with("file:") {
@@ -78,15 +88,7 @@ impl ArtKey {
             cover = lighter(&cover).unwrap_or(cover);
         }
         Some(match work.origin() {
-            Some(link) if work.anilist.is_none() => Self {
-                origin: Origin::Source {
-                    pkg: link.pkg.clone().into(),
-                    source: link.source.clone().into(),
-                    page: json!({ "index": 0, "url": "", "imageUrl": cover }),
-                    cover: true,
-                },
-                fit,
-            },
+            Some(link) if work.anilist.is_none() => Self::of_source(link, &cover, fit),
             _ => Self::url(cover, fit),
         })
     }

@@ -8,6 +8,7 @@ use crate::pages::library::work_menu;
 use crate::store::{Found, now};
 use crate::theme::palette;
 use crate::ui::*;
+use crate::undo;
 use crate::updates;
 use gpui::{prelude::*, *};
 use std::sync::Arc;
@@ -128,11 +129,9 @@ impl Activity {
         let action = match self.part {
             Part::New => icon_button("look", "refresh-cw", "Look for new episodes and chapters", cx)
                 .on_click(|_, _, cx| updates::check(true, cx)),
-            Part::History => icon_button("clear", "trash-2", "Clear history", cx).on_click(|event, window, cx| {
-                menu("What you finished stays finished", event.position(), window, cx, |_| {
-                    vec![Item::new("Clear all of history", "trash-2", |_, cx| forget(None, None, cx))]
-                })
-            }),
+            Part::History => {
+                icon_button("clear", "trash-2", "Clear history", cx).on_click(|_, _, cx| forget(None, None, cx))
+            }
         };
         div()
             .flex()
@@ -213,10 +212,12 @@ fn open(work: &Work, key: &str, window: &Window, cx: &mut App) {
 }
 
 fn forget(work: Option<&str>, entry: Option<&str>, cx: &mut App) {
-    if let Err(error) = Core::get(cx).store.forget(work, entry) {
-        log::error!("changing history: {error}");
-    }
-    refresh(cx);
+    let works = match work {
+        Some(work) => vec![work.to_owned()],
+        None => Core::get(cx).store.opened().unwrap_or_default(),
+    };
+    let text = "Out of history. What you finished stays finished.";
+    undo::change(text, &works, |core| core.store.forget(work, entry), |_| (), cx);
 }
 
 fn history_menu(work: Work, progress: Progress, at: Point<Pixels>, window: &Window, cx: &mut App) {

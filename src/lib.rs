@@ -41,6 +41,7 @@ mod theme;
 mod trackers;
 mod trial;
 mod ui;
+mod undo;
 mod updates;
 mod video;
 mod voice;

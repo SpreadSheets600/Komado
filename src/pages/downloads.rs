@@ -4,9 +4,10 @@ use crate::core::Core;
 use crate::downloads::{self, Download, State, size};
 use crate::mascot::Pose;
 use crate::model::Work;
-use crate::overlay::{Item, menu, say};
+use crate::overlay::say;
 use crate::theme::palette;
 use crate::ui::*;
+use crate::undo;
 use anyhow::Result;
 use gpui::{prelude::*, *};
 
@@ -215,7 +216,7 @@ fn on_device(ix: usize, kept: Kept, window: &mut Window, cx: &mut App) -> Div {
         count => format!("{count} {unit}s"),
     };
     let about = format!("{count} · {}", size(kept.bytes));
-    let (title, keys, key) = (kept.work.title.clone(), kept.keys, kept.work.key.clone());
+    let (keys, key) = (kept.keys, kept.work.key.clone());
     let own = key.clone();
     let show = (!cfg!(target_os = "android")).then(|| {
         icon_button(("folder", ix), "folder-open", "Show in its folder", cx).on_click(move |_, _, cx| {
@@ -226,18 +227,10 @@ fn on_device(ix: usize, kept: Kept, window: &mut Window, cx: &mut App) -> Div {
             }
         })
     });
-    let remove = icon_button(("remove", ix), "trash-2", "Remove from this device", cx).on_click(
-        move |event: &ClickEvent, window, cx| {
-            cx.stop_propagation();
-            let (key, keys, label) = (key.clone(), keys.clone(), format!("Remove {count}"));
-            menu(title.clone(), event.position(), window, cx, move |_| {
-                let (key, keys) = (key.clone(), keys.clone());
-                vec![Item::new(label.clone(), "trash-2", move |_, cx| {
-                    settle(downloads::remove(&Core::get(cx), &key, &keys), cx)
-                })]
-            });
-        },
-    );
+    let remove = icon_button(("remove", ix), "trash-2", "Remove from this device", cx).on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        undo::drop_downloads(&key, &keys, cx);
+    });
     div().child(
         line(ix, &kept.work, about.clone(), window, cx)
             .child(words(&kept.work.title, about, cx))

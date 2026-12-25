@@ -11,6 +11,7 @@ use crate::pages::stay_awake;
 use crate::store::{Bookmark, Own, now};
 use crate::theme::{Backdrop, WARMTH, palette};
 use crate::ui::{self, *};
+use crate::undo;
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use serde::{Deserialize, Serialize};
@@ -795,7 +796,7 @@ impl Reader {
     }
 
     fn set_bookmark(&mut self, note: Option<String>, cx: &mut Context<Self>) {
-        let store = &Core::get(cx).store;
+        let core = Core::get(cx);
         let mark = Bookmark {
             entry: self.entry().key(),
             label: self.entry().label(self.work.kind),
@@ -803,14 +804,18 @@ impl Reader {
             note: note.clone().unwrap_or_default(),
             at: now(),
         };
-        let saved = match note {
-            Some(_) => store.set_bookmark(&self.work, &mark),
-            None => store.remove_bookmark(&self.work.key, &mark),
-        };
-        if let Err(error) = saved {
+        if note.is_none() {
+            let key = self.work.key.clone();
+            let remove = |core: &Core| core.store.remove_bookmark(&key, &mark);
+            undo::change("The bookmark is gone.", std::slice::from_ref(&key), remove, |_| (), cx);
+        } else if let Err(error) = core.store.set_bookmark(&self.work, &mark) {
             say(format!("That was not saved. {error}"), cx);
         }
-        self.bookmarks = store.bookmarks(&self.work.key).unwrap_or_default();
+        self.read_bookmarks(cx);
+    }
+
+    pub fn read_bookmarks(&mut self, cx: &mut Context<Self>) {
+        self.bookmarks = Core::get(cx).store.bookmarks(&self.work.key).unwrap_or_default();
         cx.notify();
     }
 

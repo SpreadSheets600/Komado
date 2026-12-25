@@ -163,6 +163,12 @@ pub fn parse_hex(hex: &str) -> Option<Hsla> {
     (hex.len() == 7).then(|| gpui::rgb(value).into())
 }
 
+pub fn to_hex(color: Hsla) -> String {
+    let color = color.to_rgb();
+    let [red, green, blue] = [color.r, color.g, color.b].map(|part| (part * 255.).round() as u8);
+    format!("#{red:02x}{green:02x}{blue:02x}")
+}
+
 pub struct Theme {
     seed: Hsla,
     stepped: Instant,

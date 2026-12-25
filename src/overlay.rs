@@ -1,15 +1,28 @@
 use crate::app;
+use crate::core::Core;
 use crate::input::{FieldEvent, TextField};
 use crate::pages::browse::field;
 use crate::pixel::{LARGE, framed};
 use crate::theme::palette;
 use crate::ui::*;
+use anyhow::Result;
 use gpui::{prelude::*, *};
 use std::{rc::Rc, time::Duration};
 
 type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 type Items = Rc<dyn Fn(&App) -> Vec<Item>>;
 type Submit = Rc<dyn Fn(Vec<String>, &mut Window, &mut App)>;
+type Back = Box<dyn FnOnce(&Core) -> Result<()>>;
+type After = Box<dyn FnOnce(&Core) + Send>;
+
+const SAID: Duration = Duration::from_millis(3600);
+const OFFERED: Duration = Duration::from_secs(8);
+
+struct Said {
+    text: SharedString,
+    back: Option<Back>,
+    after: Option<After>,
+}
 
 pub struct Item {
     label: SharedString,
@@ -72,7 +85,7 @@ pub struct Overlay {
     focus: FocusHandle,
     layer: Option<Layer>,
     visit: usize,
-    said: Option<SharedString>,
+    said: Option<Said>,
     silence: Task<()>,
 }
 
@@ -150,23 +163,57 @@ pub fn form(
 
 pub fn say(text: impl Into<SharedString>, cx: &mut App) {
     let text = text.into();
-    app::with_overlay_later(cx, move |overlay, cx| {
-        overlay.said = Some(text);
-        overlay.silence = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(3600)).await;
-            this.update(cx, |overlay, cx| {
-                overlay.said = None;
-                cx.notify();
-            })
-            .ok();
-        });
-        cx.notify();
-    });
+    app::with_overlay_later(cx, move |overlay, cx| overlay.tell(Said { text, back: None, after: None }, SAID, cx));
+}
+
+pub fn offer(
+    text: impl Into<SharedString>,
+    back: impl FnOnce(&Core) -> Result<()> + 'static,
+    after: impl FnOnce(&Core) + Send + 'static,
+    cx: &mut App,
+) {
+    let said = Said { text: text.into(), back: Some(Box::new(back)), after: Some(Box::new(after)) };
+    app::with_overlay_later(cx, move |overlay, cx| overlay.tell(said, OFFERED, cx));
 }
 
 impl Overlay {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        cx.on_app_quit(|overlay: &mut Self, cx| {
+            if let Some(after) = overlay.said.take().and_then(|said| said.after) {
+                after(&Core::get(cx));
+            }
+            async {}
+        })
+        .detach();
         Self { focus: cx.focus_handle(), layer: None, visit: 0, said: None, silence: Task::ready(()) }
+    }
+
+    fn tell(&mut self, said: Said, during: Duration, cx: &mut Context<Self>) {
+        self.fall_silent(cx);
+        self.said = Some(said);
+        self.silence = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(during).await;
+            this.update(cx, |overlay, cx| overlay.fall_silent(cx)).ok();
+        });
+    }
+
+    fn fall_silent(&mut self, cx: &mut Context<Self>) {
+        if let Some(after) = self.said.take().and_then(|said| said.after) {
+            let core = Core::get(cx);
+            blocking::unblock(move || after(&core)).detach();
+        }
+        cx.notify();
+    }
+
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        let Some(back) = self.said.as_mut().and_then(|said| said.back.take()) else { return };
+        self.said = None;
+        match back(&Core::get(cx)) {
+            Ok(()) => say("Put back as it was.", cx),
+            Err(error) => say(format!("It could not be put back. {error}"), cx),
+        }
+        app::refresh(cx);
+        cx.notify();
     }
 
     fn open(&mut self, layer: Layer, window: &mut Window, cx: &mut Context<Self>) {
@@ -355,7 +402,12 @@ impl Render for Overlay {
             };
             div().absolute().inset_0().child(shade).child(placed)
         });
-        let said = self.said.clone().map(|text| {
+        let said = self.said.as_ref().map(|said| {
+            let text = said.text.clone();
+            let undo = said.back.is_some().then(|| {
+                button("undo", "Undo", None, Tone::Quiet, cx)
+                    .on_click(cx.listener(|overlay, _, _, cx| overlay.undo(cx)))
+            });
             div()
                 .absolute()
                 .left_0()
@@ -365,16 +417,23 @@ impl Render for Overlay {
                 .justify_center()
                 .px(px(20.))
                 .child(
-                    surface(div().min_w_0().child(text.clone()))
-                        .id("said")
-                        .role(Role::Status)
-                        .min_w_0()
-                        .max_w(px(520.))
-                        .px(px(20.))
-                        .py(px(12.))
-                        .text_size(px(14.))
-                        .line_height(px(20.))
-                        .font_weight(FontWeight::MEDIUM),
+                    surface(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(16.))
+                            .child(div().flex_1().min_w_0().child(text.clone()))
+                            .children(undo),
+                    )
+                    .id("said")
+                    .role(Role::Status)
+                    .min_w_0()
+                    .max_w(px(520.))
+                    .px(px(20.))
+                    .py(px(12.))
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .font_weight(FontWeight::MEDIUM),
                 )
                 .with_animation(ElementId::Name(text), enter.clone(), |el, t| el.opacity(t))
         });

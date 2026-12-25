@@ -27,7 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-actions!(komado, [Back, Search, NextControl, PreviousControl, ShowKeys, FoldSidebar, Surprise]);
+actions!(komado, [Back, Search, NextControl, PreviousControl, ShowKeys, FoldSidebar, Surprise, Undo]);
 
 const CONTEXT: &str = "Komado";
 
@@ -41,6 +41,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(command!("f"), Search, Some(CONTEXT)),
         KeyBinding::new(command!("b"), FoldSidebar, Some(CONTEXT)),
         KeyBinding::new(command!("r"), Surprise, Some(CONTEXT)),
+        KeyBinding::new(command!("z"), Undo, Some("Komado && !TextField")),
     ]);
 }
 
@@ -600,6 +601,8 @@ impl Root {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         match self.stack.last() {
             Some(Page::Title(page)) => page.update(cx, |page, cx| page.refresh(cx)),
+            Some(Page::Novel(page)) => page.update(cx, |page, cx| page.place_marks(cx)),
+            Some(Page::Reader(page)) => page.update(cx, |page, cx| page.read_bookmarks(cx)),
             Some(_) => {}
             None => match self.tab {
                 Tab::Home | Tab::Manga | Tab::Novels | Tab::Anime => {
@@ -1098,6 +1101,7 @@ impl Render for Root {
             .capture_key_down(cx.listener(|root, _, _, cx| root.opened(cx)))
             .on_action(|_: &Search, window, cx| search(window, cx))
             .on_action(cx.listener(|root, _: &FoldSidebar, _, cx| root.fold(cx)))
+            .on_action(cx.listener(|root, _: &Undo, _, cx| root.overlay.update(cx, |overlay, cx| overlay.undo(cx))))
             .on_action(cx.listener(|root, _: &Surprise, window, cx| {
                 if matches!(root.stack.last(), None | Some(Page::Title(_))) {
                     pages::surprise::open(window, cx);

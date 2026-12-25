@@ -15,6 +15,7 @@ use crate::pages::{
     entry::edit,
     find as finding,
     home::{save_button, works},
+    looks::{about_key, details_key, original},
     reader::bookmarks_menu,
     source::check_button,
     together,
@@ -24,6 +25,7 @@ use crate::store::now;
 use crate::theme::{DISPLAY, palette};
 use crate::trackers;
 use crate::ui::*;
+use crate::undo;
 use anyhow::Result;
 use futures::{
     FutureExt,
@@ -175,8 +177,9 @@ impl TitlePage {
     }
 
     pub fn renew(&mut self, cx: &mut Context<Self>) {
+        let core = Core::get(cx);
+        self.work = core.store.renamed(original(&core, &self.work));
         self.load_details(cx);
-        self.work = Core::get(cx).store.renamed(self.work.clone());
         self.refresh(cx);
     }
 
@@ -214,7 +217,7 @@ impl TitlePage {
         let Some(id) = self.work.anilist else {
             return self.load_source_details(cx);
         };
-        let key = format!("details-2:{id}");
+        let key = details_key(id);
         if let Some((details, age)) = core.store.cached::<Details>(&key) {
             self.show_details(details, cx);
             let fresh = if self.work.has_ended() { 7 * 86_400 } else { DETAILS_FRESH };
@@ -263,7 +266,7 @@ impl TitlePage {
     fn load_source_details(&mut self, cx: &mut Context<Self>) {
         let core = Core::get(cx);
         let Some(link) = self.work.origin().cloned() else { return };
-        let key = format!("about:{}", self.work.key);
+        let key = about_key(&self.work.key);
         if let Some((known, age)) = core.store.cached::<About>(&key) {
             self.show_about(known, cx);
             if age < DETAILS_FRESH {
@@ -573,12 +576,8 @@ impl TitlePage {
     }
 
     fn toggle_saved(&mut self, cx: &mut Context<Self>) {
-        match Core::get(cx).store.set_in_library(&self.work, !self.saved) {
-            Ok(()) => self.saved = !self.saved,
-            Err(error) => log::error!("saving {}: {error}", self.work.title),
-        }
-        anilist_sync::shortly();
-        cx.notify();
+        undo::keep(std::slice::from_ref(&self.work), !self.saved, cx);
+        self.refresh(cx);
     }
 
     fn toggle_done(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -587,6 +586,11 @@ impl TitlePage {
     }
 
     fn mark(&mut self, which: &[usize], done: bool, cx: &mut Context<Self>) {
+        if which.len() > 1 {
+            let entries = which.iter().map(|ix| self.entries[*ix].clone()).collect();
+            undo::finish(vec![(self.work.clone(), entries)], done, cx);
+            return self.refresh(cx);
+        }
         let entries: Vec<&Entry> = which.iter().map(|ix| &self.entries[*ix]).collect();
         if let Err(error) = Core::get(cx).store.set_done(&self.work, &entries, done) {
             say(format!("That was not saved. {error}"), cx);
@@ -607,9 +611,7 @@ impl TitlePage {
     }
 
     fn remove(&mut self, keys: &[String], cx: &mut Context<Self>) {
-        if let Err(error) = downloads::remove(&Core::get(cx), &self.work.key, keys) {
-            say(error.to_string(), cx);
-        }
+        undo::drop_downloads(&self.work.key, keys, cx);
         self.refresh(cx);
     }
 
@@ -1182,6 +1184,17 @@ impl TitlePage {
                     cx.notify();
                 }))
         });
+        let note = Core::get(cx).store.own(&self.work.key).note;
+        let note = (!note.is_empty()).then(|| {
+            div()
+                .flex()
+                .gap(px(8.))
+                .max_w(px(700.))
+                .text_size(px(15.))
+                .line_height(px(24.))
+                .child(icon("pencil", 24., colors.accent))
+                .child(div().flex_1().min_w_0().child(note))
+        });
         let mut facts = self.work.facts.iter();
         let kind = self.work.kind.shelf();
         let above = match facts.next() {
@@ -1209,6 +1222,7 @@ impl TitlePage {
             .children(
                 self.work.credit.clone().map(|name| div().text_size(px(14.)).text_color(colors.muted).child(name)),
             )
+            .children(note)
             .child(
                 div()
                     .flex()

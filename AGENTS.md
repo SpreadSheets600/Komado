@@ -49,6 +49,8 @@ those images after any UI change.
 | `src/marks.rs` | Sentences someone marked in a novel, found again when the chapter changed |
 | `src/search.rs` | Searching novels, by words and by meaning, and the small model for the second |
 | `src/pages/find.rs` | The dialog that searches a novel and lists its marks |
+| `src/undo.rs` | What can be taken back: a change to titles, a mark, downloads that went |
+| `src/pages/entry.rs`, `src/pages/looks.rs` | The dialog of a title: its place on someone's list, and the name, cover, colour and note they give it |
 | `src/aloud.rs` | Reading a novel aloud, from chapter to chapter, whichever page is open |
 | `src/party/` | Watching together: `mod.rs` who is there and what they are told, `pace.rs` how players stay in step, `share.rs` the video from the host to the guests, `talk.rs` the voices |
 | `src/updates.rs` | Looking for new episodes and chapters |

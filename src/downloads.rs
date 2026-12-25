@@ -178,15 +178,43 @@ pub fn add(core: &Core, work: &Work, entries: &[&Entry]) -> Result<()> {
 
 pub fn remove(core: &Core, work: &str, keys: &[String]) -> Result<()> {
     for key in keys {
-        let Some(download) = core.store.download(work, key)? else { continue };
-        core.store.remove_download(work, key)?;
-        let folder = Path::new(&download.folder);
-        if folder.is_dir() {
-            fs::remove_dir_all(folder)?;
+        if let Some(download) = core.store.download(work, key)? {
+            erase(core, &download)?;
         }
-        folder.parent().map(fs::remove_dir);
     }
     core.queue.changed();
+    Ok(())
+}
+
+fn erase(core: &Core, download: &Download) -> Result<()> {
+    core.store.remove_download(&download.work.key, &download.entry.key())?;
+    let folder = Path::new(&download.folder);
+    if folder.is_dir() {
+        fs::remove_dir_all(folder)?;
+    }
+    folder.parent().map(fs::remove_dir);
+    Ok(())
+}
+
+pub fn hide(core: &Core, work: &str, keys: &[String]) -> Result<Vec<Download>> {
+    let all = core.store.downloads_of(work)?.into_iter().filter(|download| keys.contains(&download.entry.key()));
+    let (here, coming): (Vec<_>, Vec<_>) = all.partition(|download| download.state == State::Done);
+    coming.iter().try_for_each(|download| erase(core, download))?;
+    for download in &here {
+        core.store.hide_download(work, &download.entry.key());
+    }
+    core.queue.changed();
+    Ok(here)
+}
+
+pub fn remove_hidden(core: &Core, hidden: &[Download]) -> Result<()> {
+    for download in hidden {
+        let (work, key) = (&download.work.key, download.entry.key());
+        if core.store.is_hidden(work, &key) {
+            erase(core, download)?;
+            core.store.show_downloads(work, &[key]);
+        }
+    }
     Ok(())
 }
 

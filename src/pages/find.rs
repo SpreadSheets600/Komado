@@ -12,6 +12,7 @@ use crate::pixel::{LARGE, framed};
 use crate::search::{self, Chapter, Hit, Meaning};
 use crate::theme::{MARKS, palette};
 use crate::ui::*;
+use crate::undo;
 use anyhow::Result;
 use gpui::{prelude::*, *};
 use std::{collections::HashSet, ops::Range, sync::Arc, time::Duration};
@@ -44,7 +45,6 @@ struct Find {
     novel: Option<WeakEntity<Novel>>,
     ix: usize,
     field: Entity<TextField>,
-    marks: Vec<Mark>,
     chapters: Option<Arc<Vec<Chapter>>>,
     learned: Option<Arc<Learned>>,
     offer: Offer,
@@ -77,7 +77,6 @@ pub fn open(work: Work, entries: Arc<Vec<Entry>>, here: Option<Here>, window: &W
             None => (None, 0, None),
         };
         let mut page = Find {
-            marks: core.store.marks(&work.key).unwrap_or_default(),
             work,
             entries,
             novel,
@@ -251,10 +250,7 @@ impl Find {
     }
 
     fn remove(&mut self, mark: &Mark, cx: &mut Context<Self>) {
-        if let Err(error) = Core::get(cx).store.remove_mark(&self.work.key, mark) {
-            say(format!("The mark is still there. {error}"), cx);
-        }
-        self.marks = Core::get(cx).store.marks(&self.work.key).unwrap_or_default();
+        undo::remove_mark(&self.work.key, mark, cx);
         if let Some(novel) = self.novel.as_ref().and_then(|novel| novel.upgrade()) {
             novel.update(cx, |novel, cx| novel.place_marks(cx));
         }
@@ -351,11 +347,11 @@ impl Render for Find {
         let mut body = Vec::new();
         if self.asked.is_empty() {
             body.push(title("Marks").into_any_element());
-            if self.marks.is_empty() {
+            let marks = Core::get(cx).store.marks(&self.work.key).unwrap_or_default();
+            if marks.is_empty() {
                 let empty = "Nothing is marked yet. Hold a sentence, or right-click it, to mark it.";
                 body.push(about(empty.into()).into_any_element());
             }
-            let marks = self.marks.clone();
             body.extend(marks.iter().enumerate().map(|(ix, mark)| self.mark(ix, mark, cx).into_any_element()));
         } else if let Some(chapters) = &self.chapters {
             let place = match (self.novel.is_some(), chapters.len()) {

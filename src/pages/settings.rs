@@ -420,6 +420,7 @@ fn keys(cx: &App) -> Div {
     let search = if cfg!(target_os = "macos") { "⌘F or /" } else { "Ctrl F or /" };
     let sidebar = if cfg!(target_os = "macos") { "⌘B" } else { "Ctrl B" };
     let surprise = if cfg!(target_os = "macos") { "⌘R" } else { "Ctrl R" };
+    let undo = if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl Z" };
     let places: [(&str, &[(&str, &str)]); 4] = [
         (
             "Everywhere",
@@ -429,6 +430,7 @@ fn keys(cx: &App) -> Div {
                 ("Esc", "Back"),
                 (sidebar, "Show or hide the sidebar"),
                 (surprise, "A title at random"),
+                (undo, "Undo, while the message is there"),
                 ("?", "This list"),
                 ("Right click", "More about a title"),
             ],
