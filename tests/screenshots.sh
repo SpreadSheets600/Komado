@@ -79,7 +79,7 @@ for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321 520 324" \
     shoot "$kind-extensions" "$size" extensions 5
     shoot "$kind-tester" "$size" extensions 5 "mousemove $test_x $test_y click 1 type --args 1 fixture key Return sleep 7"
     shoot "$kind-settings" "$size" settings 5
-    for part in watching sync subtitles connect; do
+    for part in watching about sync subtitles connect; do
         shoot "$kind-settings-$part" "$size" "settings:$part" 5
     done
     shoot "$kind-reader" "$size" "resume:$manga" 14 "click 1"
