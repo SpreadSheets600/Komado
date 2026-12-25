@@ -40,6 +40,11 @@ pub enum Sleep {
     Chapter,
 }
 
+enum Wanted {
+    Part(usize),
+    Place(usize, usize),
+}
+
 struct Session {
     number: usize,
     work: Work,
@@ -47,8 +52,9 @@ struct Session {
     ix: usize,
     clips: VecDeque<Clip>,
     at: usize,
-    wanted: Option<usize>,
-    from: usize,
+    wanted: Option<Wanted>,
+    target: Option<(usize, Range<usize>)>,
+    from: (usize, usize),
     paused: Option<Instant>,
     sleep: Sleep,
 }
@@ -89,17 +95,23 @@ pub fn now() -> Option<Now> {
         work: session.work.clone(),
         entries: session.entries.clone(),
         ix: session.ix,
-        place: session.clips.front().map(|clip| (clip.block, clip.range.clone())),
+        place: session.place(),
         paused: session.paused.is_some(),
         sleep: session.sleep,
     })
+}
+
+impl Session {
+    fn place(&self) -> Option<(usize, Range<usize>)> {
+        self.target.clone().or_else(|| self.clips.front().map(|clip| (clip.block, clip.range.clone())))
+    }
 }
 
 pub fn is_on() -> bool {
     SESSION.lock().unwrap().is_some()
 }
 
-pub fn start(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize, block: usize) {
+pub fn start(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize, from: (usize, usize)) {
     let number = SESSIONS.fetch_add(1, Ordering::Relaxed) + 1;
     *SESSION.lock().unwrap() = Some(Session {
         number,
@@ -109,7 +121,8 @@ pub fn start(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize, block:
         clips: VecDeque::new(),
         at: 0,
         wanted: None,
-        from: block,
+        target: None,
+        from,
         paused: None,
         sleep: Sleep::No,
     });
@@ -166,14 +179,24 @@ pub fn skip(forward: bool) {
             return;
         }
         session.clips.clear();
-        session.wanted = Some(if forward { part + 1 } else { part.saturating_sub(1) });
+        session.wanted = Some(Wanted::Part(if forward { part + 1 } else { part.saturating_sub(1) }));
+    });
+}
+
+pub fn go_to(block: usize, sentence: Range<usize>) {
+    change(|session| {
+        session.clips.clear();
+        session.at = 0;
+        session.wanted = Some(Wanted::Place(block, sentence.start));
+        session.target = Some((block, sentence));
+        session.paused = None;
     });
 }
 
 pub fn again() {
     change(|session| {
         if let Some(clip) = session.clips.front() {
-            session.wanted = Some(clip.part);
+            session.wanted = Some(Wanted::Part(clip.part));
             session.clips.clear();
             session.at = 0;
         }
@@ -231,7 +254,7 @@ fn read(core: &Core, number: usize) -> Result<()> {
         let Some(mut held) = session(number) else { return Ok(()) };
         let Some(now) = held.as_mut() else { return Ok(()) };
         now.ix = ix;
-        now.from = 0;
+        now.from = (0, 0);
         if now.sleep == Sleep::Chapter {
             now.sleep = Sleep::No;
             now.paused = Some(Instant::now());
@@ -239,6 +262,11 @@ fn read(core: &Core, number: usize) -> Result<()> {
         drop(held);
         changed();
     }
+}
+
+fn part_at(parts: &[Part], place: (usize, usize)) -> usize {
+    let after = parts.iter().position(|part| (part.block, part.range.end) > place);
+    after.unwrap_or(parts.len().saturating_sub(1))
 }
 
 struct Chapter<'a> {
@@ -271,7 +299,8 @@ impl Chapter<'_> {
                 parts = crate::voice::parts(self.blocks, two);
                 next = None;
                 change(|now| {
-                    now.from = now.clips.front().map(|clip| clip.block).or(marked).unwrap_or(now.from);
+                    let place = now.place().map(|(block, range)| (block, range.start));
+                    now.from = place.or(marked.map(|block| (block, 0))).unwrap_or(now.from);
                     now.wanted = None;
                     now.clips.clear();
                     now.at = 0;
@@ -289,8 +318,11 @@ impl Chapter<'_> {
             if now.paused.is_some_and(|since| since.elapsed() > LEFT_ALONE) {
                 return Ok(false);
             }
-            let start = || parts.iter().position(|part| part.block >= now.from).unwrap_or(0);
-            let at = now.wanted.take().or(next).unwrap_or_else(start);
+            let at = match now.wanted.take() {
+                Some(Wanted::Part(part)) => part,
+                Some(Wanted::Place(block, start)) => part_at(&parts, (block, start)),
+                None => next.unwrap_or_else(|| part_at(&parts, now.from)),
+            };
             next = Some(at);
             let (block, paused) = (now.clips.front().map(|clip| clip.block), now.paused.is_some());
             let waiting: usize = now.clips.iter().map(|clip| clip.sound.len()).sum();
@@ -327,6 +359,7 @@ impl Chapter<'_> {
         let sound = voice.say(part, manner, rate)?;
         let Some(mut held) = session(self.number) else { return Ok(false) };
         let Some(now) = held.as_mut().filter(|now| now.wanted.is_none()) else { return Ok(false) };
+        now.target = None;
         now.clips.push_back(Clip { part: at, block: part.block, range: part.range.clone(), sound });
         drop(held);
         changed();

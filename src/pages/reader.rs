@@ -8,7 +8,7 @@ use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour, story_order};
 use crate::overlay::{Ask, Item, form, menu, say};
 use crate::pages::stay_awake;
-use crate::store::{Bookmark, Own};
+use crate::store::{Bookmark, Own, now};
 use crate::theme::{Backdrop, WARMTH, palette};
 use crate::ui::{self, *};
 use anyhow::{Result, ensure};
@@ -801,6 +801,7 @@ impl Reader {
             label: self.entry().label(self.work.kind),
             page: self.at,
             note: note.clone().unwrap_or_default(),
+            at: now(),
         };
         let saved = match note {
             Some(_) => store.set_bookmark(&self.work, &mark),

@@ -1,24 +1,15 @@
 use crate::core::Core;
+use crate::downloads::{self, File};
 use crate::model::{Block, BlockKind};
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result};
 use loqui_g2p::{Dialect, G2p, OovFallback, UNKNOWN};
-use sha2::{Digest, Sha256};
 use sherpa_onnx::{
     GenerationConfig, LinearResampler, OfflineTts, OfflineTtsConfig, OfflineTtsKokoroModelConfig,
     OfflineTtsModelConfig, OfflineTtsSupertonicModelConfig,
 };
-use std::{
-    cell::OnceCell,
-    fs,
-    io::{Read, Write},
-    ops::Range,
-    path::PathBuf,
-    sync::Mutex,
-    time::Duration,
-};
+use std::{cell::OnceCell, fs, ops::Range, path::PathBuf};
 use unicode_segmentation::UnicodeSegmentation;
 
-type File = (&'static str, u64, &'static str);
 type Choice = (&'static str, &'static str);
 
 const SUPERTONIC: &str = "https://huggingface.co/csukuangfj2/sherpa-onnx-supertonic-3-tts-int8-2026-05-11/resolve/cca5a0e6c96e1d2c720986bf7e75fcc81dee3ae4";
@@ -180,9 +171,7 @@ impl Model {
     }
 
     pub fn is_here(self, core: &Core) -> bool {
-        let folder = self.folder(core);
-        let whole = |(name, size, _): &File| fs::metadata(folder.join(name)).is_ok_and(|file| file.len() == *size);
-        self.files().1.iter().all(whole)
+        downloads::are_here(&self.folder(core), self.files().1)
     }
 
     pub fn remove(self, core: &Core) -> Result<()> {
@@ -190,45 +179,8 @@ impl Model {
     }
 
     pub fn fetch(self, core: &Core, told: impl Fn(f32)) -> Result<()> {
-        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-        let _held = ONE_AT_A_TIME.lock().unwrap();
-        let folder = self.folder(core);
-        fs::create_dir_all(&folder)?;
         let (from, files) = self.files();
-        let mut done = 0;
-        for &(name, size, hash) in files {
-            let file = folder.join(name);
-            if fs::metadata(&file).is_ok_and(|file| file.len() == size) {
-                done += size;
-                continue;
-            }
-            let part = folder.join(format!("{name}.part"));
-            let request = core.http.get(format!("{from}/{name}")).config();
-            let mut answer = request
-                .timeout_global(Some(Duration::from_secs(3600)))
-                .timeout_recv_response(Some(Duration::from_secs(30)))
-                .build()
-                .call()
-                .context("The voice could not be downloaded. Check your connection.")?;
-            let mut from = answer.body_mut().as_reader().take(size + 1);
-            let (mut to, mut sum) = (fs::File::create(&part)?, Sha256::new());
-            let mut piece = vec![0; 256 << 10];
-            loop {
-                let read = from.read(&mut piece).context("The download stopped. Try again.")?;
-                if read == 0 {
-                    break;
-                }
-                to.write_all(&piece[..read])?;
-                sum.update(&piece[..read]);
-                done += read as u64;
-                told(done as f32 / self.size() as f32);
-            }
-            to.sync_all()?;
-            let sum: String = sum.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
-            ensure!(sum == hash, "The voice arrived damaged. Try again.");
-            fs::rename(part, file)?;
-        }
-        Ok(())
+        downloads::fetch_files(core, &self.folder(core), from, files, told)
     }
 
     fn config(self, core: &Core) -> OfflineTtsModelConfig {
@@ -393,7 +345,7 @@ pub struct Part {
 pub fn parts(blocks: &[Block], two: bool) -> Vec<Part> {
     let mut all = Vec::new();
     for (block, found) in blocks.iter().enumerate() {
-        let text: String = found.runs.iter().map(|run| run.text.as_str()).collect();
+        let text = found.text();
         let after = match found.kind {
             BlockKind::Image => continue,
             BlockKind::Break => {
@@ -466,6 +418,16 @@ fn sentences(text: &str) -> Vec<Range<usize>> {
     found.into_iter().flat_map(|range| shorter(text, range)).collect()
 }
 
+pub fn sentence_at(text: &str, byte: usize) -> Option<Range<usize>> {
+    let mut all = sentences(text);
+    let at = all.iter().position(|range| byte < range.end).unwrap_or(all.len().checked_sub(1)?);
+    let range = all.swap_remove(at);
+    let said = &text[range.clone()];
+    let start = range.start + said.len() - said.trim_start().len();
+    let end = range.start + said.trim_end().len();
+    (start < end).then_some(start..end)
+}
+
 fn shorter(text: &str, mut range: Range<usize>) -> Vec<Range<usize>> {
     let mut pieces = Vec::new();
     while text[range.clone()].chars().count() > LONGEST {
@@ -521,7 +483,7 @@ mod tests {
         assert_eq!(of(1).next_back().unwrap().pause, 1.1);
         assert_eq!(of(5).map(|part| part.range.len()).sum::<usize>(), long.len());
         for part in parts.iter().chain(&told_by_two) {
-            let text: String = blocks[part.block].runs.iter().map(|run| run.text.as_str()).collect();
+            let text = blocks[part.block].text();
             assert_eq!(text[part.range.clone()].trim(), part.text);
         }
     }

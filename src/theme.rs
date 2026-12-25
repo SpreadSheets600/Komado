@@ -20,6 +20,13 @@ pub const ACCENTS: [(&str, &str, Hsla); 7] = [
     ("plum", "Plum", hsla(0.88, 0.6, 0.65, 1.)),
 ];
 
+pub const MARKS: [(&str, Hsla); 4] = [
+    ("Yellow", hsla(0.13, 0.9, 0.55, 1.)),
+    ("Green", hsla(0.36, 0.6, 0.48, 1.)),
+    ("Blue", hsla(0.57, 0.8, 0.58, 1.)),
+    ("Pink", hsla(0.92, 0.75, 0.62, 1.)),
+];
+
 pub const WARMTH: Hsla = hsla(0.08, 1., 0.45, 1.);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
