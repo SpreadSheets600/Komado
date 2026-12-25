@@ -1,6 +1,7 @@
 use crate::app::{Back, NextControl, PreviousControl, back, pop_in, pop_out, stop_watching};
 use crate::core::Core;
 use crate::downloads;
+use crate::glimpse::Glimpse;
 use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work};
 use crate::mpv::{Mpv, State, Track};
@@ -10,7 +11,7 @@ use crate::pages::{
     pictures, stay_awake, subtitles, together,
 };
 use crate::party::{self, Act, Follower, Order, Party, Shown};
-use crate::pixel::stepped;
+use crate::pixel::{framed, stepped};
 use crate::playing::{self, Now, Playing, Press};
 use crate::steer::{self, Area};
 use crate::subtitles::{Style, folder};
@@ -23,7 +24,9 @@ use anyhow::Result;
 use futures::StreamExt;
 use gpui::{prelude::*, *};
 use std::{
+    cell::Cell,
     path::PathBuf,
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -100,6 +103,9 @@ pub struct Player {
     shared: Option<u64>,
     tried: bool,
     follower: Follower,
+    bar: Rc<Cell<Bounds<Pixels>>>,
+    peek: Option<f32>,
+    glimpse: Option<Entity<Glimpse>>,
     chat: Entity<Chat>,
     chatting: bool,
     lively: usize,
@@ -231,6 +237,9 @@ impl Player {
             shared: None,
             tried: false,
             follower: Follower::default(),
+            bar: Rc::default(),
+            peek: None,
+            glimpse: None,
             chat: cx.new(|cx| Chat::new(window, cx)),
             chatting: false,
             lively: 0,
@@ -478,6 +487,7 @@ impl Player {
     }
 
     fn load(&mut self, video: Video, cx: &mut Context<Self>) {
+        self.glimpse = None;
         self.playing = Some(video);
         if let Some(party) = &party::get().filter(|party| !self.guest && party.hosts) {
             self.share(party, cx);
@@ -489,12 +499,7 @@ impl Player {
         let store = &Core::get(cx).store;
         let (Some(mpv), Some(video)) = (&self.mpv, &self.playing) else { return };
         let party = party::get().filter(|party| self.guest || party.hosts);
-        mpv.command(&["change-list", "http-header-fields", "clr", ""]);
-        for (name, value) in &video.headers {
-            if !name.contains(['\r', '\n']) && !value.contains(['\r', '\n']) {
-                mpv.command(&["change-list", "http-header-fields", "append", &format!("{name}: {value}")]);
-            }
-        }
+        mpv.send_headers(&video.headers);
         mpv.set("hr-seek-demuxer-offset", "0");
         let start = if self.start < 0.5 { "none".to_owned() } else { format!("{:.1}", self.start) };
         let speed = if party.is_some() { self.follower.speed() } else { self.speed };
@@ -725,6 +730,55 @@ impl Player {
         self.show_controls(cx);
     }
 
+    fn peek(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let bar = self.bar.get();
+        let share = ((x - bar.left()) / bar.size.width.max(px(1.))).clamp(0., 1.);
+        let at = share as f64 * self.state.duration;
+        self.peek = (self.state.duration > 0.).then_some(share);
+        if self.glimpse.is_none()
+            && !self.guest
+            && !self.opening
+            && let Some(video) = self.playing.clone()
+        {
+            let core = Core::get(cx);
+            let fonts = folder(&core).unwrap_or_else(|_| core.data.clone());
+            self.glimpse = Some(cx.new(|cx| Glimpse::new(video, fonts, at, cx)));
+        }
+        if let Some(glimpse) = &self.glimpse {
+            glimpse.update(cx, |glimpse, _| glimpse.look(at));
+        }
+        cx.notify();
+    }
+
+    fn peeked(&self, cx: &App) -> Option<Div> {
+        let share = self.peek?;
+        let colors = palette(cx);
+        let seen = self.glimpse.as_ref().is_some_and(|glimpse| glimpse.read(cx).shows());
+        let (all, wide) = (self.bar.get().size.width, px(if seen { 232. } else { 72. }));
+        let left = (all * share - wide / 2.).min(all - wide).max(px(0.));
+        let time = div()
+            .relative()
+            .px(px(10.))
+            .py(px(4.))
+            .text_size(px(14.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(framed(colors.surface, colors.line, 2.))
+            .child(div().relative().child(clock(share as f64 * self.state.duration)));
+        Some(
+            div()
+                .absolute()
+                .bottom(px(40.))
+                .left(left)
+                .w(wide)
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(4.))
+                .children(self.glimpse.clone())
+                .child(time),
+        )
+    }
+
     fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
         self.volume = volume.clamp(0., 1.);
         self.set("volume", &format!("{:.0}", self.volume * 100.));
@@ -836,6 +890,9 @@ impl Player {
             cx.background_executor().timer(Duration::from_millis(2800)).await;
             this.update(cx, |player, cx| {
                 player.controls = player.is_paused() || player.panel || player.frame.is_none();
+                if !player.controls {
+                    player.peek = None;
+                }
                 player.lift(cx);
                 cx.notify();
             })
@@ -980,6 +1037,21 @@ impl Player {
         let track = slider_from("seek", "Position", fraction, beat, false, cx, move |to, _, cx| {
             player.update(cx, |player, cx| player.seek(to as f64 * player.state.duration, cx)).ok();
         });
+        let bar = self.bar.clone();
+        let track = div()
+            .id("over-seek")
+            .relative()
+            .flex_1()
+            .child(canvas(move |bounds, _, _| bar.set(bounds), |_, _, _, _| {}).absolute().size_full())
+            .child(track)
+            .children(self.peeked(cx))
+            .on_mouse_move(cx.listener(|player, event: &MouseMoveEvent, _, cx| player.peek(event.position.x, cx)))
+            .on_hover(cx.listener(|player, over, _, cx| {
+                if !over {
+                    player.peek = None;
+                    cx.notify();
+                }
+            }));
         let player = cx.weak_entity();
         let volume = slider("volume", "Volume", if self.muted { 0. } else { self.volume }, cx, move |to, _, cx| {
             player.update(cx, |player, cx| player.set_volume(to, cx)).ok();
@@ -1030,7 +1102,7 @@ impl Player {
                     .items_center()
                     .gap(px(12.))
                     .child(time(clock(at)))
-                    .child(track.flex_1())
+                    .child(track)
                     .child(time(clock(total)).text_right().text_color(colors.muted)),
             )
             .child(

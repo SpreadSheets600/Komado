@@ -107,6 +107,7 @@ for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321 520 324" \
     choose look.accent
 done
 shoot desktop-opening 1440x900 opening 1.2
+shoot desktop-peek 1440x900 "resume:$anime" 16 "mousemove 900 804 sleep 2 mousemove 960 804 sleep 1"
 shoot desktop-more 1440x900 title:16498 12 "mousemove 477 521 click 1 sleep 8 mousemove 900 700 click --repeat 5 --delay 60 5 sleep 2"
 choose look.folded 1
 shoot desktop-folded 1440x900 home 12

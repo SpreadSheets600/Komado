@@ -18,6 +18,8 @@ mod downloads;
 #[cfg(all(test, not(target_os = "android")))]
 mod end_to_end;
 mod extensions;
+#[cfg(not(target_os = "android"))]
+mod glimpse;
 mod host;
 mod input;
 #[cfg(not(target_os = "android"))]

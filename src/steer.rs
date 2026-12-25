@@ -345,7 +345,8 @@ fn follow(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Way, nearest};
+    use gpui::{Bounds, Pixels, point, px, size};
 
     fn at(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
