@@ -14,7 +14,6 @@ shoot() {
     sleep "$wait"
     if kill -0 "$komado" 2>/dev/null; then
         if [ -n "$pointer" ]; then
-            # shellcheck disable=SC2086
             DISPLAY=:77 xdotool $pointer
             sleep 1
         fi
@@ -103,4 +102,12 @@ shoot desktop-opening 1440x900 opening 1.2
 choose look.folded 1
 shoot desktop-folded 1440x900 home 12
 shoot desktop-folded-library 1440x900 library 8
+
+link=$(python3 tests/site/setup.py "$KOMADO_TEST_REPO" mangayomi.7.en mangayomi.8.en mangayomi.9.en lnreader.gone)
+for view in "desktop 1440x900" "phone 390x844"; do
+    read -r kind size <<<"$view"
+    XDG_DATA_HOME=$(mktemp -d)
+    (sleep 7 && env -u DISPLAY "$app" "$link") &
+    shoot "$kind-setup" "$size" extensions 16
+done
 exit $failed

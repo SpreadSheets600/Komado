@@ -14,6 +14,7 @@ use crate::pages::{
 };
 use crate::party;
 use crate::pixel::{LARGE, STEP, block, framed, stepped};
+use crate::setup;
 use crate::theme::{DISPLAY, Palette, SANS, Theme, VERMILION, palette};
 use crate::trackers::Service;
 use crate::ui::{
@@ -180,6 +181,31 @@ pub fn stop_watching(window: &Window, cx: &mut App) {
             root.pop(window, cx);
         }
     });
+}
+
+fn follow_link(link: &str, window: &Window, cx: &mut App) {
+    if let Some(found) = setup::find(link) {
+        pages::setup::open(found, window, cx);
+    } else if let Some(code) = party::read_code(link) {
+        pages::together::open(Some(code), window, cx);
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn follow_links(cx: &mut App) {
+    let Some(nav) = cx.try_global::<Nav>() else { return };
+    let main = nav.window;
+    if nav.root.upgrade().is_none_or(|root| root.read(cx).lock.is_some()) {
+        return;
+    }
+    let Some(link) = crate::links::take(&Core::get(cx).data) else { return };
+    let shown = main.update(cx, |_, window, cx| {
+        window.activate_window();
+        follow_link(&link, window, cx);
+    });
+    if let Err(error) = shown {
+        log::warn!("the app's window is gone: {error}");
+    }
 }
 
 pub fn rest(cx: &mut App) {
@@ -436,8 +462,8 @@ impl Root {
 
     fn open_party(&self, window: &Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "android")]
-        if let Some(code) = crate::android::link().and_then(|link| party::read_code(&link)) {
-            pages::together::open(Some(code), window, cx);
+        if let Some(link) = crate::android::link() {
+            follow_link(&link, window, cx);
         }
         #[cfg(not(target_os = "android"))]
         if let Ok(asked) = std::env::var("KOMADO_PARTY") {

@@ -5,7 +5,6 @@ internal const val MANGAYOMI_RUNTIME = """
     const host = (...request) => JSON.parse(__host(JSON.stringify(request)));
 
     const find = (element, how, what) => host("find", element.key, how, what).map((key) => new Element(key));
-    // Scripts read missing elements without checking: everything about them is empty.
     const first = (element, how, what) => find(element, how, what)[0] ?? new Element(null);
 
     class Element {
@@ -105,7 +104,6 @@ internal const val MANGAYOMI_RUNTIME = """
         }
     }
 
-    // The extension's settings, with what was chosen in the app or its own defaults.
     const settings = () =>
         __extension.getSourcePreferences().map(({ key, id, sourceId, ...kinds }) => {
             const [kind, own] = Object.entries(kinds).find(([, own]) => own != null);
@@ -119,7 +117,6 @@ internal const val MANGAYOMI_RUNTIME = """
             };
         });
 
-    // Its filters as the app has them (Codec.filters).
     const filterTypes = {
         HeaderFilter: "header", SelectFilter: "select", TextFilter: "text", CheckBox: "checkbox",
         TriState: "tristate", SortFilter: "sort", GroupFilter: "group",
@@ -152,7 +149,6 @@ internal const val MANGAYOMI_RUNTIME = """
                 const state = filter.state ?? untouched[filter.type_name];
                 return { ...filter, state: Array.isArray(state) ? fill(state) : state };
             });
-            // Many extensions have none, and say so by throwing.
             try {
                 return fill(this.getFilterList());
             } catch {
@@ -172,7 +168,6 @@ internal const val MANGAYOMI_RUNTIME = """
                 return [];
             }
         }
-        // As in Mangayomi, unless it says otherwise.
         __latest() {
             try {
                 return this.supportsLatest !== false;
@@ -213,7 +208,6 @@ internal const val MANGAYOMI_RUNTIME = """
         Object.defineProperty(String.prototype, name, { value, configurable: true, writable: true });
     }
 
-    // Packed scripts unpack themselves once they are not passed to eval.
     const unpacked = (text) => [...String(text).matchAll(/eval(\(function\(p,\s*a,\s*c,\s*k,\s*e,\s*[rd]\)[\s\S]*?\.split\(['"]\|['"]\)[^)]*\)\))/g)]
         .map((found) => (0, eval)(found[1]));
     const log = (...parts) =>

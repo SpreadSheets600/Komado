@@ -62,15 +62,21 @@ val runtimeImage by tasks.registering {
         val dir = out.get().asFile
         dir.deleteRecursively()
         val javaHome = File(System.getProperty("java.home"))
-        val jlink = File(javaHome, "bin/jlink" + if (System.getProperty("os.name").startsWith("Windows")) ".exe" else "")
+        val suffix = if (System.getProperty("os.name").startsWith("Windows")) ".exe" else ""
+        val run = { program: File, args: List<String> ->
+            val process = ProcessBuilder(listOf(program.path) + args).redirectErrorStream(true).start()
+            val log = process.inputStream.bufferedReader().readText()
+            check(process.waitFor() == 0) { "${program.name} failed:\n$log" }
+        }
         val major = JavaVersion.current().majorVersion.toInt()
-        val process =
-            ProcessBuilder(
-                jlink.path, "--add-modules", runtimeModules.joinToString(","), "--strip-debug", "--no-header-files",
+        run(
+            File(javaHome, "bin/jlink$suffix"),
+            listOf(
+                "--add-modules", runtimeModules.joinToString(","), "--strip-debug", "--no-header-files",
                 "--no-man-pages", "--compress", if (major >= 21) "zip-6" else "2", "--output", dir.path,
-            ).redirectErrorStream(true).start()
-        val log = process.inputStream.bufferedReader().readText()
-        check(process.waitFor() == 0) { "jlink failed:\n$log" }
+            ),
+        )
+        run(File(dir, "bin/java$suffix"), listOf("-XX:+UseG1GC", "-Xshare:dump"))
         val lib = File(dir, "lib/host").apply { mkdirs() }
         val keep = sqliteNative()
         for (jar in layout.buildDirectory.dir("install/scancore-host/lib").get().asFile.listFiles()!!) {

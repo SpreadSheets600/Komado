@@ -65,6 +65,5 @@ for name in paused moved; do
     echo "$name: the two pictures differ by $apart"
     python3 -c "import sys; sys.exit(float('$apart') > 0.05)" || { echo "::error::Not the same picture when $name"; failed=1; }
 done
-# shellcheck disable=SC2086
 kill $screens
 exit $failed

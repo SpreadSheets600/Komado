@@ -23,6 +23,7 @@ android {
             keyPassword = storePassword
         }
     }
+    buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
     sourceSets["main"].java.directories += "../vendor/gpui-mobile/src/android/java"
     sourceSets["main"].assets.directories += listOf("../assets/fonts", "../assets/mascot")
     compileOptions {
@@ -30,7 +31,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     packaging { resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/MANIFEST.MF") }
-    lint { abortOnError = false }
+    lint { checkReleaseBuilds = false }
 }
 
 dependencies {

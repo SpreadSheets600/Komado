@@ -1,6 +1,7 @@
 use crate::core::Core;
-use crate::extensions::{self, Package};
+use crate::extensions::Package;
 use crate::model::{Entry, Kind, Link, Progress, Work, number_in};
+use crate::setup;
 use crate::store::now;
 use crate::trackers;
 use anyhow::{Context as _, Result, bail, ensure};
@@ -175,33 +176,14 @@ pub fn bring_in(core: &Core, path: &Path, back: bool) -> Result<(usize, Backup)>
 }
 
 pub async fn reinstall(core: &Core, backup: &Backup) -> usize {
-    let mut failed = 0;
-    let known: Vec<String> = core.store.repos().unwrap_or_default().into_iter().map(|repo| repo.url).collect();
-    for url in backup.repos.iter().filter(|url| !known.contains(url)) {
-        let (own, url) = (core.clone(), url.clone());
-        let added = blocking::unblock(move || own.store.save_repo(&extensions::fetch_repo(&own, &url)?)).await;
-        if let Err(error) = added {
-            log::warn!("a repository of a backup: {error}");
-            failed += 1;
-        }
+    let wanted: Vec<_> = backup.extensions.iter().map(|package| package.pkg.clone()).collect();
+    let mut offer = setup::look(core, &backup.repos, &wanted).await;
+    let failed = setup::add(core, &offer, |_| {}).await;
+    offer.troubles.extend(failed);
+    for trouble in &offer.troubles {
+        log::warn!("bringing a backup in: {trouble}");
     }
-    let offered: Vec<Package> = core.store.repos().unwrap_or_default().into_iter().flat_map(|r| r.packages).collect();
-    let installed = core.store.extensions().unwrap_or_default();
-    for package in &backup.extensions {
-        let own = extensions::is_own(&package.pkg);
-        if own || installed.iter().any(|extension| extension.package.pkg == package.pkg) {
-            continue;
-        }
-        let Some(package) = offered.iter().find(|offer| offer.pkg == package.pkg) else {
-            failed += 1;
-            continue;
-        };
-        if let Err(error) = extensions::install(core.clone(), package.clone()).await {
-            log::warn!("installing {} of a backup: {error}", package.name);
-            failed += 1;
-        }
-    }
-    failed
+    offer.troubles.len()
 }
 
 #[derive(Clone, Copy)]

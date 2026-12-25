@@ -136,8 +136,8 @@ impl Follower {
         self.early.min((to - BEGINNING).max(0.))
     }
 
-    pub fn starts_over(&self, to: f64) -> bool {
-        self.early > 0. && to < EARLY[0]
+    pub fn starts_over(&self, to: f64, position: f64) -> bool {
+        self.early > 0. && to < EARLY[0] && position > to
     }
 
     pub fn steer(&mut self, scene: &Scene, shown: &Shown, now: f64) -> (Vec<Order>, bool) {
@@ -156,7 +156,8 @@ impl Follower {
             let tired = self.tries >= ENOUGH && self.sought.is_some_and(|(place, _)| place == scene.place);
             let new = self.place != Some(scene.place) && off > CLOSE;
             let past = self.landed && shown.position > aim && self.early < EARLY[1];
-            let lost = off > NEAR && (past || self.may_seek(now));
+            let short = self.landed && shown.position < aim && self.early > 0. && aim < EARLY[0];
+            let lost = off > NEAR && (past || short || self.may_seek(now));
             if (new || lost) && !shown.busy && !tired {
                 orders.push(self.seek(scene, shown, aim, now));
             }
@@ -295,7 +296,7 @@ pub mod tests {
                     Order::Play => self.paused = false,
                     Order::Pause => self.paused = true,
                     Order::Speed(speed) => self.speed = speed,
-                    Order::Seek(to) if follower.starts_over(to) => {
+                    Order::Seek(to) if follower.starts_over(to, self.position) => {
                         (self.landing, self.fresh) = (Some((now + self.slowness, 0.)), true)
                     }
                     Order::Seek(to) => self.landing = Some((now + self.slowness, self.lands(to, follower.early(to)))),

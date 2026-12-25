@@ -39,6 +39,8 @@ those images after any UI change.
 | `src/anilist_sync.rs` | The library and someone's AniList list, kept alike |
 | `src/host.rs` | Client for the extension host |
 | `src/extensions.rs` | Extension repositories, installing, title matching |
+| `src/setup.rs` | Someone's repositories and extensions as a link, and what is in one. `backup.rs` puts them back with it too |
+| `src/links.rs` | `komado://` links on a computer: telling the system, and passing one to the Komado that is open. `LinkActivity` on Android |
 | `src/trial.rs` | Trying a source out, from the search to a page or a video, also without installing it |
 | `src/store.rs` | SQLite: library, progress, settings |
 | `src/voice.rs` | The voices novels are read with: two models and their files, who reads, and a chapter in sentences |
@@ -85,6 +87,7 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
 
 ## Rules
 
+- A link never adds anything by itself: extensions are programs, so someone sees what is in it and agrees first.
 - Komado ships three sources (`assets/sources/`), each through what the site offers to apps: MangaDex, Project
   Gutenberg, and what the Internet Archive has of free animation. It names no other, and none that shows what it has
   no right to: people add their own extension repositories.

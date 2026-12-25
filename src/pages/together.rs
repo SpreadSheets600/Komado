@@ -6,6 +6,7 @@ use crate::overlay::{self, dialog, say};
 use crate::pages::{
     browse::field,
     chat::{self, Chat},
+    give,
     listen::float,
 };
 use crate::party::{self, Member, Party, Stage, name};
@@ -275,16 +276,7 @@ impl Together {
         let words = |text: String| div().text_size(px(14.)).line_height(px(21.)).text_color(colors.muted).child(text);
         let code = party.code.clone();
         let give = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-            let text = party::invitation(&code);
-            #[cfg(target_os = "android")]
-            if let Err(error) = crate::android::share(&text) {
-                say(error.to_string(), cx);
-            }
-            #[cfg(not(target_os = "android"))]
-            {
-                cx.write_to_clipboard(ClipboardItem::new_string(text));
-                say("Copied. Send it to your friends.", cx);
-            }
+            give(party::invitation(&code), "Copied. Send it to your friends.", cx);
         };
         let (label, sign) = if cfg!(target_os = "android") { ("Send it", "link") } else { ("Copy", "link") };
         let ticket = div()

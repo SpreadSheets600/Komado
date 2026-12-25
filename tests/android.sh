@@ -118,11 +118,19 @@ sleep 3
 adb shell am start -n "$app/dev.gpui.mobile.GpuiActivity"
 shoot signed-in 2
 
+launch
+link=$(python3 tests/site/setup.py "$KOMADO_TEST_REPO" mangayomi.7.en mangayomi.8.en)
+adb shell am start -W -a android.intent.action.VIEW -d "$link"
+shoot setup-asked 10
+tap 280 843
+shoot setup-added 15
+
 adb shell pm grant "$app" android.permission.RECORD_AUDIO
 adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
 export DISPLAY=:83
 Xvfb :83 -screen 0 900x600x24 -nolisten tcp >/dev/null 2>&1 &
 screen=$!
+sleep 2
 code=$(python3 -c 'import secrets; print("".join(secrets.choice("0123456789ABCDEFGHJKMNPQRSTVWXYZ") for _ in range(8)))')
 beside "start:$code" "resume:$anime"
 sleep 30

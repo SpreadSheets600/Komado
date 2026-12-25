@@ -23,6 +23,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  KOMADO_TEST_REPO: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}/tests/site/index.json
   LINUX_PACKAGES: >-
     clang libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev
     libzstd-dev libvulkan1
@@ -54,12 +55,18 @@ jobs:
         os: [ubuntu-24.04, windows-2025, macos-15]
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-java@v6
+      - if: runner.os != 'macOS'
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: |
             17
             21
+      - name: Use the Java the image has (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          "$JAVA_HOME_21_arm64/bin/java" -version
+          echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
       - uses: gradle/actions/setup-gradle@v6
       - uses: actions/cache@v6
         with:
@@ -157,6 +164,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "The bundled Java does not run." }
           $app = Start-Process try/komado/komado.exe -PassThru -RedirectStandardError komado.log
           Start-Sleep 30
+          Start-Process "komado://setup/cut"
+          Start-Sleep 3
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
@@ -168,6 +177,8 @@ jobs:
           $app.Refresh()
           if ($app.HasExited) { throw "Komado closed on its own: $($app.ExitCode)" }
           if ($app.MainWindowHandle -eq 0) { throw "Komado has no window." }
+          if (@(Get-Process komado).Count -ne 1) { throw "A link opened Komado twice." }
+          if (Test-Path "$env:APPDATA/komado/data/link") { throw "Komado did not take the link." }
           Stop-Process $app
       - if: ${{ !inputs.files && !cancelled() && runner.os == 'Windows' }}
         uses: actions/upload-artifact@v7
@@ -275,12 +286,12 @@ jobs:
             export KOMADO_KEYSTORE="$RUNNER_TEMP/komado.p12"
             base64 -d <<< "$KEYSTORE" > "$KOMADO_KEYSTORE"
           fi
-          ./gradlew --console=plain :app:assembleDebug -Pabi=$ABI
+          ./gradlew --console=plain :app:assembleRelease -Pabi=$ABI
           if [ -n "$KEYSTORE" ]; then
-            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs ../android/build/outputs/apk/debug/*.apk |
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs ../android/build/outputs/apk/release/*.apk |
               tee /dev/stderr | grep -q 717915122b618fcf42c6d778263a154b6456e1a13f5dfcc4505c1f3ab10fb4b3
           fi
-      - run: mv android/build/outputs/apk/debug/*.apk komado-android-${{ matrix.name }}.apk
+      - run: mv android/build/outputs/apk/release/*.apk komado-android-${{ matrix.name }}.apk
       - uses: actions/upload-artifact@v7
         with: { name: "komado-android-${{ matrix.name }}", path: "komado-android-${{ matrix.name }}.apk" }
 

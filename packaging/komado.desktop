@@ -2,7 +2,8 @@
 Type=Application
 Name=Komado
 Comment=Watch anime and read manga
-Exec=komado
+Exec=komado %u
 Icon=komado
 Categories=AudioVideo;Video;Graphics;Viewer;
+MimeType=x-scheme-handler/komado;
 StartupWMClass=komado

@@ -1,0 +1,41 @@
+[
+    {
+        "name": "Fixture Comics",
+        "id": 7,
+        "lang": "en",
+        "baseUrl": "http://fixture.test:8799",
+        "iconUrl": "",
+        "itemType": 0,
+        "isManga": true,
+        "version": "1.0.0",
+        "sourceCodeUrl": "mangayomi.js",
+        "sourceCodeLanguage": 1,
+        "isNsfw": false
+    },
+    {
+        "name": "Fixture Videos",
+        "id": 8,
+        "lang": "en",
+        "baseUrl": "http://fixture.test:8799",
+        "iconUrl": "",
+        "itemType": 1,
+        "isManga": false,
+        "version": "1.0.0",
+        "sourceCodeUrl": "mangayomi.js",
+        "sourceCodeLanguage": 1,
+        "isNsfw": false
+    },
+    {
+        "name": "Fixture for adults",
+        "id": 9,
+        "lang": "en",
+        "baseUrl": "http://fixture.test:8799",
+        "iconUrl": "",
+        "itemType": 0,
+        "isManga": true,
+        "version": "1.0.0",
+        "sourceCodeUrl": "mangayomi.js",
+        "sourceCodeLanguage": 1,
+        "isNsfw": true
+    }
+]
