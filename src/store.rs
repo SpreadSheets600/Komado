@@ -10,11 +10,16 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Mutex, MutexGuard},
+    sync::{Mutex, MutexGuard, RwLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub struct Store(Mutex<Connection>, Mutex<HashMap<String, Installed>>);
+pub struct Store {
+    main: Mutex<Connection>,
+    reader: Option<Mutex<Connection>>,
+    settings: RwLock<HashMap<String, String>>,
+    guests: Mutex<HashMap<String, Installed>>,
+}
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
@@ -63,7 +68,8 @@ const SCHEMA: &str = "
         body TEXT NOT NULL,
         found_at INTEGER NOT NULL
     );
-    CREATE INDEX IF NOT EXISTS entries_work ON entries(work, key);
+    DROP INDEX IF EXISTS entries_work;
+    CREATE INDEX IF NOT EXISTS entries_of ON entries(work, key, found_at);
     CREATE INDEX IF NOT EXISTS entries_found ON entries(found_at DESC) WHERE found_at > 0;
     CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE);
     CREATE TABLE IF NOT EXISTS work_categories (
@@ -152,7 +158,8 @@ fn kind_name(kind: Kind) -> &'static str {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        Self::with(Connection::open(path)?)
+        let store = Self::with(Connection::open(path)?)?;
+        Ok(Self { reader: Some(Mutex::new(Connection::open(path)?)), ..store })
     }
 
     fn with(connection: Connection) -> Result<Self> {
@@ -166,11 +173,24 @@ impl Store {
                 ))?;
             }
         }
-        Ok(Self(Mutex::new(connection), Mutex::default()))
+        let settings = connection
+            .prepare("SELECT key, value FROM settings")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            main: Mutex::new(connection),
+            reader: None,
+            settings: RwLock::new(settings),
+            guests: Mutex::default(),
+        })
     }
 
     fn db(&self) -> MutexGuard<'_, Connection> {
-        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.main.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn reader(&self) -> MutexGuard<'_, Connection> {
+        self.reader.as_ref().unwrap_or(&self.main).lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn bodies<T: DeserializeOwned>(&self, sql: &str) -> Result<Vec<T>> {
@@ -260,8 +280,14 @@ impl Store {
         Ok(())
     }
 
-    pub fn library(&self) -> Result<Vec<Saved>> {
+    pub fn saved_keys(&self) -> Result<Vec<String>> {
         let db = self.db();
+        let mut statement = db.prepare("SELECT key FROM works WHERE saved_at IS NOT NULL")?;
+        Ok(statement.query_map([], |row| row.get(0))?.collect::<Result<_, _>>()?)
+    }
+
+    pub fn library(&self) -> Result<Vec<Saved>> {
+        let db = self.reader();
         let mut statement = db.prepare(
             "SELECT w.body,
                 (SELECT max(updated_at) FROM progress p WHERE p.work = w.key),
@@ -682,13 +708,14 @@ impl Store {
     pub fn extension(&self, pkg: &str) -> Result<Installed> {
         let sql = "SELECT body FROM extensions WHERE pkg = ?1";
         let body: Option<String> = self.db().query_row(sql, [pkg], |row| row.get(0)).optional()?;
-        let found =
-            body.and_then(|body| serde_json::from_str(&body).ok()).or_else(|| self.1.lock().unwrap().get(pkg).cloned());
+        let found = body
+            .and_then(|body| serde_json::from_str(&body).ok())
+            .or_else(|| self.guests.lock().unwrap().get(pkg).cloned());
         found.with_context(|| format!("The extension {pkg} is not installed."))
     }
 
     pub fn set_guest(&self, pkg: &str, extension: Option<Installed>) {
-        let mut guests = self.1.lock().unwrap();
+        let mut guests = self.guests.lock().unwrap();
         match extension {
             Some(extension) => guests.insert(pkg.to_owned(), extension),
             None => guests.remove(pkg),
@@ -945,10 +972,8 @@ impl Store {
         Ok(change.commit()?)
     }
 
-    pub fn settings(&self) -> Result<HashMap<String, String>> {
-        let db = self.db();
-        let mut statement = db.prepare("SELECT key, value FROM settings")?;
-        Ok(statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?)
+    pub fn settings(&self) -> HashMap<String, String> {
+        self.settings.read().unwrap().clone()
     }
 
     pub fn clock_offset(&self) -> i64 {
@@ -957,14 +982,16 @@ impl Store {
     }
 
     pub fn setting(&self, key: &str) -> Option<String> {
-        self.db().query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional().ok()?
+        self.settings.read().unwrap().get(key).cloned()
     }
 
     pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
-        self.db().execute(
+        let db = self.db();
+        db.execute(
             "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, value],
         )?;
+        self.settings.write().unwrap().insert(key.to_owned(), value.to_owned());
         Ok(())
     }
 

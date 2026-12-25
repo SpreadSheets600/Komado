@@ -43,7 +43,7 @@ impl Calendar {
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let store = &Core::get(cx).store;
-        self.library = store.library().unwrap_or_default().into_iter().map(|saved| saved.work.key).collect();
+        self.library = store.saved_keys().unwrap_or_default().into_iter().collect();
         self.offset = store.clock_offset();
         self.show(self.day, cx);
     }

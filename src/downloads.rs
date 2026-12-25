@@ -56,12 +56,17 @@ impl Download {
 pub struct Queue {
     running: AtomicBool,
     version: AtomicU64,
+    progress: AtomicU64,
     news: Mutex<Vec<String>>,
 }
 
 impl Queue {
     pub fn version(&self) -> u64 {
         self.version.load(Ordering::Relaxed)
+    }
+
+    pub fn progress(&self) -> u64 {
+        self.progress.load(Ordering::Relaxed)
     }
 
     pub fn is_running(&self) -> bool {
@@ -289,7 +294,7 @@ impl Meter<'_> {
         let done = self.done.fetch_add(pieces, Ordering::Relaxed) + pieces;
         let bytes = self.bytes.fetch_add(bytes, Ordering::Relaxed) + bytes;
         self.core.store.count_download(self.work, &self.key, done, self.total.load(Ordering::Relaxed), bytes)?;
-        self.core.queue.changed();
+        self.core.queue.progress.fetch_add(1, Ordering::Relaxed);
         self.check()
     }
 

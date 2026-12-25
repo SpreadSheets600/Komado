@@ -3,6 +3,7 @@ use crate::model::Work;
 use crate::pixel::steps;
 use crate::ui::SLANT;
 use anyhow::{Context as _, Result};
+use futures::channel::oneshot::{Sender, channel};
 use gpui::{App, Asset, Global, Hsla, RenderImage, Rgba, SharedString, Window};
 use image::{
     DynamicImage, Frame, ImageFormat, ImageReader, RgbaImage, codecs::jpeg::JpegEncoder, imageops::FilterType,
@@ -12,12 +13,12 @@ use sha2::{Digest, Sha256};
 use smallvec::smallvec;
 use std::{
     borrow::Cow,
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     future::Future,
     hash::{Hash, Hasher},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -141,7 +142,8 @@ impl Asset for Loader {
 
     fn load(key: ArtKey, cx: &mut App) -> impl Future<Output = Loaded> + Send + 'static {
         let core = Core::get(cx);
-        async move { load(core, key).await.map(Arc::new).map_err(|error| error.to_string().into()) }
+        let ahead = cx.default_global::<Shown>().ahead;
+        async move { load(core, key, ahead).await.map(Arc::new).map_err(|error| error.to_string().into()) }
     }
 }
 
@@ -157,9 +159,50 @@ fn place(core: &Core, key: &ArtKey) -> PathBuf {
     core.art.join(name)
 }
 
-pub async fn load(core: Core, key: ArtKey) -> Result<Art> {
+struct Line {
+    busy: usize,
+    now: Vec<Sender<Turn>>,
+    ahead: VecDeque<Sender<Turn>>,
+}
+
+static LINE: Mutex<Line> = Mutex::new(Line { busy: 0, now: Vec::new(), ahead: VecDeque::new() });
+
+struct Turn;
+
+impl Turn {
+    async fn wait(ahead: bool) -> Self {
+        let most = std::thread::available_parallelism().map_or(2, |cores| cores.get().saturating_sub(1).max(2));
+        let (call, called) = channel();
+        {
+            let mut line = LINE.lock().unwrap();
+            if line.busy < most {
+                line.busy += 1;
+                return Self;
+            }
+            if ahead { line.ahead.push_back(call) } else { line.now.push(call) }
+        }
+        called.await.expect("the line is never dropped")
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let next = {
+            let mut line = LINE.lock().unwrap();
+            let next = line.now.pop().or_else(|| line.ahead.pop_front());
+            line.busy -= next.is_none() as usize;
+            next
+        };
+        if let Some(next) = next {
+            next.send(Self).ok();
+        }
+    }
+}
+
+pub async fn load(core: Core, key: ArtKey, ahead: bool) -> Result<Art> {
     let (path, place) = (file(&core, &key), place(&core, &key));
     fetch(&core, &key).await?;
+    let _turn = Turn::wait(ahead).await;
     blocking::unblock(move || {
         decode(&path, &place, key.fit).inspect_err(|_| {
             if !matches!(key.origin, Origin::File(_)) {
@@ -359,6 +402,7 @@ impl Seen {
 struct Shown {
     art: HashMap<ArtKey, Seen>,
     going: bool,
+    ahead: bool,
 }
 
 impl Global for Shown {}
@@ -406,8 +450,11 @@ pub fn soonest(key: &ArtKey, window: &mut Window, cx: &mut App) -> (Option<Loade
 }
 
 pub fn preload(key: &ArtKey, cx: &mut App) {
+    cx.default_global::<Shown>().ahead = true;
     cx.fetch_asset::<Loader>(key);
-    cx.default_global::<Shown>().art.entry(key.clone()).or_insert_with(Seen::new).drawn = Instant::now();
+    let shown = cx.default_global::<Shown>();
+    shown.ahead = false;
+    shown.art.entry(key.clone()).or_insert_with(Seen::new).drawn = Instant::now();
 }
 
 pub fn retry(key: &ArtKey, cx: &mut App) {

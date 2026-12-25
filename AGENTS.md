@@ -34,6 +34,7 @@ those images after any UI change.
 | `src/opening.rs` | What Komado opens with |
 | `assets/readme/draw.py` | The README's pictures, from a folder of screenshots taken at `GPUI_X11_SCALE_FACTOR=2` |
 | `src/mascot.rs` | The cat that plays while something loads. Drawn by `assets/mascot/draw.py` |
+| `src/measure.rs` | How long frames take, with `KOMADO_MEASURE` |
 | `src/art.rs` | Images: disk cache, decoding, how much memory they take, and what goes once nobody is there |
 | `src/anilist.rs` | Discovery (AniList GraphQL), and the limit on what is asked of AniList |
 | `src/anilist_sync.rs` | The library and someone's AniList list, kept alike |
@@ -101,6 +102,8 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
   screen directly (`settings:watching` a part of the settings, `settings:subtitles` and `settings:connect` a dialog) and
   `KOMADO_SIZE=390x844` sets the window size. `KOMADO_FRAME=own` draws the title bar Windows has, where the
   system would. `KOMADO_PARTY=start:<code>|join:<code>|open` opens a party. CI uses all four.
+- `KOMADO_MEASURE=1` logs how long it takes to put a frame together, every five seconds. `tests/measure.sh` does it in
+  CI with 2,000 titles, a video and a novel, and its numbers are in the log of that step.
 - `tests/site/anilist.py <port>` stands in for AniList, and `KOMADO_ANILIST=http://127.0.0.1:<port>` makes Komado
   ask it. Two-way sync is tested against it, never against someone's account.
 - No comments and no docstrings, in any language: names and structure say what code does, and commits why. The

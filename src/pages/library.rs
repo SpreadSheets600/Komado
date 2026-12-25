@@ -45,6 +45,8 @@ pub struct Library {
     list: ListState,
     columns: usize,
     chosen: Option<HashSet<String>>,
+    read: Option<Task<()>>,
+    known: bool,
     _typed: Subscription,
 }
 
@@ -66,6 +68,8 @@ impl Library {
             list: ListState::new(2, ListAlignment::Top, px(700.)),
             columns: 1,
             chosen: None,
+            read: None,
+            known: false,
             _typed: typed,
         };
         library.refresh(cx);
@@ -73,13 +77,21 @@ impl Library {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let store = &Core::get(cx).store;
-        self.saved = store.library().unwrap_or_default();
-        self.categories = store.categories().unwrap_or_default();
-        if self.category.is_some_and(|id| self.categories.iter().all(|(known, _)| *known != id)) {
-            self.category = None;
-        }
-        self.arrange(cx);
+        let core = Core::get(cx);
+        self.read = Some(cx.spawn(async move |this, cx| {
+            let read = blocking::unblock(move || (core.store.library(), core.store.categories()));
+            let (saved, categories) = read.await;
+            this.update(cx, |library, cx| {
+                library.known = true;
+                library.saved = saved.unwrap_or_default();
+                library.categories = categories.unwrap_or_default();
+                if library.category.is_some_and(|id| library.categories.iter().all(|(known, _)| *known != id)) {
+                    library.category = None;
+                }
+                library.arrange(cx);
+            })
+            .ok();
+        }));
     }
 
     fn arrange(&mut self, cx: &mut Context<Self>) {
@@ -335,7 +347,7 @@ impl Library {
     }
 
     fn footer(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        if !self.shown.is_empty() {
+        if !self.shown.is_empty() || !self.known {
             return div();
         }
         if !self.saved.is_empty() {
