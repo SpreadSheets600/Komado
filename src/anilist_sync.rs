@@ -182,7 +182,7 @@ fn exchange(core: &Core, user: i64) -> Result<()> {
             announce(core, some, &answer["data"]);
         }
     }
-    let here = core.store.library()?.into_iter().map(|saved| saved.work.key).collect();
+    let here = core.store.saved_keys()?.into_iter().collect();
     keep_keys(core, HERE, &here)?;
     if whole {
         core.store.set_setting(WHOLE, &now().to_string())?;

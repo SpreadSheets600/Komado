@@ -14,7 +14,7 @@ use gpui::{prelude::*, *};
 pub fn is_new(core: &Core) -> bool {
     core.store.setting("welcomed").is_none()
         && core.store.extensions().is_ok_and(|extensions| extensions.is_empty())
-        && core.store.library().is_ok_and(|library| library.is_empty())
+        && core.store.saved_keys().is_ok_and(|saved| saved.is_empty())
 }
 
 pub struct Welcome {

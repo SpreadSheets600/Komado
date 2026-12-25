@@ -106,7 +106,7 @@ pub fn unpack(file: &[u8]) -> Result<Backup> {
 }
 
 pub fn everything(core: &Core) -> Result<Backup> {
-    let mut settings = core.store.settings()?;
+    let mut settings = core.store.settings();
     settings.retain(|key, _| !OWN.iter().any(|own| key.starts_with(own)));
     Ok(Backup {
         komado: 1,
@@ -135,7 +135,7 @@ pub fn copy_today(core: &Core) -> Result<()> {
     let (year, month, date) = crate::anilist::civil(day * 86_400);
     let folder = core.data.join("copies");
     let path = folder.join(format!("{year}-{month:02}-{date:02}.json.gz"));
-    if path.exists() || core.store.library()?.is_empty() {
+    if path.exists() || core.store.saved_keys()?.is_empty() {
         return Ok(());
     }
     std::fs::create_dir_all(&folder)?;

@@ -19,7 +19,7 @@ use serde_json::json;
 use std::{
     ops::Range,
     sync::{Arc, Once},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -53,7 +53,7 @@ pub struct Novel {
     look: Look,
     controls: bool,
     settings: bool,
-    auto: Option<Task<()>>,
+    auto: Option<Instant>,
     hiding: Task<()>,
     list: ListState,
     pulled: Pixels,
@@ -301,31 +301,31 @@ impl Novel {
         self.set_look(Look { size, ..self.look.clone() }, cx);
     }
 
-    fn toggle_auto(&mut self, cx: &mut Context<Self>) {
+    fn toggle_auto(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.auto.take().is_some() {
             return cx.notify();
         }
         self.settings = false;
         self.controls = false;
-        self.auto = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_millis(16)).await;
-                let moved = this.update(cx, |novel, cx| {
-                    if novel.blocks.is_empty() || novel.settings {
-                        return;
-                    }
-                    let pace = [14., 26., 42., 70.][novel.look.pace.min(3) as usize];
-                    novel.scroll(px(pace * 0.016), cx);
-                    if novel.list.is_scrolled_to_end() == Some(true) {
-                        novel.auto = None;
-                    }
-                });
-                if moved.is_err() {
+        self.auto = Some(Instant::now());
+        self.move_on(window, cx);
+        cx.notify();
+    }
+
+    fn move_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.on_next_frame(window, |novel, window, cx| {
+            let Some(before) = novel.auto else { return };
+            novel.auto = Some(Instant::now());
+            if !novel.blocks.is_empty() && !novel.settings {
+                let pace = [14., 26., 42., 70.][novel.look.pace.min(3) as usize];
+                novel.scroll(px(pace * before.elapsed().as_secs_f32().min(0.1)), cx);
+                if novel.list.is_scrolled_to_end() == Some(true) {
+                    novel.auto = None;
                     return;
                 }
             }
-        }));
-        cx.notify();
+            novel.move_on(window, cx);
+        });
     }
 
     fn hide_soon(&mut self, cx: &mut Context<Self>) {
@@ -363,7 +363,7 @@ impl Novel {
             "n" => self.open_beside(true, window, cx),
             "p" => self.open_beside(false, window, cx),
             "f" => window.toggle_fullscreen(),
-            "a" => self.toggle_auto(cx),
+            "a" => self.toggle_auto(window, cx),
             "l" => self.listen(window, cx),
             "s" => {
                 self.settings = !self.settings;
@@ -613,7 +613,7 @@ impl Novel {
             beside("following", "skip-forward", "Next chapter", true),
             ears,
             icon_button("auto", "arrow-down", "Move on by itself", cx)
-                .on_click(cx.listener(|novel, _, _, cx| novel.toggle_auto(cx))),
+                .on_click(cx.listener(|novel, _, window, cx| novel.toggle_auto(window, cx))),
             filled_icon_button("look", "type", "How the text looks", ground, cx).aria_expanded(self.settings).on_click(
                 cx.listener(|novel, _, _, cx| {
                     novel.settings = !novel.settings;

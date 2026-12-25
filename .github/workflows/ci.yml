@@ -224,6 +224,8 @@ jobs:
       - run: tests/party.sh komado/komado screenshots
       - run: tests/screenshots.sh komado/komado screenshots
         if: ${{ !cancelled() }}
+      - run: tests/measure.sh komado/komado screenshots
+        if: ${{ !cancelled() }}
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with: { name: screenshots, path: screenshots }

@@ -23,6 +23,7 @@ mod links;
 mod local;
 mod lock;
 mod mascot;
+mod measure;
 mod model;
 #[cfg(not(target_os = "android"))]
 mod mpv;
@@ -117,7 +118,7 @@ fn follow_downloads(cx: &mut App) {
     let core = Core::get(cx);
     downloads::start(&core);
     cx.spawn(async move |cx| {
-        let mut seen = 0;
+        let (mut seen, mut counted) = (0, 0);
         let mut turn = 0u64;
         let mut rested = false;
         loop {
@@ -139,7 +140,11 @@ fn follow_downloads(cx: &mut App) {
                 cx.update(app::rest);
             }
             rested = !there;
-            let version = core.queue.version();
+            let (version, progress) = (core.queue.version(), core.queue.progress());
+            if version == seen && progress != counted {
+                cx.update(app::downloading);
+            }
+            counted = progress;
             if version != seen {
                 seen = version;
                 let news = core.queue.take_news();

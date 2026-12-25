@@ -139,6 +139,15 @@ pub fn refresh(cx: &mut App) {
     });
 }
 
+pub fn downloading(cx: &mut App) {
+    let Some(root) = cx.global::<Nav>().root.upgrade() else { return };
+    root.update(cx, |root, cx| {
+        if matches!(root.stack.last(), Some(Page::Title(_))) || root.stack.is_empty() && root.tab == Tab::Downloads {
+            root.refresh(cx);
+        }
+    });
+}
+
 pub fn heard(cx: &mut App) {
     if let Some(root) = cx.global::<Nav>().root.upgrade() {
         root.update(cx, |root, cx| {
@@ -1002,6 +1011,7 @@ fn first_screen(name: &str, cx: &App) -> Option<Route> {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let measured = crate::measure::frame();
         if let Some(seed) = self.page_seed(cx) {
             self.seed = seed;
         }
@@ -1121,5 +1131,6 @@ impl Render for Root {
             .when(!immersive && !narrow && self.folded, |el| el.child(self.edge(window, cx)))
             .child(self.overlay.clone())
             .children(opening)
+            .children(measured)
     }
 }

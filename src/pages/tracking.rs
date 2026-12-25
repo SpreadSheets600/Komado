@@ -58,7 +58,7 @@ fn anilist(all: bool, window: &Window, cx: &mut Context<Settings>) -> Vec<Row> {
         return vec![Row::bare(both.child(picture).child(words))];
     };
     let count = |found: Result<usize>| found.map_or_else(|_| "–".into(), |count| count.to_string());
-    let here = count(core.store.library().map(|all| all.len()));
+    let here = count(core.store.saved_keys().map(|all| all.len()));
     let there = count(core.store.marked(Service::AniList).map(|all| all.len()));
     let running = anilist_sync::is_running();
     let side = |name: &'static str, count: String, text: String| {

@@ -151,7 +151,7 @@ async fn download(core: &Core, work: &Work, entry: &Entry) {
             assert_eq!(pages.len(), 8);
             assert!(pages[0].ends_with("0001.png") || pages[0].ends_with("0001.jpg"), "{:?}", pages[0]);
             let key = ArtKey { origin: Origin::File(pages[1].clone().into()), fit: Fit::Page };
-            let page = load(core.clone(), key).await.unwrap();
+            let page = load(core.clone(), key, false).await.unwrap();
             assert_eq!((page.width, page.height), (600, 980));
         }
         Kind::Novel => assert_eq!(downloads::text(core, work, entry).unwrap().len(), 40),
@@ -198,7 +198,7 @@ fn extensions_give_pages_and_video() {
         let (work, chapter) = half_finish(&core, Kind::Manga, "Fixture One", "chapters").await;
         core.store.set_in_library(&work, true).unwrap();
         download(&core, &work, &chapter).await;
-        let cover = load(core.clone(), ArtKey::cover(&work, Fit::Thumb).unwrap()).await.unwrap();
+        let cover = load(core.clone(), ArtKey::cover(&work, Fit::Thumb).unwrap(), false).await.unwrap();
         assert_eq!((cover.width, cover.height), (300, 430));
         let link = work.link.unwrap();
         let first = link.clone();
@@ -209,7 +209,7 @@ fn extensions_give_pages_and_video() {
         assert_eq!(pages.len(), 8);
         let origin =
             Origin::Source { pkg: link.pkg.into(), source: link.source.into(), page: pages[1].clone(), cover: false };
-        let page = load(core.clone(), ArtKey { origin, fit: Fit::Page }).await.unwrap();
+        let page = load(core.clone(), ArtKey { origin, fit: Fit::Page }, false).await.unwrap();
         assert_eq!((page.width, page.height), (600, 980));
 
         let (work, episode) = half_finish(&core, Kind::Anime, "Fixture Anime", "episodes").await;
@@ -280,7 +280,7 @@ fn extensions_give_pages_and_video() {
             page: pages[1].clone(),
             cover: false,
         };
-        let page = load(core.clone(), ArtKey { origin, fit: Fit::Page }).await.unwrap();
+        let page = load(core.clone(), ArtKey { origin, fit: Fit::Page }, false).await.unwrap();
         assert_eq!((page.width, page.height), (600, 980));
         core.host.crash();
         let again = entries(&core, Kind::Manga, &link).await.unwrap();
