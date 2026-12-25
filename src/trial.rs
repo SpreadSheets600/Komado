@@ -225,7 +225,7 @@ async fn details(core: &Core, work: &Work) -> Result<String> {
     let mut has = Vec::new();
     let work = Work { cover: about.cover.or(work.cover.clone()), ..work.clone() };
     if let Some(cover) = ArtKey::cover(&work, Fit::Thumb) {
-        load(core.clone(), cover).await.context("The cover did not load")?;
+        load(core.clone(), cover, false).await.context("The cover did not load")?;
         has.push("cover".to_owned());
     }
     if about.description.is_some_and(|text| !text.trim().is_empty()) {
@@ -249,7 +249,7 @@ async fn list(core: &Core, work: &Work) -> Result<(Entry, String)> {
 async fn pages(core: &Core, work: &Work, entry: &Entry) -> Result<String> {
     let pages = fetch_pages(core, work, entry).await?;
     let first = ArtKey { origin: pages[0].clone(), fit: Fit::Page };
-    let page = load(core.clone(), first).await.context("The first page did not load")?;
+    let page = load(core.clone(), first, false).await.context("The first page did not load")?;
     Ok(format!("{} pages, the first is {} × {}", pages.len(), page.width, page.height))
 }
 
