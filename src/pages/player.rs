@@ -302,7 +302,7 @@ impl Player {
                 Order::Play => self.set("pause", "no"),
                 Order::Pause => self.set("pause", "yes"),
                 Order::Speed(speed) => self.set("speed", &speed.to_string()),
-                Order::Seek(to) if self.follower.starts_over(to) && self.state.position > to => {
+                Order::Seek(to) if self.follower.starts_over(to, self.state.position) => {
                     self.forget();
                     self.opening = true;
                     self.start = 0.;
