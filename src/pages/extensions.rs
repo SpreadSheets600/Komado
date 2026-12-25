@@ -72,6 +72,17 @@ enum Row {
     Bottom,
 }
 
+impl Row {
+    fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Heading(own), Self::Heading(name)) => own == name,
+            (Self::Installed(own, _), Self::Installed(extension, _)) => own.package.pkg == extension.package.pkg,
+            (Self::Available(own), Self::Available(package)) => own.pkg == package.pkg,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
+        }
+    }
+}
+
 struct Carried(String);
 
 struct Ghost(SharedString);
@@ -193,7 +204,13 @@ impl Extensions {
             rows.push(Row::Nothing);
         }
         rows.push(Row::Bottom);
+        let top = self.list.logical_scroll_top();
+        let kept = self.rows.iter().enumerate().skip(top.item_ix).find_map(|(ix, row)| {
+            let offset_in_item = if ix == top.item_ix { top.offset_in_item } else { px(0.) };
+            Some(ListOffset { item_ix: rows.iter().position(|new| new.is(row))?, offset_in_item })
+        });
         self.list.splice(0..self.list.item_count(), rows.len());
+        self.list.scroll_to(kept.unwrap_or_default());
         self.rows = rows;
         cx.notify();
     }
@@ -472,7 +489,9 @@ impl Extensions {
     fn end_tour(&mut self, cx: &mut Context<Self>) {
         self.round = None;
         self.visiting.clear();
+        let top = self.list.logical_scroll_top();
         self.arrange(cx);
+        self.list.scroll_to(top);
     }
 
     fn save_table(&self, cx: &mut Context<Self>) {

@@ -645,6 +645,41 @@ pub fn details(core: &Core, id: i64) -> Result<Details> {
     })
 }
 
+pub struct Linked {
+    pub id: i64,
+    pub date: i64,
+    pub relations: Vec<(String, i64)>,
+    pub work: Work,
+}
+
+pub fn linked(core: &Core, ids: &[i64]) -> Result<Vec<Linked>> {
+    let data = query(
+        core,
+        1,
+        "query ($ids: [Int]) { Page(perPage: 50) { media(id_in: $ids) { ...card
+            startDate { year month day } relations { edges { relationType node { id type format } } } } } }",
+        json!({ "ids": ids }),
+    )?;
+    let rows = data["Page"]["media"].as_array().into_iter().flatten();
+    let linked = |row: &Value| {
+        let id = row["id"].as_i64().filter(|id| ids.contains(id))?;
+        let edges = row["relations"]["edges"].as_array().into_iter().flatten();
+        let relations = edges.filter(|edge| edge["node"]["type"] == row["type"] && edge["node"]["format"] != "MUSIC");
+        let relation = |edge: &Value| Some((edge["relationType"].as_str()?.to_owned(), edge["node"]["id"].as_i64()?));
+        let date = &row["startDate"];
+        let part = |name: &str| date[name].as_i64().unwrap_or(99);
+        let mut card = row.clone();
+        card["relations"] = Value::Null;
+        Some(Linked {
+            id,
+            date: date["year"].as_i64().unwrap_or(9999) * 10_000 + part("month") * 100 + part("day"),
+            relations: relations.filter_map(relation).collect(),
+            work: Work { blurb: None, ..Media::deserialize(card).ok()?.work() },
+        })
+    };
+    Ok(rows.filter_map(linked).collect())
+}
+
 fn mal_key(id: i64) -> String {
     format!("mal:{id}")
 }

@@ -1,8 +1,9 @@
-use crate::app::{Back, back, pop_in, pop_out, stop_watching};
+use crate::app::{Back, NextControl, PreviousControl, back, pop_in, pop_out, stop_watching};
 use crate::core::Core;
 use crate::downloads;
+use crate::glimpse::Glimpse;
 use crate::mascot::Pose;
-use crate::model::{Entry, Progress, Work, neighbour};
+use crate::model::{Entry, Progress, Work};
 use crate::mpv::{Mpv, State, Track};
 use crate::overlay::say;
 use crate::pages::{
@@ -10,7 +11,9 @@ use crate::pages::{
     pictures, stay_awake, subtitles, together,
 };
 use crate::party::{self, Act, Follower, Order, Party, Shown};
-use crate::pixel::stepped;
+use crate::pixel::{framed, stepped};
+use crate::playing::{self, Now, Playing, Press};
+use crate::steer::{self, Area};
 use crate::subtitles::{Style, folder};
 use crate::theme::{DISPLAY, palette};
 use crate::ui::*;
@@ -21,7 +24,9 @@ use anyhow::Result;
 use futures::StreamExt;
 use gpui::{prelude::*, *};
 use std::{
+    cell::Cell,
     path::PathBuf,
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -98,6 +103,9 @@ pub struct Player {
     shared: Option<u64>,
     tried: bool,
     follower: Follower,
+    bar: Rc<Cell<Bounds<Pixels>>>,
+    peek: Option<f32>,
+    glimpse: Option<Entity<Glimpse>>,
     chat: Entity<Chat>,
     chatting: bool,
     lively: usize,
@@ -129,6 +137,7 @@ impl Player {
     }
 
     fn made(work: Work, entries: Arc<Vec<Entry>>, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        playing::follow(cx.weak_entity(), cx);
         let core = Core::get(cx);
         let (tx, mut rx) = futures::channel::mpsc::channel::<()>(1);
         let tx = std::sync::Mutex::new(tx);
@@ -228,6 +237,9 @@ impl Player {
             shared: None,
             tried: false,
             follower: Follower::default(),
+            bar: Rc::default(),
+            peek: None,
+            glimpse: None,
             chat: cx.new(|cx| Chat::new(window, cx)),
             chatting: false,
             lively: 0,
@@ -321,7 +333,8 @@ impl Player {
     fn share(&mut self, party: &Party, cx: &mut Context<Self>) {
         self.tried = true;
         let Some(video) = &self.playing else { return };
-        let beside = [false, true].map(|forward| neighbour(&self.entries, self.ix, forward).is_some());
+        let core = Core::get(cx);
+        let beside = [false, true].map(|forward| video::beside(&core, &self.entries, self.ix, forward).is_some());
         let label = self.entry().label(self.work.kind);
         match party.present(&self.work.title, &label, beside, video, self.start) {
             Ok(number) => {
@@ -337,8 +350,31 @@ impl Player {
         self.party().map_or(self.state.paused, |party| !party.scene().playing)
     }
 
-    fn has_beside(&self, forward: bool) -> bool {
-        if self.guest { self.beside[forward as usize] } else { neighbour(&self.entries, self.ix, forward).is_some() }
+    pub fn now(&self, cx: &App) -> Option<Now> {
+        self.playing.as_ref()?;
+        let what = Playing::new(&Core::get(cx), &self.work, self.entry(), self.state.duration);
+        Some(Now { what, paused: self.is_paused(), at: self.state.position })
+    }
+
+    pub fn press(&mut self, press: Press, cx: &mut Context<Self>) {
+        self.alone = 0;
+        match press {
+            Press::Toggle => self.toggle_pause(cx),
+            Press::Pause(on) if on != self.is_paused() => self.toggle_pause(cx),
+            Press::Stop if !self.is_paused() => self.toggle_pause(cx),
+            Press::Beside(forward) => self.open_beside(forward, cx),
+            Press::By(seconds) => self.seek(self.state.position + seconds, cx),
+            Press::To(place) => self.seek(place, cx),
+            Press::Pause(_) | Press::Stop => {}
+        }
+    }
+
+    fn beside(&self, forward: bool, cx: &App) -> Option<usize> {
+        video::beside(&Core::get(cx), &self.entries, self.ix, forward)
+    }
+
+    fn has_beside(&self, forward: bool, cx: &App) -> bool {
+        if self.guest { self.beside[forward as usize] } else { self.beside(forward, cx).is_some() }
     }
 
     fn forget(&mut self) {
@@ -451,6 +487,7 @@ impl Player {
     }
 
     fn load(&mut self, video: Video, cx: &mut Context<Self>) {
+        self.glimpse = None;
         self.playing = Some(video);
         if let Some(party) = &party::get().filter(|party| !self.guest && party.hosts) {
             self.share(party, cx);
@@ -462,12 +499,7 @@ impl Player {
         let store = &Core::get(cx).store;
         let (Some(mpv), Some(video)) = (&self.mpv, &self.playing) else { return };
         let party = party::get().filter(|party| self.guest || party.hosts);
-        mpv.command(&["change-list", "http-header-fields", "clr", ""]);
-        for (name, value) in &video.headers {
-            if !name.contains(['\r', '\n']) && !value.contains(['\r', '\n']) {
-                mpv.command(&["change-list", "http-header-fields", "append", &format!("{name}: {value}")]);
-            }
-        }
+        mpv.send_headers(&video.headers);
         mpv.set("hr-seek-demuxer-offset", "0");
         let start = if self.start < 0.5 { "none".to_owned() } else { format!("{:.1}", self.start) };
         let speed = if party.is_some() { self.follower.speed() } else { self.speed };
@@ -567,7 +599,7 @@ impl Player {
         if self.ahead.is_none()
             && !self.opening
             && near_end(self.state.position, self.state.duration)
-            && let Some(ix) = neighbour(&self.entries, self.ix, true)
+            && let Some(ix) = self.beside(true, cx)
         {
             let next = video::prepare(Core::get(cx), self.work.clone(), self.entries[ix].clone());
             self.ahead = Some(cx.spawn(async move |_, _| next.await));
@@ -578,7 +610,7 @@ impl Player {
         if self.state.ended && !was_ended && !self.opening {
             self.save(cx);
             let next = Core::get(cx).store.setting("player.next");
-            if next.as_deref() != Some("0") && neighbour(&self.entries, self.ix, true).is_some() {
+            if next.as_deref() != Some("0") && self.beside(true, cx).is_some() {
                 self.go_on(next.as_deref() == Some("now"), cx);
             }
         }
@@ -644,7 +676,7 @@ impl Player {
             }
             return;
         }
-        let Some(ix) = neighbour(&self.entries, self.ix, forward) else { return };
+        let Some(ix) = self.beside(forward, cx) else { return };
         self.save(cx);
         let core = Core::get(cx);
         if is_finished(&core, self.state.position, self.state.duration) {
@@ -696,6 +728,55 @@ impl Player {
             mpv.command(&["seek", &format!("{to:.2}"), "absolute"]);
         }
         self.show_controls(cx);
+    }
+
+    fn peek(&mut self, x: Pixels, cx: &mut Context<Self>) {
+        let bar = self.bar.get();
+        let share = ((x - bar.left()) / bar.size.width.max(px(1.))).clamp(0., 1.);
+        let at = share as f64 * self.state.duration;
+        self.peek = (self.state.duration > 0.).then_some(share);
+        if self.glimpse.is_none()
+            && !self.guest
+            && !self.opening
+            && let Some(video) = self.playing.clone()
+        {
+            let core = Core::get(cx);
+            let fonts = folder(&core).unwrap_or_else(|_| core.data.clone());
+            self.glimpse = Some(cx.new(|cx| Glimpse::new(video, fonts, at, cx)));
+        }
+        if let Some(glimpse) = &self.glimpse {
+            glimpse.update(cx, |glimpse, _| glimpse.look(at));
+        }
+        cx.notify();
+    }
+
+    fn peeked(&self, cx: &App) -> Option<Div> {
+        let share = self.peek?;
+        let colors = palette(cx);
+        let seen = self.glimpse.as_ref().is_some_and(|glimpse| glimpse.read(cx).shows());
+        let (all, wide) = (self.bar.get().size.width, px(if seen { 232. } else { 72. }));
+        let left = (all * share - wide / 2.).min(all - wide).max(px(0.));
+        let time = div()
+            .relative()
+            .px(px(10.))
+            .py(px(4.))
+            .text_size(px(14.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(framed(colors.surface, colors.line, 2.))
+            .child(div().relative().child(clock(share as f64 * self.state.duration)));
+        Some(
+            div()
+                .absolute()
+                .bottom(px(40.))
+                .left(left)
+                .w(wide)
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(4.))
+                .children(self.glimpse.clone())
+                .child(time),
+        )
     }
 
     fn set_volume(&mut self, volume: f32, cx: &mut Context<Self>) {
@@ -809,6 +890,9 @@ impl Player {
             cx.background_executor().timer(Duration::from_millis(2800)).await;
             this.update(cx, |player, cx| {
                 player.controls = player.is_paused() || player.panel || player.frame.is_none();
+                if !player.controls {
+                    player.peek = None;
+                }
                 player.lift(cx);
                 cx.notify();
             })
@@ -823,11 +907,11 @@ impl Player {
         self.alone = 0;
         let at = self.state.position;
         match event.keystroke.key.as_str() {
-            "space" | "k" => self.toggle_pause(cx),
+            "space" | "k" | "enter" => self.toggle_pause(cx),
             "left" => self.seek(at - step(&Core::get(cx)), cx),
             "right" => self.seek(at + step(&Core::get(cx)), cx),
-            "j" => self.seek(at - 10., cx),
-            "l" => self.seek(at + 10., cx),
+            "j" | "pageup" => self.seek(at - 10., cx),
+            "l" | "pagedown" => self.seek(at + 10., cx),
             "up" => self.set_volume(self.volume + 0.05, cx),
             "down" => self.set_volume(self.volume - 0.05, cx),
             "m" => self.toggle_mute(cx),
@@ -949,16 +1033,32 @@ impl Player {
         let (at, total) = (self.state.position, self.state.duration);
         let player = cx.weak_entity();
         let fraction = if total > 0. { (at / total) as f32 } else { 0. };
-        let track = slider("seek", "Position", fraction, cx, move |to, _, cx| {
+        let beat = (10. / self.state.duration.max(100.)) as f32;
+        let track = slider_from("seek", "Position", fraction, beat, false, cx, move |to, _, cx| {
             player.update(cx, |player, cx| player.seek(to as f64 * player.state.duration, cx)).ok();
         });
+        let bar = self.bar.clone();
+        let track = div()
+            .id("over-seek")
+            .relative()
+            .flex_1()
+            .child(canvas(move |bounds, _, _| bar.set(bounds), |_, _, _, _| {}).absolute().size_full())
+            .child(track)
+            .children(self.peeked(cx))
+            .on_mouse_move(cx.listener(|player, event: &MouseMoveEvent, _, cx| player.peek(event.position.x, cx)))
+            .on_hover(cx.listener(|player, over, _, cx| {
+                if !over {
+                    player.peek = None;
+                    cx.notify();
+                }
+            }));
         let player = cx.weak_entity();
         let volume = slider("volume", "Volume", if self.muted { 0. } else { self.volume }, cx, move |to, _, cx| {
             player.update(cx, |player, cx| player.set_volume(to, cx)).ok();
         });
         let (pause, pause_label) = if self.is_paused() { ("play", "Play") } else { ("pause", "Pause") };
         let speaker = if self.muted || self.volume == 0. { "volume-x" } else { "volume-2" };
-        let beside = |forward| self.has_beside(forward);
+        let beside = [false, true].map(|forward| self.has_beside(forward, cx));
         let time = |text: String| {
             div().flex_none().min_w(px(44.)).text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(text)
         };
@@ -1002,7 +1102,7 @@ impl Player {
                     .items_center()
                     .gap(px(12.))
                     .child(time(clock(at)))
-                    .child(track.flex_1())
+                    .child(track)
                     .child(time(clock(total)).text_right().text_color(colors.muted)),
             )
             .child(
@@ -1023,7 +1123,7 @@ impl Player {
                             .flex_none()
                             .items_center()
                             .gap(px(if narrow { 0. } else { 12. }))
-                            .when(!narrow, |el| el.child(or_gap(beside(false), previous)))
+                            .when(!narrow, |el| el.child(or_gap(beside[0], previous)))
                             .child(self.control("sooner", "rewind", "Back 10 seconds", cx, |player, _, cx| {
                                 player.seek(player.state.position - 10., cx)
                             }))
@@ -1031,7 +1131,7 @@ impl Player {
                             .child(self.control("later", "fast-forward", "Forward 10 seconds", cx, |player, _, cx| {
                                 player.seek(player.state.position + 10., cx)
                             }))
-                            .when(!narrow, |el| el.child(or_gap(beside(true), next))),
+                            .when(!narrow, |el| el.child(or_gap(beside[1], next))),
                     )
                     .child(
                         div()
@@ -1128,6 +1228,7 @@ impl Player {
             .overflow_y_scroll()
             .restrict_scroll_to_axis()
             .occlude()
+            .child(steer::area(Area::Open))
             .p(px(20.))
             .rounded(PANEL)
             .bg(colors.surface)
@@ -1215,17 +1316,20 @@ impl Player {
         }
         let State { position, duration, .. } = self.state;
         let near = duration > 300. && duration - position < CREDITS;
-        (near && !self.opening && self.has_beside(true)).then(|| {
+        (near && !self.opening && self.has_beside(true, cx)).then(|| {
             button("skip", "Next episode", Some("skip-forward"), Tone::Primary, cx)
                 .on_click(cx.listener(|player, _, _, cx| player.open_beside(true, cx)))
         })
     }
 
     fn after(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let next = &self.entries[neighbour(&self.entries, self.ix, true)?];
+        let next = &self.entries[self.beside(true, cx)?];
         let label = next.label(self.work.kind);
         let (title, about) = match self.next.as_ref()? {
-            Next::In(left) => (label, format!("Starts in {left}")),
+            Next::In(left) => {
+                let aside = next.aside().map(|aside| format!("{aside}. ")).unwrap_or_default();
+                (label, format!("{aside}Starts in {left}"))
+            }
             Next::Asks => ("Still watching?".into(), format!("Next is {}.", label.to_lowercase())),
         };
         let colors = palette(cx);
@@ -1321,6 +1425,12 @@ impl Shape {
     }
 }
 
+fn dimmed(cx: &App) -> impl IntoElement {
+    let color = palette(cx).bg;
+    let slowly = Animation::new(Duration::from_millis(260));
+    div().absolute().inset_0().with_animation("dimmed", slowly, move |el, t| el.bg(color.opacity(0.72 * t)))
+}
+
 impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let small = self.small;
@@ -1342,11 +1452,13 @@ impl Render for Player {
                     .occlude()
                     .on_click(cx.listener(|player, _, _, cx| player.open(cx)))
             });
-            Some(centre.p(px(24.)).child(notice(Pose::Worry, "This episode did not open", error, cx).children(again)))
+            let trouble = notice(Pose::Worry, "This episode did not open", error, cx).relative().children(again);
+            Some(centre.p(px(24.)).child(dimmed(cx)).child(trouble))
         } else if self.opening || self.state.waiting || self.state.seeking {
-            Some(centre.child(loading("player-loading", cx)))
+            Some(centre.child(dimmed(cx)).child(loading("player-loading", cx).relative()))
         } else if let Some(text) = self.party().and_then(|party| party.waits_for()) {
-            Some(centre.flex_col().gap(px(8.)).child(loading("player-waits", cx)).child(fact(text, cx)))
+            let waits = loading("player-waits", cx).relative();
+            Some(centre.flex_col().gap(px(8.)).child(dimmed(cx)).child(waits).child(fact(text, cx)))
         } else {
             self.after(cx).map(|after| centre.child(after))
         };
@@ -1445,6 +1557,13 @@ impl Render for Player {
             .id("player")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .capture_action(cx.listener(|player, _: &NextControl, _, cx| player.show_controls(cx)))
+            .capture_action(cx.listener(|player, _: &PreviousControl, _, cx| player.show_controls(cx)))
+            .capture_key_down(cx.listener(|player, _, window, cx| {
+                if player.controls && !player.focus.is_focused(window) {
+                    player.show_controls(cx);
+                }
+            }))
             .on_action(cx.listener(|player, _: &Back, window, cx| {
                 if player.chatting && !player.small {
                     player.open_chat(false, window, cx);

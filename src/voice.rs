@@ -152,7 +152,7 @@ impl Model {
         &self.others()[1..]
     }
 
-    fn files(self) -> (&'static str, &'static [File]) {
+    fn files(self) -> (&'static str, &'static [File<'static>]) {
         match self {
             Self::Kokoro => (KOKORO, KOKORO_FILES),
             Self::Supertonic => (SUPERTONIC, SUPERTONIC_FILES),

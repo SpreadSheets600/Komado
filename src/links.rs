@@ -3,6 +3,7 @@ use std::{
     fs::{self, File, TryLockError},
     path::Path,
     process::Command,
+    time::Duration,
 };
 
 const SCHEME: &str = "komado://";
@@ -12,10 +13,25 @@ pub fn asked() -> Option<String> {
     std::env::args().nth(1).filter(|link| link.starts_with(SCHEME))
 }
 
-pub fn enter(data: &Path, link: Option<&str>) -> Result<Option<File>> {
+fn door(data: &Path) -> Result<(File, bool)> {
     fs::create_dir_all(data)?;
     let door = File::options().write(true).create(true).truncate(false).open(data.join("open.lock"))?;
     let taken = matches!(door.try_lock(), Err(TryLockError::WouldBlock));
+    Ok((door, taken))
+}
+
+pub fn wait_until_left(data: &Path) -> Result<()> {
+    for _ in 0..100 {
+        if !door(data)?.1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+pub fn enter(data: &Path, link: Option<&str>) -> Result<Option<File>> {
+    let (door, taken) = door(data)?;
     let Some(link) = link else { return Ok(Some(door)) };
     leave(data, link)?;
     Ok((!taken).then_some(door))
@@ -34,7 +50,7 @@ pub fn take(data: &Path) -> Option<String> {
     Some(link)
 }
 
-fn run(program: &str, args: &[&str]) -> Result<()> {
+pub fn run(program: &str, args: &[&str]) -> Result<()> {
     let mut command = Command::new(program);
     #[cfg(windows)]
     {

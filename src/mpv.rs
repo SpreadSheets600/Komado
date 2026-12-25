@@ -5,6 +5,7 @@ use libloading::Library;
 use serde::Deserialize;
 use smallvec::smallvec;
 use std::{
+    collections::HashMap,
     ffi::{CStr, CString, c_char, c_int, c_void},
     path::Path,
     ptr,
@@ -284,6 +285,15 @@ impl Mpv {
     pub fn open(&self, url: &str) {
         self.shared.state.lock().unwrap().error = None;
         self.command(&["loadfile", url, "replace"]);
+    }
+
+    pub fn send_headers(&self, headers: &HashMap<String, String>) {
+        self.command(&["change-list", "http-header-fields", "clr", ""]);
+        for (name, value) in headers {
+            if !name.contains(['\r', '\n']) && !value.contains(['\r', '\n']) {
+                self.command(&["change-list", "http-header-fields", "append", &format!("{name}: {value}")]);
+            }
+        }
     }
 
     pub fn forget(&self) {

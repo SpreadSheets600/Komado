@@ -7,6 +7,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -118,18 +120,21 @@ class RpcServer(
         val key = id.toString().trim('"')
         val job =
             scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                val work = scope.async { handler(method, params) }
                 val answer =
                     try {
-                        val result = withTimeout(if (method in slowCalls) SLOW_CALL_MS else callTimeoutMs) { handler(method, params) }
+                        val result = withTimeout(if (method in slowCalls) SLOW_CALL_MS else callTimeoutMs) { work.await() }
                         buildJsonObject {
                             put("id", id)
                             put("result", result)
                         }
                     } catch (e: kotlinx.coroutines.CancellationException) {
-                        if (e !is TimeoutCancellationException) return@launch
+                        if (!isActive) return@launch
                         failure(id, e)
                     } catch (e: Throwable) {
                         failure(id, e)
+                    } finally {
+                        work.cancel()
                     }
                 running.remove(key)
                 reply(answer.toString())

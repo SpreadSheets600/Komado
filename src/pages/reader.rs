@@ -1,4 +1,4 @@
-use crate::app::{Route, back, swap};
+use crate::app::{Back, NextControl, PreviousControl, Route, back, swap};
 use crate::art::{self, Art, ArtKey, Fit, Origin};
 use crate::core::Core;
 use crate::downloads;
@@ -7,10 +7,14 @@ use crate::local::{self, LOCAL};
 use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour, story_order};
 use crate::overlay::{Ask, Item, form, menu, say};
+use crate::pages::company::{self, Company, Shared};
 use crate::pages::stay_awake;
+use crate::party::{Book, Contents};
+use crate::steer::{self, Way};
 use crate::store::{Bookmark, Own, now};
 use crate::theme::{Backdrop, WARMTH, palette};
 use crate::ui::{self, *};
+use crate::undo;
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use serde::{Deserialize, Serialize};
@@ -178,6 +182,7 @@ pub struct Reader {
     done: bool,
     finished: HashSet<usize>,
     bookmarks: Vec<Bookmark>,
+    company: Company,
     _closed: Subscription,
     _awake: Task<()>,
 }
@@ -213,6 +218,7 @@ impl Reader {
             look: look.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default(),
             own,
             bookmarks: store.bookmarks(&work.key).unwrap_or_default(),
+            company: Company::of(&work),
             work,
             entries,
             ix,
@@ -240,7 +246,10 @@ impl Reader {
             list,
             done: false,
             finished: HashSet::new(),
-            _closed: cx.on_release(|reader, cx| reader.leave(cx)),
+            _closed: cx.on_release(|reader, cx| {
+                reader.leave(cx);
+                company::closed(&reader.company, cx);
+            }),
             _awake: stay_awake("Reading", cx),
         };
         reader.load(cx);
@@ -268,6 +277,17 @@ impl Reader {
         self.loading = None;
         self.error = None;
         cx.notify();
+        match self.company.received() {
+            Some(Ok(book)) => {
+                if book.strip {
+                    self.layout = Layout::Strip;
+                }
+                (self.undecided, self.right_to_left) = (false, book.right_to_left);
+                return self.show(company::borrowed_pages(book), cx);
+            }
+            Some(Err(error)) => return self.error = Some(error.to_string()),
+            None => {}
+        }
         let core = Core::get(cx);
         let (work, entry) = (self.work.clone(), self.entry().clone());
         if let Some(pages) = downloaded(&core, &work, &entry).or_else(|| core.pages.take(&work, &entry)) {
@@ -289,6 +309,9 @@ impl Reader {
     }
 
     fn prepare_next(&self, cx: &mut Context<Self>) -> Option<Task<()>> {
+        if self.company.is_guest() {
+            return None;
+        }
         let (core, work) = (Core::get(cx), self.work.clone());
         let ix = neighbour(&self.entries, self.ix, true)?;
         let entry = self.entries[ix].clone();
@@ -308,7 +331,7 @@ impl Reader {
         for key in keys.iter().take(2) {
             art::preload(key, cx);
         }
-        if !self.strip() {
+        if !self.strip() || self.company.is_shared() {
             return Core::get(cx).pages.keep(&self.work, &self.entries[ix], pages);
         }
         let base = self.list.item_count();
@@ -330,9 +353,10 @@ impl Reader {
         self.part = 0;
         self.list.reset(self.pages.len() + 1);
         let start = self.start.take().unwrap_or(left.saturating_sub(1));
-        self.turn_to(start, cx);
+        company::quietly(self, |reader| reader.turn_to(start, cx));
         self.second = start >= self.pages.len();
         self.hide_soon(cx);
+        company::opened(self, cx);
     }
 
     fn together(&self, page: usize) -> std::ops::RangeInclusive<usize> {
@@ -350,6 +374,7 @@ impl Reader {
         }
         let shown = self.together(page);
         self.reached(*shown.start(), !self.strip() && *shown.end() + 1 >= self.pages.len(), cx);
+        company::moved(self, cx);
     }
 
     fn scrolled(&mut self, cx: &mut Context<Self>) {
@@ -361,6 +386,19 @@ impl Reader {
             cx.notify();
         }
         self.passed(cx);
+        company::moved(self, cx);
+    }
+
+    pub fn heard(&mut self, cx: &mut Context<Self>) {
+        company::heard(self, cx);
+        if let Some(ix) = company::wish(self).and_then(|forward| neighbour(&self.entries, self.ix, forward)) {
+            self.open(ix, None, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn is_guest(&self) -> bool {
+        self.company.is_guest()
     }
 
     fn passed(&mut self, cx: &mut Context<Self>) {
@@ -379,6 +417,7 @@ impl Reader {
         if page != self.at || end && !self.done {
             self.reached(page, end, cx);
         }
+        company::share(self, cx);
     }
 
     fn enter(&mut self, part: usize, cx: &mut Context<Self>) {
@@ -392,7 +431,7 @@ impl Reader {
     }
 
     fn leave(&mut self, cx: &App) {
-        if std::mem::take(&mut self.done) && self.finished.insert(self.ix) {
+        if std::mem::take(&mut self.done) && !self.is_guest() && self.finished.insert(self.ix) {
             Core::get(cx).finished(&self.work, &self.entries, self.ix);
         }
     }
@@ -407,6 +446,9 @@ impl Reader {
         }
         if page + NEAR_END >= self.pages.len() && self.ahead.is_none() && self.part + 1 == self.parts.len() {
             self.ahead = self.prepare_next(cx);
+        }
+        if self.is_guest() {
+            return cx.notify();
         }
         let progress = Progress {
             entry: self.entry().key(),
@@ -424,6 +466,7 @@ impl Reader {
     fn scroll_strip(&mut self, distance: Pixels, cx: &mut Context<Self>) {
         self.list.scroll_by(distance);
         self.passed(cx);
+        company::moved(self, cx);
         cx.notify();
     }
 
@@ -476,6 +519,7 @@ impl Reader {
 
     fn open_beside(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         match neighbour(&self.entries, self.ix, forward) {
+            Some(_) if self.is_guest() => company::ask(self, forward, cx),
             Some(ix) => self.open(ix, (!forward).then_some(usize::MAX), cx),
             None if forward => back(window, cx),
             None => {}
@@ -491,6 +535,7 @@ impl Reader {
         if let Some(part) = self.parts.iter().position(|part| part.ix == ix) {
             self.enter(part, cx);
             self.turn_to(start.unwrap_or(0), cx);
+            company::share(self, cx);
             return self.hide_soon(cx);
         }
         self.leave(cx);
@@ -598,6 +643,9 @@ impl Reader {
     }
 
     fn keep(&self, name: &str, value: &str, cx: &App) {
+        if self.is_guest() {
+            return;
+        }
         if let Err(error) = Core::get(cx).store.set_setting(&format!("reader.{name}:{}", self.work.key), value) {
             log::error!("saving how {} is read: {error}", self.work.title);
         }
@@ -713,10 +761,17 @@ impl Reader {
             "p" => self.open_beside(false, window, cx),
             "f" => window.toggle_fullscreen(),
             "a" => self.toggle_auto(window, cx),
-            "b" => self.toggle_bookmark(cx),
+            "b" if !self.is_guest() => self.toggle_bookmark(cx),
+            "c" if self.company.is_shared() => {
+                company::toggle_chat(self, window, cx);
+            }
             "s" => {
                 self.settings = !self.settings;
                 self.show_controls(true, cx);
+            }
+            "enter" => {
+                self.show_controls(true, cx);
+                steer::go(Way::Next, window);
             }
             "=" | "+" => self.zoom_to(self.zoom * 1.2, middle, cx),
             "-" => self.zoom_to(self.zoom / 1.2, middle, cx),
@@ -756,12 +811,16 @@ impl Reader {
         let name = format!("{} {} page {}", self.work.title, self.entry().label(self.work.kind), self.at + 1);
         let reader = cx.weak_entity();
         let (work, entries, any) = (self.work.clone(), self.entries.clone(), !self.bookmarks.is_empty());
+        let guest = self.is_guest();
         menu(format!("Page {}", self.at + 1), at, window, cx, move |_| {
             let (saved, again, copied) = (key.clone(), key.clone(), key.clone());
             let (name, reader, noted) = (name.clone(), reader.clone(), reader.clone());
             let mut items = vec![Item::new("Save this picture", "download", move |_, cx| save(&saved, &name, cx))];
             if !cfg!(target_os = "android") {
                 items.push(Item::new("Copy it", "layers", move |_, cx| copy(&copied, cx)));
+            }
+            if guest {
+                return items;
             }
             items.push(Item::new("Bookmark it with a note", "pencil", move |window, cx| {
                 noted.update(cx, |reader, cx| reader.write_note(window, cx)).ok();
@@ -795,7 +854,7 @@ impl Reader {
     }
 
     fn set_bookmark(&mut self, note: Option<String>, cx: &mut Context<Self>) {
-        let store = &Core::get(cx).store;
+        let core = Core::get(cx);
         let mark = Bookmark {
             entry: self.entry().key(),
             label: self.entry().label(self.work.kind),
@@ -803,14 +862,18 @@ impl Reader {
             note: note.clone().unwrap_or_default(),
             at: now(),
         };
-        let saved = match note {
-            Some(_) => store.set_bookmark(&self.work, &mark),
-            None => store.remove_bookmark(&self.work.key, &mark),
-        };
-        if let Err(error) = saved {
+        if note.is_none() {
+            let key = self.work.key.clone();
+            let remove = |core: &Core| core.store.remove_bookmark(&key, &mark);
+            undo::change("The bookmark is gone.", std::slice::from_ref(&key), remove, |_| (), cx);
+        } else if let Err(error) = core.store.set_bookmark(&self.work, &mark) {
             say(format!("That was not saved. {error}"), cx);
         }
-        self.bookmarks = store.bookmarks(&self.work.key).unwrap_or_default();
+        self.read_bookmarks(cx);
+    }
+
+    pub fn read_bookmarks(&mut self, cx: &mut Context<Self>) {
+        self.bookmarks = Core::get(cx).store.bookmarks(&self.work.key).unwrap_or_default();
         cx.notify();
     }
 
@@ -1128,8 +1191,9 @@ impl Reader {
         let count = self.pages.len();
         let backwards = self.right_to_left && !self.strip();
         let fraction = if count > 1 { self.at as f32 / (count - 1) as f32 } else { 1. };
+        let step = 1. / count.saturating_sub(1).clamp(1, 20) as f32;
         let reader = cx.weak_entity();
-        let track = slider_from("page", "Page", fraction, backwards, cx, move |to, _, cx| {
+        let track = slider_from("page", "Page", fraction, step, backwards, cx, move |to, _, cx| {
             reader
                 .update(cx, |reader, cx| {
                     reader.turn_to((to * (count.max(1) - 1) as f32).round() as usize, cx);
@@ -1150,17 +1214,19 @@ impl Reader {
         let (mark, label) =
             if marked { ("bookmark-check", "Remove the bookmark") } else { ("bookmark", "Bookmark this page") };
         let top = top_bar(&self.work, self.entry(), window, cx)
-            .when(count > 0, |el| {
+            .when(count > 0 && !self.is_guest(), |el| {
                 el.child(
                     icon_button("bookmark", mark, label, cx)
                         .on_click(cx.listener(|reader, _, _, cx| reader.toggle_bookmark(cx))),
                 )
             })
-            .child(icon_button("chapters", "list", "Chapters", cx).on_click(cx.listener(
-                |reader, event: &ClickEvent, window, cx| {
-                    chapters_menu(&reader.work, &reader.entries, reader.ix, event.position(), window, cx)
-                },
-            )))
+            .when(!self.is_guest(), |el| {
+                el.child(icon_button("chapters", "list", "Chapters", cx).on_click(cx.listener(
+                    |reader, event: &ClickEvent, window, cx| {
+                        chapters_menu(&reader.work, &reader.entries, reader.ix, event.position(), window, cx)
+                    },
+                )))
+            })
             .when(!cfg!(target_os = "android"), |el| {
                 el.child(
                     icon_button("full", "maximize", "Full screen", cx)
@@ -1244,7 +1310,7 @@ pub fn bookmarks_menu(
 
 fn shade(angle: f32, cx: &App) -> Background {
     let bg = palette(cx).bg;
-    linear_gradient(angle, linear_color_stop(bg.opacity(0.96), 0.4), linear_color_stop(bg.opacity(0.), 1.))
+    linear_gradient(angle, linear_color_stop(bg.opacity(0.98), 0.72), linear_color_stop(bg.opacity(0.), 1.))
 }
 
 fn bar_side(window: &Window) -> Pixels {
@@ -1446,6 +1512,63 @@ pub async fn fetch_pages(core: &Core, work: &Work, entry: &Entry) -> Result<Vec<
     Ok(pages.into_iter().map(origin).collect())
 }
 
+impl Shared for Reader {
+    fn company(&self) -> &Company {
+        &self.company
+    }
+
+    fn company_mut(&mut self) -> &mut Company {
+        &mut self.company
+    }
+
+    fn keys(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    fn chapter(&self) -> Option<String> {
+        (!self.pages.is_empty()).then(|| self.entry().key())
+    }
+
+    fn spot(&self) -> f32 {
+        if !self.strip() {
+            return self.at as f32;
+        }
+        company::spot_in(&self.list, self.parts.get(self.part).map_or(0, |part| part.base))
+    }
+
+    fn go(&mut self, spot: f32, cx: &mut Context<Self>) {
+        if self.strip() {
+            let part = &self.parts[self.part];
+            company::scroll_to_spot(&self.list, part.base, spot.min(part.pages.len() as f32));
+            return self.passed(cx);
+        }
+        let page = (spot as usize).min(self.pages.len() - 1);
+        if !self.together(self.at).contains(&page) {
+            self.from = if (page > self.at) == self.right_to_left { -1. } else { 1. };
+            self.turns += 1;
+            self.turn_to(page, cx);
+        }
+    }
+
+    fn flows(&self) -> bool {
+        self.strip()
+    }
+
+    fn lend(&self) -> (Book, Contents) {
+        let pages = self.pages.iter().map(|page| page.origin.clone()).collect();
+        let book = Book {
+            strip: self.strip(),
+            right_to_left: self.right_to_left,
+            ..company::lent(&self.work, &self.entries, self.ix)
+        };
+        (book, Contents::Pages(pages))
+    }
+
+    fn called(&self, spot: f32) -> String {
+        format!("{} / {}", (spot as usize + 1).min(self.pages.len()), self.pages.len())
+    }
+}
+
 impl Render for Reader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = palette(cx);
@@ -1470,6 +1593,8 @@ impl Render for Reader {
         };
         let controls = self.controls || self.pages.is_empty();
         let bars = controls.then(|| self.controls(window, cx));
+        let company = controls.then(|| company::bar(self, window, cx)).flatten();
+        let said = company::said(self, controls, window, cx);
         let settings = (controls && self.settings).then(|| self.settings(window, cx));
         let fraction = (self.at + 1) as f32 / self.pages.len().max(1) as f32;
         let over = |color: Hsla, percent: u8| div().absolute().inset_0().bg(color.opacity(percent as f32 / 100.));
@@ -1479,7 +1604,15 @@ impl Render for Reader {
             .id("reader")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .capture_action(cx.listener(|reader, _: &NextControl, _, cx| reader.show_controls(true, cx)))
+            .capture_action(cx.listener(|reader, _: &PreviousControl, _, cx| reader.show_controls(true, cx)))
+            .capture_key_down(cx.listener(|reader, _, window, cx| {
+                if reader.controls && !reader.focus.is_focused(window) {
+                    reader.show_controls(true, cx);
+                }
+            }))
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
+            .on_action(cx.listener(|reader, _: &Back, window, cx| company::close_chat(reader, window, cx)))
             .relative()
             .size_full()
             .bg(if self.pages.is_empty() { colors.bg } else { self.look.backdrop.color(&colors) })
@@ -1509,6 +1642,8 @@ impl Render for Reader {
                 el.child(div().absolute().left_0().bottom_0().h(px(2.)).w(relative(fraction)).bg(colors.accent))
             })
             .children(bars.into_iter().flatten())
+            .children(company)
+            .children(said)
             .children(settings)
     }
 }

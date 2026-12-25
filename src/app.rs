@@ -15,6 +15,7 @@ use crate::pages::{
 use crate::party;
 use crate::pixel::{LARGE, STEP, block, framed, stepped};
 use crate::setup;
+use crate::steer::{self, Area, Way};
 use crate::theme::{DISPLAY, Palette, SANS, Theme, VERMILION, palette};
 use crate::trackers::Service;
 use crate::ui::{
@@ -27,7 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-actions!(komado, [Back, Search, NextControl, PreviousControl, ShowKeys, FoldSidebar, Surprise]);
+actions!(komado, [Back, Search, NextControl, PreviousControl, ShowKeys, FoldSidebar, Surprise, Undo]);
 
 const CONTEXT: &str = "Komado";
 
@@ -41,6 +42,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new(command!("f"), Search, Some(CONTEXT)),
         KeyBinding::new(command!("b"), FoldSidebar, Some(CONTEXT)),
         KeyBinding::new(command!("r"), Surprise, Some(CONTEXT)),
+        KeyBinding::new(command!("z"), Undo, Some("Komado && !TextField")),
     ]);
 }
 
@@ -94,7 +96,6 @@ enum Peek {
 
 struct Nav {
     root: WeakEntity<Root>,
-    #[cfg(not(target_os = "android"))]
     window: AnyWindowHandle,
     overlay: Entity<Overlay>,
 }
@@ -151,12 +152,34 @@ pub fn downloading(cx: &mut App) {
 pub fn heard(cx: &mut App) {
     if let Some(root) = cx.global::<Nav>().root.upgrade() {
         root.update(cx, |root, cx| {
-            if let Some(Page::Novel(page)) = root.stack.last() {
-                page.update(cx, |page, cx| page.heard(cx));
+            match root.stack.last() {
+                Some(Page::Novel(page)) => page.update(cx, |page, cx| page.heard(cx)),
+                Some(Page::Reader(page)) => page.update(cx, |page, cx| page.heard(cx)),
+                _ => {}
             }
             cx.notify();
         });
     }
+}
+
+pub fn read_along(cx: &mut App) {
+    let main = cx.global::<Nav>().window;
+    let shown = main.update(cx, |_, window, cx| with_root(window, cx, Root::read_along));
+    if let Err(error) = shown {
+        log::warn!("the app's window is gone: {error}");
+    }
+}
+
+pub fn stop_reading(cx: &mut App) {
+    cx.defer(|cx| {
+        let Some(root) = cx.global::<Nav>().root.upgrade() else { return };
+        let reads = |page: &Page| matches!(page, Page::Reader(_) | Page::Novel(_));
+        if !root.read(cx).stack.iter().any(reads)
+            && let Some(party) = party::get()
+        {
+            party.close_book();
+        }
+    });
 }
 
 pub fn watch(cx: &mut App) {
@@ -217,6 +240,17 @@ pub fn follow_links(cx: &mut App) {
     }
 }
 
+#[cfg(windows)]
+pub fn native(cx: &mut App) -> Option<*mut std::ffi::c_void> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let main = cx.global::<Nav>().window;
+    main.update(cx, |_, window, _| match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as *mut std::ffi::c_void),
+        _ => None,
+    })
+    .ok()?
+}
+
 pub fn rest(cx: &mut App) {
     #[cfg(not(target_os = "android"))]
     if let Some(root) = cx.global::<Nav>().root.upgrade() {
@@ -245,6 +279,15 @@ pub fn renew(cx: &mut App) {
     });
 }
 
+pub fn is_in_use(cx: &App) -> bool {
+    let reads = cx
+        .global::<Nav>()
+        .root
+        .upgrade()
+        .is_some_and(|root| !matches!(root.read(cx).stack.last(), None | Some(Page::Welcome(_) | Page::Title(_))));
+    reads || aloud::is_on() || party::get().is_some()
+}
+
 pub fn go(route: Route, window: &Window, cx: &mut App) {
     with_root(window, cx, move |root, window, cx| root.go(route, window, cx));
 }
@@ -259,6 +302,14 @@ pub fn swap(route: Route, window: &Window, cx: &mut App) {
     with_root(window, cx, move |root, window, cx| {
         root.stack.pop();
         root.go(route, window, cx);
+    });
+}
+
+pub fn leave_controls(window: &Window, cx: &mut App) {
+    with_root(window, cx, |root, window, cx| {
+        if !matches!(root.stack.last(), None | Some(Page::Welcome(_) | Page::Title(_))) {
+            root.take_focus(window, cx);
+        }
     });
 }
 
@@ -372,12 +423,7 @@ pub struct Root {
 impl Root {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let overlay = cx.new(Overlay::new);
-        cx.set_global(Nav {
-            root: cx.weak_entity(),
-            #[cfg(not(target_os = "android"))]
-            window: window.window_handle(),
-            overlay: overlay.clone(),
-        });
+        cx.set_global(Nav { root: cx.weak_entity(), window: window.window_handle(), overlay: overlay.clone() });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let focus_lost = cx.on_focus_lost(window, |root, window, cx| root.take_focus(window, cx));
@@ -493,9 +539,16 @@ impl Root {
         if screen == "surprise" {
             return pages::surprise::open(window, cx);
         }
+        if screen == "year" {
+            return self.activity.update(cx, |page, cx| page.show_year(cx));
+        }
         match screen.strip_prefix("settings:") {
             Some("subtitles") => pages::subtitles::edit(window, cx),
             Some("connect") => pages::connect::open(Service::AniList, window, cx),
+            Some("update") => {
+                self.settings.update(cx, |page, cx| page.show_named("about", window, cx));
+                crate::release::renew(cx);
+            }
             Some(part) => self.settings.update(cx, |page, cx| page.show_named(part, window, cx)),
             None => {}
         }
@@ -551,6 +604,21 @@ impl Root {
         self.arrive(window, cx);
     }
 
+    fn read_along(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let borrowed = |page: &Page, cx: &App| match page {
+            Page::Reader(page) => page.read(cx).is_guest(),
+            Page::Novel(page) => page.read(cx).is_guest(),
+            _ => false,
+        };
+        let shown = self.stack.last().is_some_and(|page| borrowed(page, cx));
+        self.stack.retain(|page| !borrowed(page, cx));
+        match party::get().filter(|party| !party.hosts).and_then(|party| party.book()) {
+            Some(book) => self.go(pages::company::borrow(&book), window, cx),
+            None if shown => self.arrive(window, cx),
+            None => {}
+        }
+    }
+
     fn pop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.stack.pop().is_none() {
             if self.tab == Tab::Home {
@@ -600,6 +668,8 @@ impl Root {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         match self.stack.last() {
             Some(Page::Title(page)) => page.update(cx, |page, cx| page.refresh(cx)),
+            Some(Page::Novel(page)) => page.update(cx, |page, cx| page.place_marks(cx)),
+            Some(Page::Reader(page)) => page.update(cx, |page, cx| page.read_bookmarks(cx)),
             Some(_) => {}
             None => match self.tab {
                 Tab::Home | Tab::Manga | Tab::Novels | Tab::Anime => {
@@ -785,7 +855,7 @@ impl Root {
                                 .on_click(|_, window, cx| pages::surprise::open(window, cx)),
                         )
                         .child(
-                            Self::row("Watch together", "users", false, cx)
+                            Self::row("Together", "users", false, cx)
                                 .on_click(|_, window, cx| pages::together::open(None, window, cx)),
                         )
                     })
@@ -818,6 +888,7 @@ impl Root {
             .overflow_y_scroll()
             .restrict_scroll_to_axis()
             .bg(colors.surface)
+            .child(steer::area(Area::Open))
             .border_r_1()
             .border_color(colors.line)
             .child(name)
@@ -938,6 +1009,7 @@ impl Root {
             .right_0()
             .bottom_0()
             .block_mouse_except_scroll()
+            .child(steer::area(Area::Fixed))
             .pt(px(32.))
             .pb(safe.bottom.max(px(6.)) + px(8.))
             .child(scrim(0., colors.bg, 0.94))
@@ -992,7 +1064,7 @@ fn first_screen(name: &str, cx: &App) -> Option<Route> {
         "browse" => Tab::Browse,
         "library" => Tab::Library,
         "calendar" => Tab::Calendar,
-        "activity" => Tab::Activity,
+        "activity" | "year" => Tab::Activity,
         "downloads" => Tab::Downloads,
         "extensions" => Tab::Extensions,
         screen if screen == "settings" || screen.starts_with("settings:") => Tab::Settings,
@@ -1071,9 +1143,12 @@ impl Render for Root {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
+                .child(steer::area(Area::Fixed))
                 .children(strips)
         });
         let from = self.from;
+        steer::at(self.tab as usize, self.stack.len());
+        let ground = steer::area(if immersive { Area::Fixed } else { Area::Open });
         let typing = window.insets().ime.bottom > px(0.);
         div()
             .id("komado")
@@ -1098,6 +1173,7 @@ impl Render for Root {
             .capture_key_down(cx.listener(|root, _, _, cx| root.opened(cx)))
             .on_action(|_: &Search, window, cx| search(window, cx))
             .on_action(cx.listener(|root, _: &FoldSidebar, _, cx| root.fold(cx)))
+            .on_action(cx.listener(|root, _: &Undo, _, cx| root.overlay.update(cx, |overlay, cx| overlay.undo(cx))))
             .on_action(cx.listener(|root, _: &Surprise, window, cx| {
                 if matches!(root.stack.last(), None | Some(Page::Title(_))) {
                     pages::surprise::open(window, cx);
@@ -1107,8 +1183,9 @@ impl Render for Root {
                 root.go(Route::Tab(Tab::Settings), window, cx);
                 root.settings.update(cx, |page, cx| page.show_named("about", window, cx));
             }))
-            .on_action(cx.listener(|_, _: &NextControl, window, cx| window.focus_next(cx)))
-            .on_action(cx.listener(|_, _: &PreviousControl, window, cx| window.focus_prev(cx)))
+            .on_action(|_: &NextControl, window, _| steer::go(Way::Next, window))
+            .on_action(|_: &PreviousControl, window, _| steer::go(Way::Previous, window))
+            .on_key_down(steer::key)
             .relative()
             .size_full()
             .overflow_hidden()
@@ -1118,7 +1195,7 @@ impl Render for Root {
             .font_family(SANS)
             .flex()
             .when(!immersive && !narrow && !self.folded, |el| el.child(self.sidebar(window, cx)))
-            .child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().children(waves).child(
+            .child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().children(waves).child(ground).child(
                 div().relative().size_full().child(page).with_animation(
                     ("visit", self.visit),
                     Animation::new(Duration::from_millis(340)).with_easing(ease_out_quint()),
@@ -1132,5 +1209,6 @@ impl Render for Root {
             .child(self.overlay.clone())
             .children(opening)
             .children(measured)
+            .child(steer::painted())
     }
 }

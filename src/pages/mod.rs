@@ -2,6 +2,7 @@ pub mod activity;
 pub mod browse;
 pub mod calendar;
 pub mod chat;
+pub mod company;
 pub mod connect;
 pub mod downloads;
 pub mod entry;
@@ -12,6 +13,7 @@ pub mod home;
 pub mod keeping;
 pub mod library;
 pub mod listen;
+pub mod looks;
 pub mod novel;
 #[cfg(not(target_os = "android"))]
 pub mod player;
@@ -25,6 +27,7 @@ pub mod title;
 pub mod together;
 pub mod tracking;
 pub mod welcome;
+pub mod year;
 
 use gpui::{App, AppContext, Task};
 

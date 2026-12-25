@@ -70,8 +70,9 @@ Linux and Windows is a project of its own.
 ## 5. Read together
 
 The party people already know, for manga and novels: same code, chat and voices. Whoever turns the page leads, everybody
-sees who is where, and one press brings you back to the others. Pages come from each reader's own source, or from the
-host where a guest has none. "Follow" can be switched off to read at your own pace.
+sees who is where, and one press brings you back to the others. Pages always come from the
+host: two sources cut the same chapter into different pages, and then nobody would be at the same place. "Follow" can be
+switched off to read at your own pace.
 
 ## 6. Finish
 
@@ -86,6 +87,8 @@ host where a guest has none. "Follow" can be switched off to read at your own pa
 
 - An update from 0.10.0 keeps library, history, marks and downloads. This is tested with a database from 0.10.0.
 - All four files are built, tested on Linux, Windows and the Android emulator, and built for macOS.
+- **Komado updates itself**: it looks on GitHub when it opens, says so, and one press gets the new version, checks it,
+  puts it in and opens it. On Android the system asks once more. Whatever fails leaves the version that was there.
 - Notes that say what is new, what to know, and what could not be tested.
 
 ## Looked at, and not in 1.0.0

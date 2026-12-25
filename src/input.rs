@@ -54,6 +54,7 @@ pub struct TextField {
     line: Option<ShapedLine>,
     bounds: Option<Bounds<Pixels>>,
     selecting: bool,
+    covered: Pixels,
     pub secret: bool,
 }
 
@@ -71,6 +72,7 @@ impl TextField {
             line: None,
             bounds: None,
             selecting: false,
+            covered: px(0.),
             secret: false,
         }
     }
@@ -477,10 +479,19 @@ impl Element for Line {
             window.paint_quad(cursor);
         }
         let line = painted.line.clone();
-        self.0.update(cx, |field, _| {
+        let covered = if focus.is_focused(window) { window.insets().ime.bottom } else { px(0.) };
+        let before = self.0.update(cx, |field, _| {
             field.line = Some(line);
             field.bounds = Some(bounds);
+            std::mem::replace(&mut field.covered, covered)
         });
+        if covered > px(0.) && covered != before {
+            let mut room = Bounds::new(Point::default(), window.viewport_size());
+            room.size.height -= covered;
+            if bounds.bottom() > room.bottom().min(window.content_mask().bounds.bottom()) {
+                crate::steer::lift(bounds, room, window, cx);
+            }
+        }
     }
 }
 
@@ -516,6 +527,7 @@ impl Render for TextField {
             .overflow_hidden()
             .line_height(px(26.))
             .text_size(px(16.))
+            .child(crate::steer::mark())
             .child(Line(cx.entity()))
     }
 }

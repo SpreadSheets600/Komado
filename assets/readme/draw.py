@@ -323,6 +323,17 @@ def buttons():
         bigger(out, 4).save(HERE / f"{file}.png", optimize=True)
 
 
+def television():
+    wide, high = 320, 180
+    out = waves(wide, high, 0.0, ORANGE, 0.5, (-0.2, 0.3))
+    cat, title = bigger(cats("play")[2], 2), letters("Komado", 60, TEXT)
+    out.paste(cat, (0, high - 144), cat)
+    out.paste(title, (130, (high - title.height) // 2), title)
+    folder = HERE.parent.parent / "android/src/main/res/drawable-xhdpi"
+    folder.mkdir(exist_ok=True)
+    out.save(folder / "banner.png", optimize=True)
+
+
 def home(shots):
     dot, wide, high = 4, 480, 306
     page = bigger(waves(wide, high, 1.2, ORANGE, 0.5, (0.0, 0.1)), dot)
@@ -332,7 +343,7 @@ def home(shots):
 
 
 def comic(shots):
-    dot, wide, high = 4, 450, 712
+    dot, wide, high = 4, 450, 886
     page = Image.new("RGB", (wide * dot, high * dot), PAPER)
     tone = dither(np.tile(np.linspace(0.38, -0.05, high)[:, None], (1, wide)), 1)
     page.paste((246, 226, 200), (0, 0), bigger(Image.fromarray(tone > 0), dot))
@@ -341,24 +352,34 @@ def comic(shots):
     stage = [(307, 10), (439, 10), (439, 176), (275, 176)]
     novel = [(10, 183), (150, 183), (182, 372), (10, 372)]
     read = [(157, 183), (439, 183), (439, 372), (189, 372)]
-    keep = [(10, 379), (439, 379), (439, 512), (10, 512)]
-    dice = [(10, 519), (312, 519), (280, 701), (10, 701)]
-    today = [(319, 519), (439, 519), (439, 701), (287, 701)]
+    together = [(10, 379), (300, 379), (272, 546), (10, 546)]
+    find = [(307, 379), (439, 379), (439, 546), (279, 546)]
+    keep = [(10, 553), (208, 553), (232, 686), (10, 686)]
+    year = [(215, 553), (439, 553), (439, 686), (239, 686)]
+    dice = [(10, 693), (312, 693), (280, 875), (10, 875)]
+    today = [(319, 693), (439, 693), (439, 875), (287, 875)]
 
     cut(page, part(shots["player"], watch, dot, 10, 90, 2600), watch, dot)
     cut(page, bigger(focus(165, 167, (96, 100), YELLOW), 4), stage, dot)
     cut(page, part(shots["novel"], novel, dot, 640, 190, 1330), novel, dot)
     cut(page, part(shots["reader"], read, dot, 160, 10, 2580), read, dot)
-    cut(page, part(shots["library"], keep, dot, 480, 490, 2380), keep, dot)
+    cut(page, part(shots["together"], together, dot, 160, 10, 2580), together, dot)
+    framed(page, shots["p-together"], (190, 392), 66, dot, 2)
+    cut(page, part(shots["find"], find, dot, 470, 170, 1300), find, dot)
+    cut(page, part(shots["library"], keep, dot, 480, 490, 1600), keep, dot)
+    cut(page, part(shots["year"], year, dot, 540, 200, 2060), year, dot)
     cut(page, part(shots["surprise"], dice, dot, 380, 210, 2300), dice, dot)
     cut(page, part(shots["p-calendar"], today, dot, 0, 172, 780), today, dot)
 
     lay(page, tag("WATCH", ORANGE), (192, 152), dot)
     lay(page, tag("GET LOST", SAND), (16, 348), dot)
     lay(page, tag("READ", BLUE), (374, 348), dot)
-    lay(page, tag("KEEP", GREEN), (381, 488), dot)
-    lay(page, tag("ROLL THE DICE", PINK), (16, 525), dot)
-    lay(page, tag("KNOW WHEN", YELLOW), (328, 677), dot)
+    lay(page, tag("TOGETHER", GREEN), (16, 385), dot)
+    lay(page, tag("FIND IT AGAIN", YELLOW), (300, 522), dot)
+    lay(page, tag("KEEP", BLUE), (16, 662), dot)
+    lay(page, tag("LOOK BACK", ORANGE), (346, 559), dot)
+    lay(page, tag("ROLL THE DICE", PINK), (16, 699), dot)
+    lay(page, tag("KNOW WHEN", YELLOW), (328, 851), dot)
     lay(page, bigger(cats("play")[2], 2), (305, 60), dot)
     lay(page, bubble("Where were we?", 1), (298, 18), dot)
     lay(page, outlined(kana(("ka", "ta"), PAPER, 3), INK), (282, 118), dot)
@@ -369,7 +390,7 @@ def comic(shots):
 def pocket(shots):
     dot, wide, high = 4, 480, 236
     page = bigger(waves(wide, high, 3.4, GREEN, 0.5, (0.0, 0.0), (9, 4)), dot)
-    for ix, name in enumerate(("p-library", "p-title2", "p-reader", "p-novel", "p-surprise")):
+    for ix, name in enumerate(("p-library", "p-title2", "p-reader", "p-novel", "p-year")):
         framed(page, shots[name], (16 + ix * 91, 14 + ix % 2 * 14), 84, dot, 2)
     save(rounded(page, dot), "pocket.webp")
 
@@ -403,7 +424,7 @@ def main():
     folder = Path(sys.argv[1])
     wanted = sys.argv[2:]
     shots = {path.stem: Image.open(path).convert("RGB") for path in folder.glob("*.png")}
-    for work in (banner, asleep, buttons):
+    for work in (banner, asleep, buttons, television):
         if not wanted or work.__name__ in wanted:
             work()
     for work in (home, comic, pocket, colours):

@@ -13,6 +13,7 @@ gh run watch --exit-status        # or: gh run view --log-failed
 gh run download -n screenshots    # what the UI looks like
 gh workflow run ci.yml --ref <branch> -f quick=true    # only format, lint and test: a minute
 gh workflow run ci.yml --ref <branch> -f files=true    # only the four files of a release, untested
+gh workflow run ci.yml --ref <branch> -f pictures=<run id>    # screenshots for the README, with that run's app
 ```
 
 Only `rustfmt` runs locally (`rustfmt --check src/main.rs src/lib.rs`): it formats, it does not build.
@@ -32,7 +33,7 @@ those images after any UI change.
 | `src/pages/` | One file per screen. `home.rs` is Home, Manga, Novels and Anime; `surprise.rs` is a title at random; `welcome.rs` is what someone new sees |
 | `src/waves.rs` | The dithered waves behind every page, and the rule that nothing moves when nobody is there |
 | `src/opening.rs` | What Komado opens with |
-| `assets/readme/draw.py` | The README's pictures, from a folder of screenshots taken at `GPUI_X11_SCALE_FACTOR=2` |
+| `assets/readme/` | `shoot.sh` takes screenshots of a filled Komado (the job `pictures`), `draw.py` makes the README's pictures of them, and the one Komado has on a television |
 | `src/mascot.rs` | The cat that plays while something loads. Drawn by `assets/mascot/draw.py` |
 | `src/measure.rs` | How long frames take, with `KOMADO_MEASURE` |
 | `src/art.rs` | Images: disk cache, decoding, how much memory they take, and what goes once nobody is there |
@@ -49,9 +50,15 @@ those images after any UI change.
 | `src/marks.rs` | Sentences someone marked in a novel, found again when the chapter changed |
 | `src/search.rs` | Searching novels, by words and by meaning, and the small model for the second |
 | `src/pages/find.rs` | The dialog that searches a novel and lists its marks |
+| `src/order.rs` | The order a series is watched or read in, from what AniList says belongs together |
+| `src/year.rs`, `src/pages/year.rs` | A year of someone's history: its numbers, its days, and the picture they can keep |
+| `src/undo.rs` | What can be taken back: a change to titles, a mark, downloads that went |
+| `src/pages/entry.rs`, `src/pages/looks.rs` | The dialog of a title: its place on someone's list, and the name, cover, colour and note they give it |
 | `src/aloud.rs` | Reading a novel aloud, from chapter to chapter, whichever page is open |
-| `src/party/` | Watching together: `mod.rs` who is there and what they are told, `pace.rs` how players stay in step, `share.rs` the video from the host to the guests, `talk.rs` the voices |
+| `src/party/` | Being together: `mod.rs` who is there and what they are told, `pace.rs` how players stay in step, `book.rs` a chapter everybody reads and who is where, `share.rs` videos, pages and text from the host to the guests, `talk.rs` the voices |
+| `src/pages/company.rs` | Reading with a party, for both readers: who leads, who follows, and the bar with everybody in it |
 | `src/updates.rs` | Looking for new episodes and chapters |
+| `src/release.rs` | Komado renewing itself from its newest release: looking, getting, putting in, and what is left after |
 | `src/downloads.rs` | Episodes and chapters kept on the device |
 | `src/trackers.rs` | Lists on AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi |
 | `src/backup.rs` | The library as a file, and other apps' backups |
@@ -63,13 +70,17 @@ those images after any UI change.
 | `src/ahead.rs` | The next chapter or episode, got ready while this one is on screen |
 | `src/video.rs` | From an episode to an address a player can open |
 | `src/subtitles.rs` | How subtitles look, for both players, and the fonts they come in. The only other file with colours |
+| `src/steer.rs` | Moving from control to control with the arrows, a remote or a controller |
+| `src/controller.rs` | Game controllers, told to the window as keys (desktop) |
+| `src/playing.rs` | What plays, told to the system, and its media keys (desktop) |
+| `src/glimpse.rs` | The picture over the seek bar: a second, quiet mpv, only there once someone points at it (desktop) |
 | `src/mpv.rs` | libmpv, loaded at run time (desktop) |
 | `src/android.rs` | Android's entry point, and the bridge to its player |
 | `src/end_to_end.rs` | Real extensions through the real host, against `tests/site` (CI only) |
-| `host/` | The Kotlin host that runs Mihon, Aniyomi, Mangayomi and LNReader extensions. From SCANCORE, see its README |
+| `host/` | The Kotlin host that runs Mihon, Aniyomi, Mangayomi and LNReader extensions. From SCANCORE, see its README for how it stays current: `host.yml` opens an issue when theirs changed |
 | `android/` | The APK: manifest, icons, Media3 player. A module of the Gradle build in `host/` |
 | `vendor/gpui-mobile` | GPUI's Android backend, a pinned submodule |
-| `android/gpui-mobile.patch` | What Komado changes in it, applied by CI: the volume buttons |
+| `android/gpui-mobile.patch` | What Komado changes in it, applied by CI: the volume buttons, controllers, and the keyboard on the screen |
 
 ## Design
 
@@ -101,12 +112,19 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
 - Network and file work goes through `blocking::unblock`, never on the UI thread. Single SQLite rows
   are fine where they are needed.
 - Every screen has to work at 390 px and at 1440 px wide, and with a keyboard.
-- `KOMADO_OPEN=welcome|home|surprise|manga|novels|anime|library|calendar|activity|downloads|browse|extensions|settings|opening|title:<anilist id>|resume:<work key>` opens a
+- `KOMADO_OPEN=welcome|home|surprise|manga|novels|anime|library|calendar|activity|year|downloads|browse|extensions|settings|opening|title:<anilist id>|resume:<work key>` opens a
   screen directly (`settings:watching` a part of the settings, `settings:subtitles` and `settings:connect` a dialog) and
   `KOMADO_SIZE=390x844` sets the window size. `KOMADO_FRAME=own` draws the title bar Windows has, where the
   system would. `KOMADO_PARTY=start:<code>|join:<code>|open` opens a party. CI uses all four.
 - `KOMADO_MEASURE=1` logs how long it takes to put a frame together, every five seconds. `tests/measure.sh` does it in
   CI with 2,000 titles, a video and a novel, and its numbers are in the log of that step.
+- `tests/update.sh` fills the library of the release before with titles, history and a download, opens it with this
+  Komado, and fails when a row is not the same.
+- `KOMADO_RELEASES=<url>` is asked for the newest release instead of GitHub (on Android `setprop
+  debug.komado.releases <url>`), and `KOMADO_OPEN=settings:update` takes it in. `tests/renew.py` does this in CI on
+  every platform.
+- A Komado renews itself with the program of the next one. So every release keeps the names of its four files, the
+  folder `komado` or `Komado.app` in them, and `--version` and `--renewed`.
 - `tests/site/anilist.py <port>` stands in for AniList, and `KOMADO_ANILIST=http://127.0.0.1:<port>` makes Komado
   ask it. Two-way sync is tested against it, never against someone's account.
 - No comments and no docstrings, in any language: names and structure say what code does, and commits why. The

@@ -15,6 +15,8 @@ import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 import java.io.File
 
+internal const val SCRIPT_MEMORY = 256L * 1024 * 1024
+
 object Scripts {
     fun load(file: File): LoadedExtension {
         val (first, code) = file.readText().split('\n', limit = 2)

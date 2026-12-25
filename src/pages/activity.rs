@@ -1,14 +1,17 @@
-use crate::app::{Route, Tab, go, refresh};
+use crate::app::{Route, Tab, go};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
 use crate::mascot::Pose;
 use crate::model::{Progress, Work};
 use crate::overlay::{Item, menu};
 use crate::pages::library::work_menu;
+use crate::pages::year;
 use crate::store::{Found, now};
-use crate::theme::palette;
+use crate::theme::{DISPLAY, palette};
 use crate::ui::*;
+use crate::undo;
 use crate::updates;
+use crate::year::{Year, years};
 use gpui::{prelude::*, *};
 use std::sync::Arc;
 
@@ -18,6 +21,7 @@ const LIMIT: usize = 400;
 enum Part {
     New,
     History,
+    Year,
 }
 
 #[derive(Clone)]
@@ -26,6 +30,7 @@ enum Row {
     Day(String),
     New(Box<Found>),
     Opened(Box<(Work, Progress, i64)>),
+    Year,
     Bottom,
 }
 
@@ -33,11 +38,44 @@ pub struct Activity {
     part: Part,
     rows: Vec<Row>,
     list: ListState,
+    years: Option<Vec<Year>>,
+    year: usize,
+    counting: Task<()>,
 }
 
 impl Activity {
     pub fn new() -> Self {
-        Self { part: Part::New, rows: Vec::new(), list: ListState::new(0, ListAlignment::Top, px(500.)) }
+        Self {
+            part: Part::New,
+            rows: Vec::new(),
+            list: ListState::new(0, ListAlignment::Top, px(500.)),
+            years: None,
+            year: 0,
+            counting: Task::ready(()),
+        }
+    }
+
+    pub fn show_year(&mut self, cx: &mut Context<Self>) {
+        self.part = Part::Year;
+        self.refresh(cx);
+        self.list.scroll_to(ListOffset::default());
+    }
+
+    fn count(&mut self, cx: &mut Context<Self>) {
+        let core = Core::get(cx);
+        self.counting = cx.spawn(async move |this, cx| {
+            let counted = blocking::unblock(move || {
+                years(core.store.history(i64::MAX as usize).unwrap_or_default(), core.store.clock_offset())
+            })
+            .await;
+            this.update(cx, |page, cx| {
+                page.year = page.year.min(counted.len().saturating_sub(1));
+                page.years = Some(counted);
+                page.list.remeasure();
+                cx.notify();
+            })
+            .ok();
+        });
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -64,9 +102,13 @@ impl Activity {
                     place(opened.2, Row::Opened(Box::new(opened)), &mut rows);
                 }
             }
+            Part::Year => {
+                rows.push(Row::Year);
+                self.count(cx);
+            }
         }
         rows.push(Row::Bottom);
-        self.list.splice(0..self.list.item_count(), rows.len());
+        replace_rows(&self.list, 0..self.list.item_count(), rows.len());
         self.rows = rows;
         cx.notify();
     }
@@ -107,6 +149,7 @@ impl Activity {
                     });
                 div().child(line)
             }
+            Row::Year => self.year(window, cx),
             Row::Bottom => self.bottom(cx).pb(safe_bottom(window)),
         };
         div().pl(left).pr(right).child(row.w_full()).into_any_element()
@@ -117,7 +160,7 @@ impl Activity {
         let about = updates::running(cx).map(|(done, total)| format!("Looking for new ones, {done} of {total}"));
         let parts = segmented(
             "part",
-            &[(Part::New, "New"), (Part::History, "History")],
+            &[(Part::New, "New"), (Part::History, "History"), (Part::Year, "Year")],
             self.part,
             cx,
             cx.listener(|page, part, _, cx| {
@@ -126,20 +169,22 @@ impl Activity {
             }),
         );
         let action = match self.part {
-            Part::New => icon_button("look", "refresh-cw", "Look for new episodes and chapters", cx)
-                .on_click(|_, _, cx| updates::check(true, cx)),
-            Part::History => icon_button("clear", "trash-2", "Clear history", cx).on_click(|event, window, cx| {
-                menu("What you finished stays finished", event.position(), window, cx, |_| {
-                    vec![Item::new("Clear all of history", "trash-2", |_, cx| forget(None, None, cx))]
-                })
-            }),
+            Part::New => Some(
+                icon_button("look", "refresh-cw", "Look for new episodes and chapters", cx)
+                    .on_click(|_, _, cx| updates::check(true, cx)),
+            ),
+            Part::History => {
+                Some(icon_button("clear", "trash-2", "Clear history", cx).on_click(|_, _, cx| forget(None, None, cx)))
+            }
+            Part::Year => None,
         };
+        let action = action.map(|action| action.bg(colors.raised).into_any_element());
         div()
             .flex()
             .flex_col()
             .items_start()
             .gap(px(16.))
-            .child(page_title("Activity", about, Some(action.bg(colors.raised).into_any_element()), window, cx))
+            .child(page_title("Activity", about, action, window, cx))
             .child(parts)
     }
 
@@ -164,7 +209,64 @@ impl Activity {
                 let text = "What you read and watch shows up here, so you can go back to it.";
                 div().pt(px(20.)).child(notice(Pose::Wait, "No history", text, cx))
             }
+            Part::Year => div(),
         }
+    }
+
+    fn year(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let Some(years) = &self.years else { return div().child(loading("counting", cx)) };
+        let Some(year) = years.get(self.year).cloned() else {
+            let text = "What you watch and read is counted on this device, and becomes a look back at your year here.";
+            return div().pt(px(20.)).child(notice(Pose::Wait, "Nothing to look back at", text, cx));
+        };
+        let (newest, oldest) = (self.year == 0, self.year + 1 == years.len());
+        let step = |id: &'static str, sign: &'static str, name: &'static str, over: bool| {
+            icon_button(id, sign, name, cx).when(over, |el| el.opacity(0.3).tab_stop(false).cursor_default())
+        };
+        let earlier = step("earlier", "chevron-left", "The year before", oldest).when(!oldest, |el| {
+            el.on_click(cx.listener(|page, _, _, cx| {
+                page.year += 1;
+                page.list.remeasure();
+                cx.notify();
+            }))
+        });
+        let later = step("later", "chevron-right", "The year after", newest).when(!newest, |el| {
+            el.on_click(cx.listener(|page, _, _, cx| {
+                page.year -= 1;
+                page.list.remeasure();
+                cx.notify();
+            }))
+        });
+        let shown = year.clone();
+        let keep = button("keep", "Save as a picture", Some("download"), Tone::Quiet, cx)
+            .on_click(move |_, _, cx| year::save(&shown, cx));
+        let number = div()
+            .font_family(DISPLAY)
+            .text_size(px(48.))
+            .line_height(CONTROL)
+            .min_w(px(90.))
+            .text_center()
+            .child(year.number.to_string());
+        let top = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(div().flex().items_center().gap(px(4.)).ml(px(-10.)).child(earlier).child(number).child(later));
+        let said = year.sentences().into_iter().map(|sentence| div().text_size(px(16.)).child(sentence));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(28.))
+            .pt(px(24.))
+            .child(top.child(keep))
+            .child(year::figures(&year, window, cx))
+            .child(year::days(&year, window, cx))
+            .child(div().flex().flex_col().gap(px(6.)).children(said))
+            .when(!year.titles.is_empty(), |el| {
+                el.child(heading("Most of it went to", cx)).child(year::titles(&year, window, cx))
+            })
     }
 }
 
@@ -213,10 +315,12 @@ fn open(work: &Work, key: &str, window: &Window, cx: &mut App) {
 }
 
 fn forget(work: Option<&str>, entry: Option<&str>, cx: &mut App) {
-    if let Err(error) = Core::get(cx).store.forget(work, entry) {
-        log::error!("changing history: {error}");
-    }
-    refresh(cx);
+    let works = match work {
+        Some(work) => vec![work.to_owned()],
+        None => Core::get(cx).store.opened().unwrap_or_default(),
+    };
+    let text = "Out of history. What you finished stays finished.";
+    undo::change(text, &works, |core| core.store.forget(work, entry), |_| (), cx);
 }
 
 fn history_menu(work: Work, progress: Progress, at: Point<Pixels>, window: &Window, cx: &mut App) {

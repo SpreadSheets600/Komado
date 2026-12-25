@@ -5,6 +5,7 @@ out=$2
 mkdir -p "$out"
 code=$(python3 -c 'import secrets; print("".join(secrets.choice("0123456789ABCDEFGHJKMNPQRSTVWXYZ") for _ in range(8)))')
 anime=$(cat "$KOMADO_TEST_EXTENSIONS/Anime.key")
+manga=$(cat "$KOMADO_TEST_EXTENSIONS/Manga.key")
 friend=$(mktemp -d)
 mkdir -p "$friend/data" "$friend/cache"
 cp -r "$XDG_DATA_HOME/komado" "$friend/data/"
@@ -48,6 +49,15 @@ both party-moved
 DISPLAY=:82 xdotool key space
 sleep 6
 both party-on
+kill $host
+wait $host 2>/dev/null
+DISPLAY=:81 KOMADO_PARTY="start:$code" KOMADO_OPEN="resume:$manga" "$app" >>"$out/party-host.log" 2>&1 &
+host=$!
+sleep 40
+both party-reading
+DISPLAY=:82 xdotool mousemove 500 300 key End
+sleep 6
+both party-turned
 failed=0
 for app in $host $guest; do
     kill -0 "$app" 2>/dev/null || { echo "::error::Komado closed on its own at the party"; failed=1; }
@@ -57,7 +67,7 @@ sleep 4
 both party-over
 kill $guest
 grep -hE "party|panick|trying|shared" "$out"/party-*.log | tail -40
-for name in paused moved; do
+for name in paused moved turned; do
     for side in host guest; do
         convert "$out/party-$name-$side.png" -crop 900x380+100+110 +repage "$friend/$side.png"
     done

@@ -129,6 +129,7 @@ async fn half_finish(core: &Core, kind: Kind, title: &str, method: &str) -> (Wor
     let entries: Vec<Entry> = core.host.source(&extension, &link.source, method, params).await.unwrap();
     assert_eq!((entries.len(), entries[0].number), (12, 12.));
     let entry = entries.into_iter().find(|entry| entry.number == 3.).unwrap();
+    assert_eq!(entry.filler, kind == Kind::Anime);
     let progress = Progress { entry: entry.key(), label: entry.label(kind), position: 4., total: 8., done: false };
     core.store.set_progress(&work, &progress).unwrap();
     leave_key(&work);

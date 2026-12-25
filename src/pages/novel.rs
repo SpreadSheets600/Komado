@@ -1,5 +1,5 @@
 use crate::aloud::{self, Now, Sleep};
-use crate::app::{Route, Search, back, swap};
+use crate::app::{Back, NextControl, PreviousControl, Route, Search, back, swap};
 use crate::art::{self, ArtKey, Fit, Origin};
 use crate::assets;
 use crate::core::Core;
@@ -9,12 +9,16 @@ use crate::marks::{Mark, texts};
 use crate::mascot::Pose;
 use crate::model::{Block, BlockKind, Entry, Progress, Work, neighbour};
 use crate::overlay::{Ask, Item, form, menu, say};
+use crate::pages::company::{self, Company, Shared};
 use crate::pages::find::{self, Here};
 use crate::pages::reader::{PAST_END, bottom_bar, chapter_end, chapters_menu, top_bar};
 use crate::pages::stay_awake;
 use crate::pages::{give, listen};
+use crate::party::{Book, Contents};
+use crate::steer::{self, Way};
 use crate::theme::{MARKS, Paper, READING, SANS, WARMTH, palette};
 use crate::ui::*;
+use crate::undo;
 use crate::voice::sentence_at;
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
@@ -46,6 +50,7 @@ impl Default for Look {
 }
 
 const SHORT: usize = 400;
+const EARS: usize = 4;
 
 struct Placed {
     block: usize,
@@ -78,6 +83,7 @@ pub struct Novel {
     pointed: Option<(usize, Range<usize>)>,
     sought: Option<usize>,
     found: Option<usize>,
+    company: Company,
     _closed: Subscription,
     _awake: Task<()>,
 }
@@ -109,6 +115,7 @@ impl Novel {
         });
         let mut novel = Self {
             focus: cx.focus_handle(),
+            company: Company::of(&work),
             work,
             entries,
             ix,
@@ -133,9 +140,8 @@ impl Novel {
             sought,
             found: None,
             _closed: cx.on_release(|novel, cx| {
-                if novel.done {
-                    Core::get(cx).finished(&novel.work, &novel.entries, novel.ix);
-                }
+                novel.leave(cx);
+                company::closed(&novel.company, cx);
             }),
             _awake: stay_awake("Reading", cx),
         };
@@ -146,7 +152,33 @@ impl Novel {
         novel
     }
 
+    fn leave(&mut self, cx: &App) {
+        if std::mem::take(&mut self.done) && !self.is_guest() {
+            Core::get(cx).finished(&self.work, &self.entries, self.ix);
+        }
+    }
+
+    pub fn is_guest(&self) -> bool {
+        self.company.is_guest()
+    }
+
+    fn move_to(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.ix = ix;
+        self.done = false;
+        self.ahead = None;
+        self.found = None;
+        self.pointed = None;
+        self.blocks.clear();
+        self.load(cx);
+    }
+
     pub fn heard(&mut self, cx: &mut Context<Self>) {
+        company::heard(self, cx);
+        if let Some(ix) = company::wish(self).and_then(|forward| neighbour(&self.entries, self.ix, forward)) {
+            self.leave(cx);
+            aloud::stop();
+            return self.move_to(ix, cx);
+        }
         let here = |now: &Now| now.work.key == self.work.key;
         let before = std::mem::replace(&mut self.aloud, aloud::now().filter(here));
         cx.notify();
@@ -154,23 +186,21 @@ impl Novel {
         let key = now.entries[now.ix].key();
         if key != self.entry().key() {
             let Some(ix) = self.entries.iter().position(|entry| entry.key() == key) else { return };
-            self.ix = ix;
-            self.done = false;
-            self.ahead = None;
-            self.found = None;
-            self.pointed = None;
-            self.blocks.clear();
-            return self.load(cx);
+            return self.move_to(ix, cx);
         }
         let place = |now: &Now| now.place.as_ref().map(|(block, _)| *block);
         let Some(block) = place(now).filter(|block| *block < self.blocks.len()) else { return };
         if before.as_ref().and_then(place) != Some(block) {
             self.at = block;
             self.list.scroll_to_reveal_item(block + 1);
+            company::moved(self, cx);
         }
     }
 
     fn listen(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.is_guest() {
+            return;
+        }
         if self.aloud.is_some() {
             return aloud::toggle();
         }
@@ -217,6 +247,9 @@ impl Novel {
     }
 
     fn sentence_menu(&self, block: usize, byte: usize, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        if self.is_guest() {
+            return;
+        }
         let text = self.blocks[block].text();
         let marked = self.marks.iter().find(|placed| placed.block == block && placed.range.contains(&byte));
         let Some(range) = marked.map(|placed| placed.range.clone()).or_else(|| sentence_at(&text, byte)) else {
@@ -272,7 +305,8 @@ impl Novel {
                     "Take the mark away",
                     "trash-2",
                     act(|novel, mark, _, cx| {
-                        novel.changed(Core::get(cx).store.remove_mark(&novel.work.key, mark), cx);
+                        undo::remove_mark(&novel.work.key, mark, cx);
+                        novel.place_marks(cx);
                     }),
                 ));
             }
@@ -299,6 +333,9 @@ impl Novel {
     }
 
     fn find(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.is_guest() {
+            return;
+        }
         self.auto = None;
         let here = Here { novel: cx.weak_entity(), ix: self.ix, texts: texts(&self.blocks) };
         find::open(self.work.clone(), self.entries.clone(), Some(here), window, cx);
@@ -330,9 +367,14 @@ impl Novel {
             self.loading = false;
             return self.show(blocks, cx);
         }
+        let received = self.company.received();
         cx.spawn(async move |this, cx| {
             let ask = async |work: &Work, entry: &Entry| fetch_text(&core, work, entry).await;
-            let found = from_fastest(&core, &work, &entry, ask).await;
+            let found = match received {
+                Some(Ok(book)) => company::borrowed_text(&core, book).await,
+                Some(Err(error)) => Err(error),
+                None => from_fastest(&core, &work, &entry, ask).await,
+            };
             this.update(cx, |novel, cx| {
                 novel.loading = false;
                 match found {
@@ -354,13 +396,15 @@ impl Novel {
         self.blocks = blocks;
         self.list.reset(self.blocks.len() + 2);
         self.place_marks(cx);
-        match self.sought.take() {
-            Some(block) => self.seek(block, cx),
+        let sought = self.sought.take();
+        company::quietly(self, |novel| match sought {
+            Some(block) => novel.seek(block, cx),
             None => {
-                self.go_to(heard.unwrap_or(left).saturating_sub(1), cx);
-                self.hide_soon(cx);
+                novel.go_to(heard.unwrap_or(left).saturating_sub(1), cx);
+                novel.hide_soon(cx);
             }
-        }
+        });
+        company::opened(self, cx);
         if let Some(sleep) = self.moving.take() {
             let from = (self.found.unwrap_or(self.at), 0);
             aloud::start(Core::get(cx), self.work.clone(), self.entries.clone(), self.ix, from);
@@ -374,6 +418,7 @@ impl Novel {
         let item_ix = if block == 0 { 0 } else { block + 1 };
         self.list.scroll_to(ListOffset { item_ix, offset_in_item: px(0.) });
         self.reached(block, false, cx);
+        company::moved(self, cx);
     }
 
     fn scrolled(&mut self, range: Range<usize>, scrolled: bool, cx: &mut Context<Self>) {
@@ -384,11 +429,15 @@ impl Novel {
             self.controls = false;
         }
         self.reached(range.start.saturating_sub(1), range.end > self.blocks.len() + 1, cx);
+        company::moved(self, cx);
     }
 
     fn reached(&mut self, block: usize, end: bool, cx: &mut Context<Self>) {
         self.at = block.min(self.blocks.len().saturating_sub(1));
         self.done |= end;
+        if self.is_guest() {
+            return cx.notify();
+        }
         if self.ahead.is_none() && self.at * 2 > self.blocks.len() {
             self.ahead = self.prepare_next(cx);
         }
@@ -420,6 +469,11 @@ impl Novel {
 
     fn scroll(&mut self, distance: Pixels, cx: &mut Context<Self>) {
         self.list.scroll_by(distance);
+        self.passed(cx);
+        company::moved(self, cx);
+    }
+
+    fn passed(&mut self, cx: &mut Context<Self>) {
         let top = self.list.logical_scroll_top().item_ix.saturating_sub(1);
         let end = self.list.is_scrolled_to_end() == Some(true);
         if top != self.at || end && !self.done {
@@ -441,6 +495,7 @@ impl Novel {
             self.reached(self.at, true, cx);
         }
         match neighbour(&self.entries, self.ix, forward) {
+            Some(_) if self.is_guest() => company::ask(self, forward, cx),
             Some(ix) => {
                 swap(
                     Route::Entry { work: self.work.clone(), entries: self.entries.clone(), ix, page: None },
@@ -544,9 +599,16 @@ impl Novel {
             "a" => self.toggle_auto(window, cx),
             "l" => self.listen(window, cx),
             "m" => self.mark_here(window, cx),
+            "c" if self.company.is_shared() => {
+                company::toggle_chat(self, window, cx);
+            }
             "s" => {
                 self.settings = !self.settings;
                 self.show_controls(true, cx);
+            }
+            "enter" => {
+                self.show_controls(true, cx);
+                steer::go(Way::Next, window);
             }
             "=" | "+" => self.resize(1, cx),
             "-" => self.resize(-1, cx),
@@ -731,6 +793,9 @@ impl Novel {
 
     fn picture(&self, block: &Block) -> Option<ArtKey> {
         let url = block.url.as_ref()?;
+        if self.is_guest() {
+            return Some(ArtKey::url(url.clone(), Fit::Page));
+        }
         let origin = if url.starts_with("http") {
             let link = self.work.link.as_ref()?;
             let page = json!({ "index": 0, "url": "", "imageUrl": url });
@@ -825,7 +890,8 @@ impl Novel {
         let colors = palette(cx);
         let count = self.blocks.len();
         let novel = cx.weak_entity();
-        let track = slider("place", "Place in the chapter", self.fraction(), cx, move |to, _, cx| {
+        let step = 1. / count.saturating_sub(1).clamp(1, 20) as f32;
+        let track = slider_from("place", "Place in the chapter", self.fraction(), step, false, cx, move |to, _, cx| {
             novel
                 .update(cx, |novel, cx| {
                     novel.go_to((to * count.saturating_sub(1) as f32).round() as usize, cx);
@@ -837,15 +903,18 @@ impl Novel {
             icon_button(id, name, label, cx)
                 .on_click(cx.listener(move |novel, _, window, cx| novel.open_beside(forward, window, cx)))
         };
-        let search = icon_button("find", "search", "Search and marks", cx)
-            .on_click(cx.listener(|novel, _, window, cx| novel.find(window, cx)));
-        let top = top_bar(&self.work, self.entry(), window, cx).child(search).child(
-            icon_button("chapters", "list", "Chapters", cx).on_click(cx.listener(
+        let own = || {
+            let search = icon_button("find", "search", "Search and marks", cx)
+                .on_click(cx.listener(|novel, _, window, cx| novel.find(window, cx)));
+            let chapters = icon_button("chapters", "list", "Chapters", cx).on_click(cx.listener(
                 |novel, event: &ClickEvent, window, cx| {
                     chapters_menu(&novel.work, &novel.entries, novel.ix, event.position(), window, cx)
                 },
-            )),
-        );
+            ));
+            [search, chapters]
+        };
+        let own = (!self.is_guest()).then(own);
+        let top = top_bar(&self.work, self.entry(), window, cx).children(own.into_iter().flatten());
         let ground = if self.settings { colors.text.opacity(0.14) } else { transparent_black() };
         let ears = icon_button("listen", "headphones", "Read aloud", cx)
             .on_click(cx.listener(|novel, _, window, cx| novel.listen(window, cx)));
@@ -873,6 +942,9 @@ impl Novel {
         ];
         let row = match &self.aloud {
             Some(now) => div().children(listen::controls(now.paused, now.sleep, cx)),
+            None if self.is_guest() => {
+                div().children(row.into_iter().enumerate().filter(|(ix, _)| *ix != EARS).map(|(_, el)| el))
+            }
             None => div().children(row),
         };
         [appear(top, "novel-top"), appear(bottom_bar(row, window, cx), "novel-bottom")]
@@ -911,6 +983,50 @@ pub async fn fetch_text(core: &Core, work: &Work, entry: &Entry) -> Result<Vec<B
     Ok(blocks)
 }
 
+impl Shared for Novel {
+    fn company(&self) -> &Company {
+        &self.company
+    }
+
+    fn company_mut(&mut self) -> &mut Company {
+        &mut self.company
+    }
+
+    fn keys(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    fn chapter(&self) -> Option<String> {
+        (!self.blocks.is_empty()).then(|| self.entry().key())
+    }
+
+    fn spot(&self) -> f32 {
+        company::spot_in(&self.list, 0)
+    }
+
+    fn go(&mut self, spot: f32, cx: &mut Context<Self>) {
+        company::scroll_to_spot(&self.list, 0, spot);
+        self.passed(cx);
+    }
+
+    fn flows(&self) -> bool {
+        true
+    }
+
+    fn lend(&self) -> (Book, Contents) {
+        let drawn = self.blocks.iter().filter(|block| block.kind == BlockKind::Image);
+        let missing = || Origin::File(std::path::PathBuf::new().into());
+        let pictures = drawn.map(|block| self.picture(block).map_or_else(missing, |key| key.origin)).collect();
+        let contents = Contents::Text { blocks: self.blocks.clone(), pictures };
+        (company::lent(&self.work, &self.entries, self.ix), contents)
+    }
+
+    fn called(&self, spot: f32) -> String {
+        let last = self.blocks.len().saturating_sub(1).max(1) as f32;
+        format!("{:.0}%", ((spot - 1.) / last).clamp(0., 1.) * 100.)
+    }
+}
+
 impl Render for Novel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = palette(cx);
@@ -927,6 +1043,8 @@ impl Render for Novel {
         };
         let controls = self.controls || self.blocks.is_empty();
         let bars = controls.then(|| self.controls(window, cx));
+        let company = controls.then(|| company::bar(self, window, cx)).flatten();
+        let said = company::said(self, controls, window, cx);
         let settings = (controls && self.settings).then(|| self.settings(window, cx));
         let over = |color: Hsla, percent: u8| div().absolute().inset_0().bg(color.opacity(percent as f32 / 100.));
         let (dim, warm) = (self.look.dim, self.look.warm);
@@ -934,7 +1052,15 @@ impl Render for Novel {
             .id("novel")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .capture_action(cx.listener(|novel, _: &NextControl, _, cx| novel.show_controls(true, cx)))
+            .capture_action(cx.listener(|novel, _: &PreviousControl, _, cx| novel.show_controls(true, cx)))
+            .capture_key_down(cx.listener(|novel, _, window, cx| {
+                if novel.controls && !novel.focus.is_focused(window) {
+                    novel.show_controls(true, cx);
+                }
+            }))
             .on_action(cx.listener(|novel, _: &Search, window, cx| novel.find(window, cx)))
+            .on_action(cx.listener(|novel, _: &Back, window, cx| company::close_chat(novel, window, cx)))
             .relative()
             .size_full()
             .bg(if self.blocks.is_empty() { colors.bg } else { self.look.paper.colors(&colors).0 })
@@ -952,6 +1078,8 @@ impl Render for Novel {
                 el.child(div().absolute().left_0().bottom_0().h(px(2.)).w(done).bg(colors.accent))
             })
             .children(bars.into_iter().flatten())
+            .children(company)
+            .children(said)
             .children(settings)
     }
 }

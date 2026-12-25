@@ -1,14 +1,14 @@
 use crate::anilist::civil;
 use crate::anilist_sync::{self, Date, Rest};
-use crate::app::{refresh, renew};
+use crate::app::renew;
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
 use crate::input::{FieldEvent, TextField};
 use crate::model::{Entry, Kind, Work};
-use crate::overlay::{self, Ask, form, say};
-use crate::pages::{browse::field, tracking::tracking_menu};
+use crate::overlay::{self, say};
+use crate::pages::{browse::field, looks::Looks, tracking::tracking_menu};
 use crate::pixel;
-use crate::store::{Own, now};
+use crate::store::now;
 use crate::theme::{DISPLAY, palette, palette_of};
 use crate::trackers::{self, Mark, Service, Status, Track};
 use crate::ui::*;
@@ -33,8 +33,19 @@ enum Blank {
     List,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    List,
+    Looks,
+}
+
+type Filled = (Option<Status>, f32, bool, Vec<String>, Vec<(i64, String, bool)>);
+
 struct Editor {
     work: Work,
+    side: Side,
+    looks: Entity<Looks>,
+    before: Option<Filled>,
     status: Option<Status>,
     score: f32,
     total: u32,
@@ -48,7 +59,7 @@ struct Editor {
     sure: bool,
     error: Option<String>,
     scroll: ScrollHandle,
-    _typed: Subscription,
+    _typed: [Subscription; 2],
 }
 
 impl Editor {
@@ -72,6 +83,8 @@ impl Editor {
                 editor.add_list(window, cx);
             }
         });
+        let looks = cx.new(|cx| Looks::new(&work, window, cx));
+        let looked = cx.observe(&looks, |_, _, cx| cx.notify());
         let signed_in = trackers::account(&core, Service::AniList).is_some();
         let mut editor = Self {
             status: mark.as_ref().map(|mark| mark.status).or(kept.then(|| own.unwrap_or(Status::Current))),
@@ -91,14 +104,23 @@ impl Editor {
             sure: false,
             error: None,
             scroll: ScrollHandle::new(),
-            _typed: typed,
+            _typed: [typed, looked],
+            side: Side::List,
+            looks,
+            before: None,
             work,
         };
         editor.set(Blank::Progress, mark.map_or(progress, |mark| mark.progress.max(progress)).to_string(), window, cx);
+        editor.before = Some(editor.now(cx));
         if signed_in {
             editor.look(window, cx);
         }
         editor
+    }
+
+    fn now(&self, cx: &App) -> Filled {
+        let texts = self.fields.iter().map(|field| field.read(cx).text().trim().to_owned()).collect();
+        (self.status, self.score, self.private, texts, self.lists.clone())
     }
 
     fn text(&self, of: Blank, cx: &App) -> String {
@@ -124,6 +146,7 @@ impl Editor {
             })
             .await;
             this.update_in(cx, |editor, window, cx| {
+                let untouched = editor.before.as_ref() == Some(&editor.now(cx));
                 editor.loading = false;
                 match found {
                     Ok(Some((track, mark, rest))) => {
@@ -144,6 +167,9 @@ impl Editor {
                     }
                     Ok(None) => editor.error = Some("AniList has no title by this name. It is kept here only.".into()),
                     Err(error) => editor.error = Some(error.to_string()),
+                }
+                if untouched {
+                    editor.before = Some(editor.now(cx));
                 }
                 cx.notify();
             })
@@ -223,7 +249,9 @@ impl Editor {
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.add_list(window, cx);
-        let (mark, rest) = match self.filled(cx) {
+        let listed = self.side == Side::List || self.before.as_ref() != Some(&self.now(cx));
+        let filled = self.filled(cx).map(|filled| listed.then_some(filled));
+        let (looks, filled) = match self.looks.read(cx).changed(cx).and_then(|looks| Ok((looks, filled?))) {
             Ok(filled) => filled,
             Err(error) => {
                 self.error = Some(error.to_string());
@@ -231,8 +259,13 @@ impl Editor {
             }
         };
         let (work, lists, there) = (self.work.clone(), self.lists.clone(), self.there.clone());
-        let done = if there.is_some() { "Saved, on AniList too." } else { "Saved." };
+        let done = if there.is_some() && listed { "Saved, on AniList too." } else { "Saved." };
         self.run(done, window, cx, move |core| {
+            if let Some((original, own)) = looks {
+                core.store.set_own(&original.key, &own)?;
+                core.store.save_work(&original)?;
+            }
+            let Some((mark, rest)) = filled else { return Ok(()) };
             if let Some((track, before, _)) = there.filter(|(track, ..)| !track.off) {
                 anilist_sync::write(core, &track.id, before.as_ref(), &mark, &rest)?;
                 core.store.save_track(&work, &Track { mark: Some(mark.clone()), ..track })?;
@@ -281,7 +314,7 @@ impl Editor {
                     Ok(()) => {
                         overlay::close(window, cx);
                         say(done, cx);
-                        refresh(cx);
+                        renew(cx);
                     }
                     Err(error) => editor.error = Some(error.to_string()),
                 }
@@ -294,19 +327,20 @@ impl Editor {
     }
 
     fn header(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let colors = palette_of(tint(&self.work), cx);
+        let work = self.looks.read(cx).shown(cx);
+        let colors = palette_of(tint(&work), cx);
         let ground = palette(cx).surface;
         let narrow = compact(window);
-        let cover = ArtKey::cover(&self.work, Fit::Thumb);
+        let cover = ArtKey::cover(&work, Fit::Thumb);
         let width = px(if narrow { 76. } else { 96. });
-        let facts: Vec<_> = self.work.facts.iter().take(3).cloned().collect();
+        let facts: Vec<_> = work.facts.iter().take(3).cloned().collect();
         div()
             .relative()
             .flex_none()
             .h(px(if narrow { 150. } else { 178. }))
             .m(px(1.))
             .overflow_hidden()
-            .child(div().absolute().inset_0().child(backdrop(&self.work, window, cx)).opacity(0.7))
+            .child(div().absolute().inset_0().child(backdrop(&work, window, cx)).opacity(0.7))
             .child(scrim(0., ground, 1.))
             .child(div().absolute().left_0().right_0().bottom_0().h(px(56.)).child(pixel::dissolve(ground)))
             .child(
@@ -337,7 +371,7 @@ impl Editor {
                                     .line_height(relative(0.95))
                                     .line_clamp(2)
                                     .text_ellipsis()
-                                    .child(self.work.title.clone()),
+                                    .child(work.title.clone()),
                             )
                             .child(
                                 div().text_size(px(13.)).truncate().text_color(colors.muted).child(facts.join(" · ")),
@@ -429,34 +463,12 @@ impl Editor {
     }
 }
 
-fn rename(work: Work, window: &Window, cx: &mut App) {
-    let Own { title, cover, blurb } = Core::get(cx).store.own(&work.key);
-    let asks = vec![
-        Ask { text: title, ..Ask::new("Name") },
-        Ask { text: cover, ..Ask::new("Address of a cover") },
-        Ask { text: blurb, ..Ask::new("Description") },
-    ];
-    let about = "Only for you, in this app. What is left empty stays as AniList or the source has it.";
-    form("Your own name for it", about, asks, "Save", window, cx, move |texts, _, cx| {
-        let [title, cover, blurb] = texts.try_into().unwrap_or_default();
-        if !cover.is_empty() && !["https://", "http://", "file:"].iter().any(|start| cover.starts_with(start)) {
-            return say("A cover needs an address that begins with https://.", cx);
-        }
-        let store = &Core::get(cx).store;
-        let saved = store.set_own(&work.key, &Own { title, cover, blurb }).and_then(|()| store.save_work(&work));
-        if let Err(error) = saved {
-            return say(error.to_string(), cx);
-        }
-        renew(cx);
-    });
-}
-
 fn pair(wide: bool, one: Div, other: Div) -> Div {
     let both = div().flex().gap(px(20.));
     if wide { both.child(one.flex_1()).child(other.flex_1()) } else { both.flex_col().child(one).child(other) }
 }
 
-fn part(name: &'static str, cx: &App) -> Div {
+pub fn part(name: &'static str, cx: &App) -> Div {
     let name = div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(palette(cx).muted).child(name);
     div().flex().flex_col().min_w_0().gap(px(8.)).child(name)
 }
@@ -603,13 +615,18 @@ impl Render for Editor {
                 .child(icon("link", 24., colors.muted))
                 .on_click(move |event, window, cx| tracking_menu(work.clone(), event.position(), window, cx))
         });
-        let names = {
-            let work = self.work.clone();
-            let names =
-                chip("names", "Its name, cover and description", false, cx).child(icon("pencil", 24., colors.muted));
-            names.on_click(move |_, window, cx| rename(work.clone(), window, cx))
-        };
-        let more = div().flex().flex_wrap().gap(px(8.)).child(names).children(sites);
+        let sites = sites.map(|sites| div().flex().child(sites));
+        let sides = segmented(
+            "side",
+            &[(Side::List, "Your list"), (Side::Looks, "How it looks")],
+            self.side,
+            cx,
+            cx.listener(|editor, side, _, cx| {
+                editor.side = *side;
+                editor.scroll.set_offset(Point::default());
+                cx.notify();
+            }),
+        );
         let room = window.viewport_size().height * 0.92;
         div()
             .relative()
@@ -631,13 +648,18 @@ impl Render for Editor {
                     .gap(px(20.))
                     .px(px(if wide { 24. } else { 16. }))
                     .py(px(20.))
-                    .child(statuses)
-                    .child(body)
-                    .children(waiting)
-                    .children(rest)
-                    .child(lists)
-                    .children(hint)
-                    .child(more),
+                    .child(div().flex().child(sides))
+                    .map(|el| match self.side {
+                        Side::Looks => el.child(self.looks.clone()),
+                        Side::List => el
+                            .child(statuses)
+                            .child(body)
+                            .children(waiting)
+                            .children(rest)
+                            .child(lists)
+                            .children(hint)
+                            .children(sites),
+                    }),
             )
             .child(self.footer(cx))
     }

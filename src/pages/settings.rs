@@ -15,6 +15,7 @@ use crate::pages::{
     tracking::accounts,
 };
 use crate::pixel::{STEP, block, stepped};
+use crate::release::{self, Step, can_renew};
 use crate::search;
 use crate::theme::{ACCENTS, Base, DISPLAY, Theme, palette, palette_in};
 use crate::ui::*;
@@ -420,15 +421,18 @@ fn keys(cx: &App) -> Div {
     let search = if cfg!(target_os = "macos") { "⌘F or /" } else { "Ctrl F or /" };
     let sidebar = if cfg!(target_os = "macos") { "⌘B" } else { "Ctrl B" };
     let surprise = if cfg!(target_os = "macos") { "⌘R" } else { "Ctrl R" };
-    let places: [(&str, &[(&str, &str)]); 4] = [
+    let undo = if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl Z" };
+    let places: [(&str, &[(&str, &str)]); 5] = [
         (
             "Everywhere",
             &[
                 (search, "Search"),
+                ("← → ↑ ↓", "Move, and Enter opens"),
                 ("Tab", "Next control"),
                 ("Esc", "Back"),
                 (sidebar, "Show or hide the sidebar"),
                 (surprise, "A title at random"),
+                (undo, "Undo, while the message is there"),
                 ("?", "This list"),
                 ("Right click", "More about a title"),
             ],
@@ -477,6 +481,19 @@ fn keys(cx: &App) -> Div {
                 ("F", "Whole screen"),
                 ("V", "Mute yourself, when watching together"),
                 ("C", "Write to the others, when watching together"),
+            ],
+        ),
+        (
+            "Controller",
+            &[
+                ("Cross, stick", "Move, turn pages, volume"),
+                ("A", "Open, play and pause"),
+                ("B", "Back"),
+                ("X", "Search"),
+                ("Y", "Whole screen"),
+                ("LB, RB", "Controls of a video or a chapter"),
+                ("LT, RT", "Back and on"),
+                ("Right stick", "Scroll"),
             ],
         ),
     ];
@@ -812,6 +829,13 @@ fn watching(cx: &App) -> Vec<Group> {
                     "1",
                     cx,
                 ),
+                toggle(
+                    "player.filler",
+                    "Skip filler and recaps",
+                    "The next episode is then the next one of the story. Not every source says which are which.",
+                    false,
+                    cx,
+                ),
                 pick(
                     "player.finished",
                     "Counts as watched",
@@ -940,6 +964,41 @@ fn privacy(cx: &App) -> Vec<Group> {
     ]
 }
 
+fn new_version(cx: &App) -> Row {
+    let look = || button("look-now", "Look now", None, Tone::Quiet, cx).on_click(|_, _, cx| release::look_now(cx));
+    let changes = || {
+        button("what-changed", "What changed", Some("external-link"), Tone::Quiet, cx)
+            .on_click(|_, _, cx| cx.open_url(release::PAGE))
+    };
+    let act = |label: &'static str, icon: &'static str| {
+        button("renew", label, Some(icon), Tone::Primary, cx).on_click(|_, _, cx| release::renew(cx))
+    };
+    let both = |act: Stateful<Div>| div().flex().flex_wrap().gap(px(10.)).child(changes()).child(act);
+    match cx.global::<Step>() {
+        Step::Unknown => Row::new("New versions", "Komado comes from GitHub, and looks there.").control(look()),
+        Step::Looking => Row::new("New versions", "Looking."),
+        Step::Newest => Row::new("New versions", "This is the newest one.").control(look()),
+        Step::Known(new) if !can_renew() => {
+            let about = "This one did not come from GitHub. Update it the way you got it.";
+            Row::new(format!("Komado {} is here", new.version), about).control(changes())
+        }
+        Step::Known(new) => {
+            let size = new.size / 1_000_000;
+            let about = format!("{size} MB. Your library and settings stay as they are.");
+            Row::new(format!("Komado {} is here", new.version), about).wide(both(act("Update", "download")))
+        }
+        Step::Getting(new, percent) => {
+            let size = new.size / 1_000_000;
+            let done = size * u64::from(*percent) / 100;
+            let text = format!("{done} of {size} MB. You can go on in the meantime.");
+            Row::new(format!("Getting Komado {}", new.version), text)
+                .below(bar(f32::from(*percent) / 100., &palette(cx)))
+        }
+        Step::Ready(new) => Row::new(format!("Komado {} is ready", new.version), release::NEXT)
+            .wide(both(act(release::ACT, "refresh-cw"))),
+    }
+}
+
 fn about(cx: &App) -> Vec<Group> {
     let code = button("source-code", "Source code", Some("external-link"), Tone::Quiet, cx)
         .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY")));
@@ -947,7 +1006,14 @@ fn about(cx: &App) -> Vec<Group> {
         concat!("Komado ", env!("CARGO_PKG_VERSION")),
         "Free software under the GPL, version 3 or later. Titles and artwork come from AniList. The extension host comes from SCANCORE.",
     );
-    let mut groups = vec![Group::new("About", vec![komado.wide(code)])];
+    let by_itself = toggle(
+        release::BY_ITSELF,
+        "Look for new versions",
+        "Each time Komado opens. Nothing is changed before you say so.",
+        true,
+        cx,
+    );
+    let mut groups = vec![Group::new("About", vec![komado.wide(code), new_version(cx), by_itself])];
     if !cfg!(target_os = "android") {
         groups.push(Group::new("Keyboard", vec![Row::bare(keys(cx))]));
     }

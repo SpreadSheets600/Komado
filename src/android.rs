@@ -2,7 +2,7 @@ use crate::aloud;
 use crate::core::Core;
 use crate::downloads;
 use crate::extensions::from_fastest;
-use crate::model::{Entry, Progress, Work, neighbour};
+use crate::model::{Entry, Progress, Work};
 use crate::pages::chat;
 use crate::party::{self, Act, Follower, Line, Order, Party, Shown};
 use crate::subtitles::Style;
@@ -252,9 +252,9 @@ fn keep_step(opened: usize) {
     }
 }
 
-fn show(work: &Work, entries: &[Entry], ix: usize, video: &Video, start: f64) {
+fn show(core: &Core, work: &Work, entries: &[Entry], ix: usize, video: &Video, start: f64) {
     if let Some(party) = party::get().filter(|party| party.hosts) {
-        let beside = [false, true].map(|forward| neighbour(entries, ix, forward).is_some());
+        let beside = [false, true].map(|forward| video::beside(core, entries, ix, forward).is_some());
         let start = PULSE.lock().unwrap().map_or(start, |(shown, _)| shown.position.max(start));
         match party.present(&work.title, &entries[ix].label(work.kind), beside, video, start) {
             Ok(number) => SHOWN.store(number, Ordering::Relaxed),
@@ -362,8 +362,8 @@ async fn follow(
         let about = json!({
             "label": entry.label(work.kind),
             "start": start,
-            "previous": neighbour(&entries, ix, false).is_some(),
-            "next": neighbour(&entries, ix, true).is_some(),
+            "previous": video::beside(&core, &entries, ix, false).is_some(),
+            "next": video::beside(&core, &entries, ix, true).is_some(),
         });
         tell(PLAYER, "prepare", &about.to_string()).ok();
         find_parts(&core, &work, entry);
@@ -371,7 +371,7 @@ async fn follow(
         let mut opened: Option<Opened> = None;
         let kept = downloads::video(&core, &work, entry);
         if let Some(video) = &kept {
-            show(&work, &entries, ix, video, start);
+            show(&core, &work, &entries, ix, video, start);
         }
         let mut opening: Option<Opening> = match kept {
             Some(_) => None,
@@ -389,7 +389,7 @@ async fn follow(
                             "video": found.at,
                         });
                         tell(PLAYER, "choices", &choices.to_string()).ok();
-                        show(&work, &entries, ix, &found.video, start);
+                        show(&core, &work, &entries, ix, &found.video, start);
                         opened = Some(found);
                         continue;
                     }
@@ -416,7 +416,7 @@ async fn follow(
                     done = progress.done;
                     if !prepared
                         && near_end(position, duration)
-                        && let Some(next) = neighbour(&entries, ix, true)
+                        && let Some(next) = video::beside(&core, &entries, ix, true)
                     {
                         prepared = true;
                         let (core, work, next) = (core.clone(), work.clone(), entries[next].clone());
@@ -468,7 +468,7 @@ async fn follow(
                 }
                 Some(Event::Choice(name, value)) => keep_choice(&core, &work, &name, &value),
                 Some(direction @ (Event::Next | Event::Previous)) => {
-                    if let Some(other) = neighbour(&entries, ix, matches!(direction, Event::Next)) {
+                    if let Some(other) = video::beside(&core, &entries, ix, matches!(direction, Event::Next)) {
                         break Some(other);
                     }
                 }
@@ -567,6 +567,10 @@ pub fn reading(now: Option<(&str, String, bool)>) {
 
 pub fn save_file(path: &std::path::Path, name: &str) -> Result<()> {
     tell(PHONE, "keep", &json!({ "path": path, "name": name }).to_string())
+}
+
+pub fn install(path: &std::path::Path) -> Result<()> {
+    tell(PHONE, "install", &path.to_string_lossy())
 }
 
 pub fn downloading(now: Option<(&str, String)>) {

@@ -2,9 +2,9 @@ use crate::core::Core;
 use crate::extensions::from_any;
 use crate::host::USER_AGENT;
 use crate::local::{self, LOCAL};
-use crate::model::{Block, Entry, Kind, Link, Work};
+use crate::model::{Block, Entry, Kind, Link, Work, following};
 use crate::pages::novel::fetch_text;
-use crate::video::{Side, Stream, Video, preferred};
+use crate::video::{self, Side, Stream, Video, preferred};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use futures::{StreamExt, executor::block_on, stream};
 use serde_json::{Value, json};
@@ -26,7 +26,7 @@ const AT_ONCE: usize = 4;
 const CHUNK: u64 = 8 << 20;
 const TRIES: usize = 3;
 
-pub type File = (&'static str, u64, &'static str);
+pub type File<'a> = (&'a str, u64, &'a str);
 
 fn is_whole(folder: &Path, (name, size, _): &File) -> bool {
     fs::metadata(folder.join(name)).is_ok_and(|file| file.len() == *size)
@@ -178,15 +178,43 @@ pub fn add(core: &Core, work: &Work, entries: &[&Entry]) -> Result<()> {
 
 pub fn remove(core: &Core, work: &str, keys: &[String]) -> Result<()> {
     for key in keys {
-        let Some(download) = core.store.download(work, key)? else { continue };
-        core.store.remove_download(work, key)?;
-        let folder = Path::new(&download.folder);
-        if folder.is_dir() {
-            fs::remove_dir_all(folder)?;
+        if let Some(download) = core.store.download(work, key)? {
+            erase(core, &download)?;
         }
-        folder.parent().map(fs::remove_dir);
     }
     core.queue.changed();
+    Ok(())
+}
+
+fn erase(core: &Core, download: &Download) -> Result<()> {
+    core.store.remove_download(&download.work.key, &download.entry.key())?;
+    let folder = Path::new(&download.folder);
+    if folder.is_dir() {
+        fs::remove_dir_all(folder)?;
+    }
+    folder.parent().map(fs::remove_dir);
+    Ok(())
+}
+
+pub fn hide(core: &Core, work: &str, keys: &[String]) -> Result<Vec<Download>> {
+    let all = core.store.downloads_of(work)?.into_iter().filter(|download| keys.contains(&download.entry.key()));
+    let (here, coming): (Vec<_>, Vec<_>) = all.partition(|download| download.state == State::Done);
+    coming.iter().try_for_each(|download| erase(core, download))?;
+    for download in &here {
+        core.store.hide_download(work, &download.entry.key());
+    }
+    core.queue.changed();
+    Ok(here)
+}
+
+pub fn remove_hidden(core: &Core, hidden: &[Download]) -> Result<()> {
+    for download in hidden {
+        let (work, key) = (&download.work.key, download.entry.key());
+        if core.store.is_hidden(work, &key) {
+            erase(core, download)?;
+            core.store.show_downloads(work, &[key]);
+        }
+    }
     Ok(())
 }
 
@@ -211,10 +239,11 @@ fn move_on(core: &Core, work: &Work, entries: &[Entry], ix: usize) -> Result<()>
         remove(core, &work.key, &[entries[ix].key()])?;
     }
     let ahead = core.store.setting("downloads.ahead").and_then(|text| text.parse().ok()).unwrap_or(0);
+    let skips = work.kind == Kind::Anime && video::skips_filler(core);
     let mut at = ix;
     let mut next = Vec::new();
     while next.len() < ahead {
-        let Some(after) = crate::model::neighbour(entries, at, true) else { break };
+        let Some(after) = following(entries, at, skips) else { break };
         next.push(&entries[after]);
         at = after;
     }

@@ -12,6 +12,9 @@ on:
       files:
         description: Only build what a release has, without testing it
         type: boolean
+      pictures:
+        description: Only take the README's screenshots, of the app that the run with this number built
+        type: string
 
 permissions:
   contents: read
@@ -26,12 +29,12 @@ env:
   KOMADO_TEST_REPO: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}/tests/site/index.json
   LINUX_PACKAGES: >-
     clang libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev
-    libzstd-dev libvulkan1
+    libzstd-dev libudev-dev libvulkan1
 
 jobs:
   check:
     name: Format, lint, test
-    if: ${{ !inputs.files }}
+    if: ${{ !inputs.files && !inputs.pictures }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -47,7 +50,7 @@ jobs:
 
   host:
     name: Extension host (${{ matrix.os }})
-    if: ${{ !inputs.quick }}
+    if: ${{ !inputs.quick && !inputs.pictures }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -81,7 +84,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: "runtime-${{ matrix.os }}", path: runtime.tar.gz, retention-days: 5 }
       - if: runner.os == 'Linux'
-        run: ./gradlew --console=plain :testext:apk
+        run: ./gradlew --console=plain :core:test :testext:apk
         working-directory: host
       - if: runner.os == 'Linux'
         uses: actions/upload-artifact@v7
@@ -180,6 +183,17 @@ jobs:
           if (@(Get-Process komado).Count -ne 1) { throw "A link opened Komado twice." }
           if (Test-Path "$env:APPDATA/komado/data/link") { throw "Komado did not take the link." }
           Stop-Process $app
+      - name: Take a new version in
+        if: ${{ !inputs.files && runner.os != 'Linux' }}
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            python3 tests/renew.py "komado-${{ matrix.name }}.zip" screencapture -x macos.png
+          else
+            python tests/renew.py "komado-${{ matrix.name }}.zip"
+          fi
+      - if: ${{ !inputs.files && !cancelled() && runner.os == 'macOS' }}
+        uses: actions/upload-artifact@v7
+        with: { name: macos-screenshot, path: macos.png, if-no-files-found: ignore }
       - if: ${{ !inputs.files && !cancelled() && runner.os == 'Windows' }}
         uses: actions/upload-artifact@v7
         with: { name: windows-screenshot, path: windows.png }
@@ -226,6 +240,12 @@ jobs:
         if: ${{ !cancelled() }}
       - run: tests/measure.sh komado/komado screenshots
         if: ${{ !cancelled() }}
+      - run: xvfb-run -a -s "-screen 0 1000x700x24" python3 tests/renew.py komado-linux-x64.tar.gz import -window root screenshots/renewed.png
+        if: ${{ !cancelled() }}
+        env: { WAYLAND_DISPLAY: "" }
+      - run: tests/update.sh komado/komado screenshots
+        if: ${{ !cancelled() }}
+        env: { GH_TOKEN: "${{ github.token }}" }
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with: { name: screenshots, path: screenshots }
@@ -235,12 +255,13 @@ jobs:
           path: |
             home/data/komado
             extensions/Anime.key
+            extensions/Novels.key
             video
           retention-days: 5
 
   android:
     name: Android (${{ matrix.name }})
-    if: ${{ !inputs.quick }}
+    if: ${{ !inputs.quick && !inputs.pictures }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -337,3 +358,27 @@ jobs:
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with: { name: android-screenshots, path: android-screenshots }
+
+  pictures:
+    name: Screenshots for the README
+    if: ${{ inputs.pictures }}
+    runs-on: ubuntu-24.04
+    permissions: { contents: read, actions: read }
+    env:
+      KOMADO_RUNTIME: ${{ github.workspace }}/komado/runtime
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y $LINUX_PACKAGES libmpv2 mesa-vulkan-drivers xvfb imagemagick ffmpeg pulseaudio xdotool fonts-noto-cjk fonts-noto-core
+          pulseaudio --start --exit-idle-time=-1 || true
+      - uses: actions/download-artifact@v8
+        with:
+          name: komado-linux-x64
+          run-id: ${{ inputs.pictures }}
+          github-token: ${{ github.token }}
+      - run: tar -xzf komado-linux-x64.tar.gz
+      - run: assets/readme/shoot.sh komado/komado readme
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with: { name: readme, path: readme }

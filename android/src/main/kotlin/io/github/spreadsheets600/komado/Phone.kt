@@ -17,6 +17,7 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
 import android.view.WindowManager
+import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -57,6 +58,13 @@ object Phone {
                     val check = Intent(context, CheckActivity::class.java)
                     for (key in it.keys()) check.putExtra(key, it.getString(key))
                     context.startActivity(check)
+                }
+                "install" -> {
+                    val apk = FileProvider.getUriForFile(context, "${context.packageName}.release", File(message))
+                    val install = Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(apk, "application/vnd.android.package-archive")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    context.startActivity(install)
                 }
                 "party" -> PartyService.tell(context, message)
                 "share" -> {

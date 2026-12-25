@@ -6,10 +6,10 @@ use crate::marks::Mark;
 use crate::model::{Entry, Kind, Link, Progress, Work};
 use crate::trackers::{Service, Track};
 use anyhow::{Context as _, Result};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::Path,
     sync::{Mutex, MutexGuard, RwLock},
     time::{SystemTime, UNIX_EPOCH},
@@ -20,6 +20,16 @@ pub struct Store {
     reader: Option<Mutex<Connection>>,
     settings: RwLock<HashMap<String, String>>,
     guests: Mutex<HashMap<String, Installed>>,
+    hidden: Mutex<HashSet<(String, String)>>,
+}
+
+const TAKEN_BACK: [&str; 4] = ["progress", "work_categories", "bookmarks", "marks"];
+
+pub struct Before {
+    keys: Vec<String>,
+    works: Vec<(String, Option<i64>, i64)>,
+    lists: Vec<(i64, String)>,
+    rows: Vec<(&'static str, Vec<Vec<Value>>)>,
 }
 
 pub fn now() -> i64 {
@@ -143,6 +153,30 @@ pub struct Own {
     pub title: String,
     pub cover: String,
     pub blurb: String,
+    pub color: String,
+    pub note: String,
+}
+
+impl Own {
+    pub fn over(self, mut work: Work) -> Work {
+        if !self.title.is_empty() && self.title != work.title {
+            let before = std::mem::replace(&mut work.title, self.title);
+            if !before.is_empty() && !work.aliases.contains(&before) {
+                work.aliases.insert(0, before);
+            }
+        }
+        if !self.cover.is_empty() {
+            work.cover = Some(self.cover);
+            work.color = None;
+        }
+        if !self.blurb.is_empty() {
+            work.blurb = Some(self.blurb);
+        }
+        if !self.color.is_empty() {
+            work.color = Some(self.color);
+        }
+        work
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -196,6 +230,7 @@ impl Store {
             reader: None,
             settings: RwLock::new(settings),
             guests: Mutex::default(),
+            hidden: Mutex::default(),
         })
     }
 
@@ -238,22 +273,8 @@ impl Store {
         self.set_setting(&format!("own:{key}"), &serde_json::to_string(own)?)
     }
 
-    pub fn renamed(&self, mut work: Work) -> Work {
-        let Own { title, cover, blurb } = self.own(&work.key);
-        if !title.is_empty() && title != work.title {
-            let before = std::mem::replace(&mut work.title, title);
-            if !before.is_empty() && !work.aliases.contains(&before) {
-                work.aliases.insert(0, before);
-            }
-        }
-        if !cover.is_empty() {
-            work.cover = Some(cover);
-            work.color = None;
-        }
-        if !blurb.is_empty() {
-            work.blurb = Some(blurb);
-        }
-        work
+    pub fn renamed(&self, work: Work) -> Work {
+        self.own(&work.key).over(work)
     }
 
     pub fn join(&self, from: &Work, to: &Work) -> Result<()> {
@@ -292,6 +313,66 @@ impl Store {
             params![work.key, saved.then(now), now()],
         )?;
         Ok(())
+    }
+
+    pub fn before(&self, works: &[String]) -> Result<Before> {
+        let lists = self.categories()?;
+        let db = self.db();
+        let keys = serde_json::to_string(works)?;
+        let here = "IN (SELECT value FROM json_each(?1))";
+        let mut rows = Vec::new();
+        for table in TAKEN_BACK {
+            let mut statement = db.prepare(&format!("SELECT * FROM {table} WHERE work {here}"))?;
+            let wide = statement.column_count();
+            let all = statement.query_map([&keys], |row| (0..wide).map(|ix| row.get(ix)).collect())?;
+            rows.push((table, all.collect::<Result<_, _>>()?));
+        }
+        let mut statement = db.prepare(&format!("SELECT key, saved_at, changed_at FROM works WHERE key {here}"))?;
+        let saved = statement.query_map([&keys], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+        Ok(Before { keys: works.to_owned(), works: saved.collect::<Result<_, _>>()?, lists, rows })
+    }
+
+    pub fn put_back(&self, before: &Before) -> Result<()> {
+        let mut db = self.db();
+        let change = db.transaction()?;
+        for (id, name) in &before.lists {
+            change.execute("INSERT OR IGNORE INTO categories (id, name) VALUES (?1, ?2)", params![id, name])?;
+        }
+        for table in TAKEN_BACK {
+            let mut statement = change.prepare(&format!("DELETE FROM {table} WHERE work = ?1"))?;
+            for key in &before.keys {
+                statement.execute([key])?;
+            }
+        }
+        for (key, saved, changed) in &before.works {
+            change.execute(
+                "UPDATE works SET saved_at = ?2, changed_at = ?4
+                 WHERE key = ?1 AND (saved_at IS NOT ?2 OR changed_at != ?3)",
+                params![key, saved, changed, now()],
+            )?;
+        }
+        for (table, rows) in &before.rows {
+            for row in rows {
+                let places = vec!["?"; row.len()].join(", ");
+                let sql = format!("INSERT OR IGNORE INTO {table} VALUES ({places})");
+                change.prepare_cached(&sql)?.execute(params_from_iter(row))?;
+            }
+        }
+        Ok(change.commit()?)
+    }
+
+    pub fn works_in(&self, list: i64) -> Result<Vec<String>> {
+        self.keys("SELECT work FROM work_categories WHERE category = ?1", [list])
+    }
+
+    pub fn opened(&self) -> Result<Vec<String>> {
+        self.keys("SELECT DISTINCT work FROM progress WHERE updated_at > 0", [])
+    }
+
+    fn keys(&self, sql: &str, values: impl rusqlite::Params) -> Result<Vec<String>> {
+        let db = self.db();
+        let mut statement = db.prepare(sql)?;
+        Ok(statement.query_map(values, |row| row.get(0))?.collect::<Result<_, _>>()?)
     }
 
     pub fn saved_keys(&self) -> Result<Vec<String>> {
@@ -616,7 +697,24 @@ impl Store {
         Ok(links)
     }
 
+    fn hidden(&self) -> MutexGuard<'_, HashSet<(String, String)>> {
+        self.hidden.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn hide_download(&self, work: &str, key: &str) {
+        self.hidden().insert((work.to_owned(), key.to_owned()));
+    }
+
+    pub fn show_downloads(&self, work: &str, keys: &[String]) {
+        self.hidden().retain(|(own, key)| own != work || !keys.contains(key));
+    }
+
+    pub fn is_hidden(&self, work: &str, key: &str) -> bool {
+        self.hidden().contains(&(work.to_owned(), key.to_owned()))
+    }
+
     pub fn add_download(&self, work: &Work, link: &Link, entry: &Entry, folder: &str) -> Result<()> {
+        self.show_downloads(&work.key, &[entry.key()]);
         self.db().execute(
             "INSERT INTO downloads (work, key, entry, link, folder) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(work, key) DO UPDATE SET state = 'waiting', error = NULL WHERE state = 'failed'",
@@ -632,10 +730,11 @@ impl Store {
              FROM downloads d JOIN works w ON w.key = d.work WHERE {filter} ORDER BY d.rowid"
         ))?;
         let mut rows = statement.query(values)?;
+        let hidden = self.hidden().clone();
         let mut out = Vec::new();
         while let Some(row) = rows.next()? {
             let text = |ix| row.get::<_, String>(ix);
-            out.push(Download {
+            let download = Download {
                 work: serde_json::from_str(&text(0)?)?,
                 entry: serde_json::from_str(&text(1)?)?,
                 link: serde_json::from_str(&text(2)?)?,
@@ -649,7 +748,10 @@ impl Store {
                 done: row.get::<_, i64>(6)? as u64,
                 total: row.get::<_, i64>(7)? as u64,
                 bytes: row.get::<_, i64>(8)? as u64,
-            });
+            };
+            if hidden.is_empty() || !hidden.contains(&(download.work.key.clone(), download.entry.key())) {
+                out.push(download);
+            }
         }
         Ok(out)
     }
@@ -1175,6 +1277,35 @@ mod tests {
         assert_eq!((store.marks("a").unwrap(), store.bookmarks("a").unwrap()), (vec![mark], vec![page("n1")]));
         store.merge(&[Kept { saved_at: saved, changed_at: then, ..kept }]).unwrap();
         assert!(!store.in_library("a").unwrap());
+    }
+
+    #[test]
+    fn undo_puts_everything_back() {
+        let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
+        let (a, b) = (work("a"), work("b"));
+        store.set_in_library(&a, true).unwrap();
+        for work in [&a, &b] {
+            store.set_progress(work, &at("n1", 7., false)).unwrap();
+        }
+        let list = store.add_category("Friday").unwrap();
+        store.set_category("a", list, true).unwrap();
+        store.set_mark(&a, &mark("n1")).unwrap();
+        store.set_bookmark(&a, &page("n1")).unwrap();
+        let (then, before) = (store.kept().unwrap(), store.before(&["a".into()]).unwrap());
+        store.set_in_library(&a, false).unwrap();
+        store.set_progress(&a, &at("n1", 20., true)).unwrap();
+        store.set_progress(&a, &at("n2", 1., false)).unwrap();
+        store.set_progress(&b, &at("n2", 1., false)).unwrap();
+        store.remove_category(list).unwrap();
+        store.remove_mark("a", &mark("n1")).unwrap();
+        store.remove_bookmark("a", &page("n1")).unwrap();
+        store.put_back(&before).unwrap();
+        let of = |all: Vec<Kept>| {
+            let kept = all.into_iter().find(|kept| kept.work.key == "a").unwrap();
+            Kept { changed_at: 0, ..kept }
+        };
+        assert_eq!(of(store.kept().unwrap()), of(then));
+        assert_eq!(store.progress("b").unwrap().len(), 2, "other titles are left alone");
     }
 
     #[test]

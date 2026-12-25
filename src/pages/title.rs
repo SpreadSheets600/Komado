@@ -8,13 +8,15 @@ use crate::extensions::{About, Installed, Item, Items, Source, about, entries, f
 use crate::input::{FieldEvent, TextField};
 use crate::local::{self, LOCAL};
 use crate::mascot::Pose;
-use crate::model::{Entry, Kind, Link, Progress, Work, resume_index, story_order};
+use crate::model::{Entry, Kind, Link, Progress, Work, following, resume_index, story_order};
+use crate::order::{self, Place, Step};
 use crate::overlay::{Ask, Item as MenuItem, form, menu, say};
 use crate::pages::{
     browse::field,
     entry::edit,
     find as finding,
     home::{save_button, works},
+    looks::{about_key, details_key, original},
     reader::bookmarks_menu,
     source::check_button,
     together,
@@ -24,6 +26,8 @@ use crate::store::now;
 use crate::theme::{DISPLAY, palette};
 use crate::trackers;
 use crate::ui::*;
+use crate::undo;
+use crate::video::skips_filler;
 use anyhow::Result;
 use futures::{
     FutureExt,
@@ -74,6 +78,7 @@ pub struct TitlePage {
     order: Vec<usize>,
     newest_first: bool,
     unfinished: bool,
+    skips: bool,
     only: Option<Only>,
     bookmarked: HashSet<String>,
     hidden: Vec<String>,
@@ -87,7 +92,9 @@ pub struct TitlePage {
     picker: Option<Picker>,
     field: Entity<TextField>,
     list: ListState,
-    shelves: [ScrollHandle; 3],
+    shelves: [ScrollHandle; 4],
+    story: Vec<(Step, bool)>,
+    story_task: Task<()>,
     links: Vec<Link>,
     looked: bool,
     swapped: Option<String>,
@@ -121,6 +128,7 @@ impl TitlePage {
         let mut page = Self {
             newest_first: work.kind == Kind::Manga,
             unfinished: false,
+            skips: false,
             only: None,
             bookmarked: HashSet::new(),
             hidden: Vec::new(),
@@ -141,6 +149,8 @@ impl TitlePage {
             field,
             list: ListState::new(3, ListAlignment::Top, px(600.)),
             shelves: Default::default(),
+            story: Vec::new(),
+            story_task: Task::ready(()),
             links: Vec::new(),
             looked: false,
             swapped: None,
@@ -157,6 +167,7 @@ impl TitlePage {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.skips = self.work.kind == Kind::Anime && skips_filler(&Core::get(cx));
         let store = &Core::get(cx).store;
         self.progress = store.progress(&self.work.key).unwrap_or_default();
         let downloads = store.downloads_of(&self.work.key).unwrap_or_default();
@@ -175,8 +186,9 @@ impl TitlePage {
     }
 
     pub fn renew(&mut self, cx: &mut Context<Self>) {
+        let core = Core::get(cx);
+        self.work = core.store.renamed(original(&core, &self.work));
         self.load_details(cx);
-        self.work = Core::get(cx).store.renamed(self.work.clone());
         self.refresh(cx);
     }
 
@@ -214,7 +226,7 @@ impl TitlePage {
         let Some(id) = self.work.anilist else {
             return self.load_source_details(cx);
         };
-        let key = format!("details-2:{id}");
+        let key = details_key(id);
         if let Some((details, age)) = core.store.cached::<Details>(&key) {
             self.show_details(details, cx);
             let fresh = if self.work.has_ended() { 7 * 86_400 } else { DETAILS_FRESH };
@@ -260,10 +272,35 @@ impl TitlePage {
         cx.notify();
     }
 
+    fn load_story(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.work.anilist else { return };
+        let core = Core::get(cx);
+        self.story_task = cx.spawn(async move |this, cx| {
+            let found = blocking::unblock(move || {
+                let steps = order::of(&core, id)?.into_iter().map(|step| {
+                    let step = Step { work: core.store.renamed(step.work), ..step };
+                    let seen = order::is_seen(&core, &step.work);
+                    (step, seen)
+                });
+                anyhow::Ok(steps.collect())
+            });
+            match found.await {
+                Ok(story) => {
+                    this.update(cx, |page, cx| {
+                        page.story = story;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+                Err(error) => log::warn!("the order of {id}: {error}"),
+            }
+        });
+    }
+
     fn load_source_details(&mut self, cx: &mut Context<Self>) {
         let core = Core::get(cx);
         let Some(link) = self.work.origin().cloned() else { return };
-        let key = format!("about:{}", self.work.key);
+        let key = about_key(&self.work.key);
         if let Some((known, age)) = core.store.cached::<About>(&key) {
             self.show_about(known, cx);
             if age < DETAILS_FRESH {
@@ -542,7 +579,7 @@ impl TitlePage {
             self.order.reverse();
         }
         let shown = self.list.item_count() - 3;
-        self.list.splice(2..2 + shown, self.order.len());
+        replace_rows(&self.list, 2..2 + shown, self.order.len());
     }
 
     fn uploads(&self) -> HashSet<usize> {
@@ -561,7 +598,11 @@ impl TitlePage {
     }
 
     fn next_up(&self) -> usize {
-        let next = resume_index(&self.entries, |key| self.progress.get(key).cloned());
+        let mut next = resume_index(&self.entries, |key| self.progress.get(key).cloned());
+        if self.skips && !self.entries.get(next).is_none_or(|entry| self.progress.contains_key(&entry.key())) {
+            let aside = self.entries[next].aside().is_some();
+            next = following(&self.entries, next, true).filter(|_| aside).unwrap_or(next);
+        }
         let (key, uploads) = (self.entries.get(next).map(Entry::key), self.uploads());
         let same = |ix: &usize| uploads.contains(ix) && Some(self.entries[*ix].key()) == key;
         (0..self.entries.len()).find(same).unwrap_or(next)
@@ -573,12 +614,8 @@ impl TitlePage {
     }
 
     fn toggle_saved(&mut self, cx: &mut Context<Self>) {
-        match Core::get(cx).store.set_in_library(&self.work, !self.saved) {
-            Ok(()) => self.saved = !self.saved,
-            Err(error) => log::error!("saving {}: {error}", self.work.title),
-        }
-        anilist_sync::shortly();
-        cx.notify();
+        undo::keep(std::slice::from_ref(&self.work), !self.saved, cx);
+        self.refresh(cx);
     }
 
     fn toggle_done(&mut self, ix: usize, cx: &mut Context<Self>) {
@@ -587,6 +624,11 @@ impl TitlePage {
     }
 
     fn mark(&mut self, which: &[usize], done: bool, cx: &mut Context<Self>) {
+        if which.len() > 1 {
+            let entries = which.iter().map(|ix| self.entries[*ix].clone()).collect();
+            undo::finish(vec![(self.work.clone(), entries)], done, cx);
+            return self.refresh(cx);
+        }
         let entries: Vec<&Entry> = which.iter().map(|ix| &self.entries[*ix]).collect();
         if let Err(error) = Core::get(cx).store.set_done(&self.work, &entries, done) {
             say(format!("That was not saved. {error}"), cx);
@@ -607,9 +649,7 @@ impl TitlePage {
     }
 
     fn remove(&mut self, keys: &[String], cx: &mut Context<Self>) {
-        if let Err(error) = downloads::remove(&Core::get(cx), &self.work.key, keys) {
-            say(error.to_string(), cx);
-        }
+        undo::drop_downloads(&self.work.key, keys, cx);
         self.refresh(cx);
     }
 
@@ -1016,13 +1056,45 @@ impl TitlePage {
                 if self.part == Part::Entries {
                     return end.into_any_element();
                 }
-                let related = works("related", "Related", None, &self.shelves[0], &self.details.related, window, cx);
+                let elsewhere = |work: &&Work| !self.story.iter().any(|(step, _)| step.work.key == work.key);
+                let related: Vec<Work> = self.details.related.iter().filter(elsewhere).cloned().collect();
+                let related = works("related", "Related", None, &self.shelves[0], &related, window, cx);
                 let similar =
                     works("similar", "More like this", None, &self.shelves[1], &self.details.similar, window, cx);
-                let shelves = div().child(self.cast(window, cx)).child(related).child(similar);
+                let shelves =
+                    div().child(self.story(window, cx)).child(self.cast(window, cx)).child(related).child(similar);
                 div().child(shelves.pl(column(window).0 - gutters(window).0)).child(end).into_any_element()
             }
         }
+    }
+
+    fn story(&self, window: &mut Window, cx: &mut App) -> Div {
+        if self.story.len() < 2 {
+            return div();
+        }
+        let width = card_width(window, cx);
+        let steps = self.story.iter().enumerate().map(|(ix, (step, seen))| {
+            let here = step.work.key == self.work.key;
+            let place = match step.place {
+                Place::Story(_) => None,
+                Place::Side => Some("Side story"),
+                Place::Recap => Some("Recap"),
+            };
+            let state = if here { Some("You are here") } else { seen.then_some("Seen") };
+            let about = place.map(str::to_owned).or_else(|| step.work.facts.first().cloned());
+            let note: Vec<_> = state.map(str::to_owned).into_iter().chain(about).collect();
+            let number = if let Place::Story(number) = step.place { Some(number) } else { None };
+            let work = step.work.clone();
+            let step = card(ix, &work, Some(note.join(" · ")), number, width, window, cx);
+            if here {
+                return step.into_any_element();
+            }
+            step.on_click(move |_, window, cx| go(Route::Title { work: work.clone(), resume: false }, window, cx))
+                .into_any_element()
+        });
+        let steps = steps.collect();
+        let title = if self.work.kind == Kind::Anime { "Watch order" } else { "Reading order" };
+        shelf("story", title, None, &self.shelves[3], steps, window, cx)
     }
 
     fn cast(&self, window: &mut Window, cx: &mut App) -> Div {
@@ -1162,10 +1234,9 @@ impl TitlePage {
         let edit = button("edit", "Edit", Some("pencil"), Tone::Quiet, cx)
             .aria_label("Edit where you are with it")
             .on_click(cx.listener(|page, _, window, cx| edit(page.work.clone(), window, cx)));
-        let party = (self.work.kind == Kind::Anime).then(|| {
-            button("party", "Watch together", Some("users"), Tone::Quiet, cx)
-                .on_click(|_, window, cx| together::open(None, window, cx))
-        });
+        let alike = if self.work.kind == Kind::Anime { "Watch together" } else { "Read together" };
+        let party = button("party", alike, Some("users"), Tone::Quiet, cx)
+            .on_click(|_, window, cx| together::open(None, window, cx));
         let whole = self.whole_blurb;
         let blurb = self.work.blurb.clone().filter(|blurb| !blurb.is_empty()).map(|blurb| {
             pressable(div().id("blurb"), if whole { "Show less" } else { "Show all of it" }, cx)
@@ -1181,6 +1252,17 @@ impl TitlePage {
                     page.whole_blurb = !page.whole_blurb;
                     cx.notify();
                 }))
+        });
+        let note = Core::get(cx).store.own(&self.work.key).note;
+        let note = (!note.is_empty()).then(|| {
+            div()
+                .flex()
+                .gap(px(8.))
+                .max_w(px(700.))
+                .text_size(px(15.))
+                .line_height(px(24.))
+                .child(icon("pencil", 24., colors.accent))
+                .child(div().flex_1().min_w_0().child(note))
         });
         let mut facts = self.work.facts.iter();
         let kind = self.work.kind.shelf();
@@ -1209,16 +1291,9 @@ impl TitlePage {
             .children(
                 self.work.credit.clone().map(|name| div().text_size(px(14.)).text_color(colors.muted).child(name)),
             )
+            .children(note)
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(12.))
-                    .py(px(4.))
-                    .children(start)
-                    .child(save)
-                    .child(edit)
-                    .children(party),
+                div().flex().flex_wrap().gap(px(12.)).py(px(4.)).children(start).child(save).child(edit).child(party),
             )
             .children(blurb)
             .when(!self.work.genres.is_empty(), |el| {
@@ -1251,6 +1326,9 @@ impl TitlePage {
             cx,
             cx.listener(|page, part, _, cx| {
                 page.part = *part;
+                if *part == Part::Related && page.story.is_empty() {
+                    page.load_story(cx);
+                }
                 page.sort();
                 cx.notify();
             }),
@@ -1400,6 +1478,8 @@ impl TitlePage {
         let mut meta: Vec<String> = when.into_iter().collect();
         meta.extend(entry.scanlator.clone().filter(|name| !name.is_empty()));
 
+        let aside = entry.aside().filter(|_| self.work.kind == Kind::Anime).map(|word| tag(word, cx));
+
         let lead = match self.work.kind {
             Kind::Anime => {
                 let stills = &self.details.stills;
@@ -1467,14 +1547,10 @@ impl TitlePage {
                                     .text_color(if done { colors.muted } else { colors.text })
                                     .child(name),
                             )
-                            .when(!meta.is_empty(), |el| {
-                                el.child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .truncate()
-                                        .text_color(colors.muted)
-                                        .child(meta.join(" · ")),
-                                )
+                            .when(!meta.is_empty() || aside.is_some(), |el| {
+                                let meta = div().min_w_0().truncate().child(meta.join(" · "));
+                                let row = div().flex().items_center().gap(px(8.)).text_size(px(13.));
+                                el.child(row.text_color(colors.muted).children(aside).child(meta))
                             })
                             .children(
                                 started

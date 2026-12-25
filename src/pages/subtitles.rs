@@ -119,7 +119,7 @@ fn swatches(
     )
 }
 
-fn swatch(
+pub fn swatch(
     id: impl Into<ElementId>,
     name: &'static str,
     color: Hsla,

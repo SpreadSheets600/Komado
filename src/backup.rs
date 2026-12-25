@@ -436,6 +436,7 @@ fn tachiyomi_title(
             uploaded: unit.uploaded,
             scanlator: Some(unit.scanlator).filter(|name| !name.is_empty()),
             preview: None,
+            filler: false,
         };
         if unit.done || unit.position > 0. {
             let (position, total) =

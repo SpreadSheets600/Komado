@@ -1,5 +1,162 @@
+diff --git a/src/android/java/dev/gpui/mobile/GpuiInputActivity.java b/src/android/java/dev/gpui/mobile/GpuiInputActivity.java
+index f653eaa..45fc6b3 100644
+--- a/src/android/java/dev/gpui/mobile/GpuiInputActivity.java
++++ b/src/android/java/dev/gpui/mobile/GpuiInputActivity.java
+@@ -2,6 +2,7 @@ package dev.gpui.mobile;
+ 
+ import android.app.NativeActivity;
+ import android.content.pm.PackageManager;
++import android.os.Build;
+ import android.os.Bundle;
+ import android.text.Editable;
+ import android.text.InputType;
+@@ -11,6 +12,7 @@ import android.view.KeyEvent;
+ import android.view.View;
+ import android.view.ViewGroup;
+ import android.view.ViewTreeObserver;
++import android.view.WindowInsets;
+ import android.view.accessibility.AccessibilityManager;
+ import android.view.inputmethod.BaseInputConnection;
+ import android.view.inputmethod.EditorInfo;
+@@ -43,6 +45,10 @@ public class GpuiInputActivity extends NativeActivity {
+             throw new IllegalStateException(error);
+         }
+         super.onCreate(state);
++        getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
++            nativeInsetsChanged();
++            return view.onApplyWindowInsets(insets);
++        });
+         AccessibilityManager manager = (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+         if (manager != null) manager.addAccessibilityStateChangeListener(a11yListener);
+     }
+@@ -113,7 +119,7 @@ public class GpuiInputActivity extends NativeActivity {
+                 addContentView(input, new ViewGroup.LayoutParams(1, 1));
+             }
+             input.reset(session);
+-            int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
++            int type = InputType.TYPE_CLASS_TEXT;
+             switch (keyboardType) {
+                 case 1: type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS; break;
+                 case 2: type = InputType.TYPE_CLASS_PHONE; break;
+@@ -122,7 +128,7 @@ public class GpuiInputActivity extends NativeActivity {
+                 case 5: type = InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL; break;
+             }
+             input.setInputType(type);
+-            input.setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI);
++            input.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+             input.requestFocus();
+             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+             // A proxy added and focused in this same pass has not been laid out, and the IME
+@@ -135,11 +141,38 @@ public class GpuiInputActivity extends NativeActivity {
+             proxy.post(() -> {
+                 if (!proxy.hasFocus()) return;
+                 imm.restartInput(proxy);
+-                imm.showSoftInput(proxy, 0);
++                raise(proxy, 10);
+             });
+         });
+     }
+ 
++    /** Shows the keyboard again for the session that is open, after it was closed by hand. */
++    public void gpuiRaiseKeyboard() {
++        runOnUiThread(() -> {
++            if (input == null) return;
++            input.requestFocus();
++            raise(input, 10);
++        });
++    }
++
++    /** The IME refuses until the window has focus and serves the proxy, so ask until it does. */
++    private void raise(InputProxy proxy, int tries) {
++        if (!proxy.hasFocus()) return;
++        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
++        if (!imm.showSoftInput(proxy, 0) && tries > 0) {
++            proxy.postDelayed(() -> raise(proxy, tries - 1), 100);
++        }
++    }
++
++    /** How much of the window the keyboard covers, from the bottom edge, in pixels. */
++    public int gpuiKeyboardHeight() {
++        WindowInsets insets = getWindow().getDecorView().getRootWindowInsets();
++        if (insets == null) return 0;
++        if (Build.VERSION.SDK_INT >= 30) return insets.getInsets(WindowInsets.Type.ime()).bottom;
++        int covered = insets.getSystemWindowInsetBottom();
++        return covered > insets.getStableInsetBottom() ? covered : 0;
++    }
++
+     public void gpuiHideKeyboard(long session) {
+         runOnUiThread(() -> {
+             if (input == null) return;
+@@ -181,6 +214,10 @@ public class GpuiInputActivity extends NativeActivity {
+                 nativeIme(session, 3, "", 1, 0);
+                 return true;
+             }
++            if (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER) {
++                nativeIme(session, 4, "", 0, 0);
++                return true;
++            }
+             return super.onKeyDown(code, event);
+         }
+ 
+@@ -209,13 +246,6 @@ public class GpuiInputActivity extends NativeActivity {
+             }
+         }
+ 
+-        @Override public boolean onKeyPreIme(int code, KeyEvent event) {
+-            if (code == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+-                nativeIme(session, 4, "", 0, 0);
+-            }
+-            return super.onKeyPreIme(code, event);
+-        }
+-
+         @Override public InputConnection onCreateInputConnection(EditorInfo info) {
+             InputConnection connection = super.onCreateInputConnection(info);
+             if (connection == null) return null;
+@@ -252,6 +282,7 @@ public class GpuiInputActivity extends NativeActivity {
+                 }
+                 @Override public boolean commitText(CharSequence text, int cursor) {
+                     if (connectionSession != session) return false;
++                    if ("\n".contentEquals(text)) return performEditorAction(EditorInfo.IME_ACTION_DONE);
+                     depth++;
+                     try { return super.commitText(text, cursor); }
+                     finally { endEdit(); }
+@@ -289,19 +320,18 @@ public class GpuiInputActivity extends NativeActivity {
+                         return true;
+                     }
+                     if (event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
+-                        if (event.getAction() == KeyEvent.ACTION_DOWN) commitText("\n", 1);
++                        if (event.getAction() == KeyEvent.ACTION_DOWN) {
++                            performEditorAction(EditorInfo.IME_ACTION_DONE);
++                        }
+                         return true;
+                     }
+                     return super.sendKeyEvent(event);
+                 }
+                 @Override public boolean performEditorAction(int action) {
+                     if (connectionSession != session) return false;
+-                    if (action == EditorInfo.IME_ACTION_DONE) {
+-                        finishComposingText();
+-                        nativeIme(session, 4, "", 0, 0);
+-                        return true;
+-                    }
+-                    return commitText("\n", 1);
++                    finishComposingText();
++                    nativeIme(session, 4, "", 0, 0);
++                    return true;
+                 }
+             };
+         }
+@@ -309,6 +339,8 @@ public class GpuiInputActivity extends NativeActivity {
+ 
+     private static native void nativeIme(long session, int kind, String text, int start, int end);
+ 
++    private static native void nativeInsetsChanged();
++
+     private static native void nativeA11yClients(boolean connected);
+ 
+     private static native void nativeA11yHostOffset(int x, int y);
 diff --git a/src/android/jni.rs b/src/android/jni.rs
-index e2bc9a6..5105bda 100644
+index e2bc9a6..9c461ac 100644
 --- a/src/android/jni.rs
 +++ b/src/android/jni.rs
 @@ -98,7 +98,8 @@ static BACK_DOWN_CONSUMED: AtomicBool = AtomicBool::new(false);
@@ -12,16 +169,165 @@ index e2bc9a6..5105bda 100644
          return false;
      }
      if is_down {
+@@ -472,6 +473,10 @@ fn process_input_events(app: &AndroidApp) {
+ 
+                     match event {
+                         InputEvent::MotionEvent(motion_event) => {
++                            if motion_event.source() == android_activity::input::Source::Joystick {
++                                return android_activity::InputStatus::Unhandled;
++                            }
++
+                             let action = motion_event.action();
+                             let pointer_count = motion_event.pointer_count();
+ 
+@@ -1058,9 +1063,10 @@ pub(crate) fn query_display_refresh_rates() -> Option<(f32, f32)> {
+ }
+ 
+ /// System-bar and display-cutout insets of the Activity window, in physical
+-/// pixels as `(left, top, right, bottom)`. `None` when the decor view has no
+-/// root insets yet or a JNI call fails.
+-fn query_system_bar_insets() -> Option<(i32, i32, i32, i32)> {
++/// pixels as `(left, top, right, bottom)`, and how much the software keyboard
++/// covers from the bottom, which the bars then leave out. `None` when the decor
++/// view has no root insets yet or a JNI call fails.
++fn query_system_bar_insets() -> Option<((i32, i32, i32, i32), i32)> {
+     with_env(|env| {
+         let activity_obj = activity(env)?;
+         macro_rules! object {
+@@ -1095,12 +1101,30 @@ fn query_system_bar_insets() -> Option<(i32, i32, i32, i32)> {
+                     })?
+             };
+         }
+-        Ok((
++        let keyboard = env
++            .call_method(
++                &activity_obj,
++                jni::jni_str!("gpuiKeyboardHeight"),
++                jni::jni_sig!("()I"),
++                &[],
++            )
++            .and_then(|v| v.i())
++            .unwrap_or_else(|_| {
++                env.exception_clear();
++                0
++            });
++        let bottom = if keyboard > 0 {
++            edge!("getStableInsetBottom")
++        } else {
++            edge!("getSystemWindowInsetBottom")
++        };
++        let bars = (
+             edge!("getSystemWindowInsetLeft"),
+             edge!("getSystemWindowInsetTop"),
+             edge!("getSystemWindowInsetRight"),
+-            edge!("getSystemWindowInsetBottom"),
+-        ))
++            bottom,
++        );
++        Ok((bars, keyboard))
+     })
+     .ok()
+ }
+@@ -1108,10 +1132,11 @@ fn query_system_bar_insets() -> Option<(i32, i32, i32, i32)> {
+ /// Recompute the window's safe area from the content rect and the system bars.
+ fn refresh_safe_area(app: &AndroidApp, win: &super::window::AndroidWindow) {
+     let cr = app.content_rect();
+-    win.update_safe_area(
+-        (cr.left, cr.top, cr.right, cr.bottom),
+-        query_system_bar_insets(),
+-    );
++    let (bars, keyboard) = query_system_bar_insets().unzip();
++    let keyboard = keyboard.unwrap_or(0);
++    // The content rect ends where the keyboard starts, and the keyboard is told apart.
++    let bottom = if keyboard > 0 { i32::MAX } else { cr.bottom };
++    win.update_safe_area((cr.left, cr.top, cr.right, bottom), bars, keyboard);
+ }
+ 
+ /// Pause all platform views when the app goes to background.
+@@ -1799,6 +1824,27 @@ pub fn show_keyboard_android(keyboard_type: crate::KeyboardType) {
+     }
+ }
+ 
++/// Bring the keyboard up for the focused field, also after someone closed it.
++///
++/// An open session goes on, so what is being composed stays.
++pub(super) fn raise_keyboard() {
++    if SHOWN_KEYBOARD.lock().expect("poisoned").is_none() {
++        return show_keyboard_android(crate::KeyboardType::Default);
++    }
++    let _ = with_env(|env| {
++        let activity = activity(env)?;
++        let result = env.call_method(
++            &activity,
++            jni::jni_str!("gpuiRaiseKeyboard"),
++            jni::jni_sig!("()V"),
++            &[],
++        );
++        env.exception_clear();
++        result.map_err(|e| e.to_string())?;
++        Ok(())
++    });
++}
++
+ /// Hide the software keyboard on Android.
+ ///
+ /// Invalidates queued IME callbacks and clears the native composition buffer.
+@@ -1865,6 +1911,20 @@ pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeIme(
+     });
+ }
+ 
++/// `GpuiInputActivity`'s insets listener: a system bar or the software keyboard
++/// came or went, which edge-to-edge windows hear nothing else about.
++///
++/// # Safety
++/// Called by JNI on the UI thread.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn Java_dev_gpui_mobile_GpuiInputActivity_nativeInsetsChanged(
++    _env: *mut c_void,
++    _class: *mut c_void,
++) {
++    WINDOW_RESIZED_PENDING.store(true, Ordering::Relaxed);
++    super::frame_source::wake();
++}
++
+ /// `GpuiInputActivity`'s `AccessibilityManager` state listener: an
+ /// accessibility client (a screen reader, UiAutomation) connected or the last
+ /// one left. Switches GPUI's accessibility tree on or off (see `a11y.rs`).
 diff --git a/src/android/keyboard.rs b/src/android/keyboard.rs
-index 0f17a72..0b62fb1 100644
+index 0f17a72..2f73f87 100644
 --- a/src/android/keyboard.rs
 +++ b/src/android/keyboard.rs
-@@ -298,12 +298,14 @@ pub fn android_keycode_to_key(key_code: i32) -> Option<String> {
+@@ -60,6 +60,15 @@ pub const AKEYCODE_DPAD_DOWN: i32 = 20;
+ pub const AKEYCODE_DPAD_LEFT: i32 = 21;
+ pub const AKEYCODE_DPAD_RIGHT: i32 = 22;
+ pub const AKEYCODE_DPAD_CENTER: i32 = 23;
++pub const AKEYCODE_BUTTON_A: i32 = 96;
++pub const AKEYCODE_BUTTON_B: i32 = 97;
++pub const AKEYCODE_BUTTON_X: i32 = 99;
++pub const AKEYCODE_BUTTON_Y: i32 = 100;
++pub const AKEYCODE_BUTTON_R1: i32 = 103;
++pub const AKEYCODE_BUTTON_L2: i32 = 104;
++pub const AKEYCODE_BUTTON_R2: i32 = 105;
++pub const AKEYCODE_BUTTON_START: i32 = 108;
++pub const AKEYCODE_BUTTON_SELECT: i32 = 109;
+ pub const AKEYCODE_A: i32 = 29;
+ pub const AKEYCODE_B: i32 = 30;
+ pub const AKEYCODE_C: i32 = 31;
+@@ -298,12 +307,23 @@ pub fn android_keycode_to_key(key_code: i32) -> Option<String> {
          // Menu key (context menu on some keyboards)
          AKEYCODE_MENU => "menu",
          AKEYCODE_BACK => "escape", // Map Android back button to escape
 +        AKEYCODE_VOLUME_UP => "volumeup",
 +        AKEYCODE_VOLUME_DOWN => "volumedown",
++        AKEYCODE_BUTTON_A => "enter",
++        AKEYCODE_BUTTON_B => "escape",
++        AKEYCODE_BUTTON_X => "/",
++        AKEYCODE_BUTTON_Y => "f",
++        AKEYCODE_BUTTON_R1 => "tab",
++        AKEYCODE_BUTTON_L2 => "pageup",
++        AKEYCODE_BUTTON_R2 => "pagedown",
++        AKEYCODE_BUTTON_START => "space",
++        AKEYCODE_BUTTON_SELECT => "?",
  
          // Ignore pure modifier keys, volume, etc.
          AKEYCODE_SHIFT_LEFT | AKEYCODE_SHIFT_RIGHT | AKEYCODE_CTRL_LEFT | AKEYCODE_CTRL_RIGHT
@@ -32,7 +338,7 @@ index 0f17a72..0b62fb1 100644
          | AKEYCODE_SYSRQ | AKEYCODE_BREAK => return None,
  
          // Unknown / unmapped
-@@ -517,8 +519,6 @@ mod tests {
+@@ -517,8 +537,6 @@ mod tests {
  
      #[test]
      fn volume_keys_are_ignored() {
@@ -41,3 +347,125 @@ index 0f17a72..0b62fb1 100644
          assert_eq!(android_keycode_to_key(AKEYCODE_VOLUME_MUTE), None);
      }
  
+diff --git a/src/android/text_input.rs b/src/android/text_input.rs
+index 756928d..0d5dc7a 100644
+--- a/src/android/text_input.rs
++++ b/src/android/text_input.rs
+@@ -50,7 +50,7 @@ pub(super) fn drain(
+             finish_composition(slot);
+             input(PlatformInput::KeyDown(KeyDownEvent {
+                 keystroke: Keystroke {
+-                    key: "escape".into(),
++                    key: "enter".into(),
+                     key_char: None,
+                     modifiers: Modifiers::default(),
+                 },
+diff --git a/src/android/window.rs b/src/android/window.rs
+index 4f1e501..345c68e 100644
+--- a/src/android/window.rs
++++ b/src/android/window.rs
+@@ -286,6 +286,8 @@ pub struct SafeAreaInsets {
+     pub left: f32,
+     /// Right inset in device pixels (e.g. display cutout on landscape).
+     pub right: f32,
++    /// How much of the window the software keyboard covers, from the bottom edge.
++    pub keyboard: f32,
+ }
+ 
+ impl SafeAreaInsets {
+@@ -296,6 +298,7 @@ impl SafeAreaInsets {
+             bottom: self.bottom / scale_factor,
+             left: self.left / scale_factor,
+             right: self.right / scale_factor,
++            keyboard: self.keyboard / scale_factor,
+         }
+     }
+ }
+@@ -1062,6 +1065,7 @@ impl AndroidWindow {
+             bottom: (state.height - content_bottom).max(0) as f32,
+             left: content_left as f32,
+             right: (state.width - content_right).max(0) as f32,
++            keyboard: state.safe_area_insets.keyboard,
+         };
+         log::info!(
+             "safe_area_insets updated: top={:.0} bottom={:.0} left={:.0} right={:.0} (physical px)",
+@@ -1084,10 +1088,14 @@ impl AndroidWindow {
+         &self,
+         content_rect: (i32, i32, i32, i32),
+         system_bars: Option<(i32, i32, i32, i32)>,
++        keyboard: i32,
+     ) {
+         let (insets, logical, changed) = {
+             let mut state = self.state.lock();
+-            let insets = merge_safe_area(state.width, state.height, content_rect, system_bars);
++            let insets = SafeAreaInsets {
++                keyboard: keyboard.max(0) as f32,
++                ..merge_safe_area(state.width, state.height, content_rect, system_bars)
++            };
+             let changed = insets != state.safe_area_insets;
+             state.safe_area_insets = insets;
+             (insets, insets.to_logical(state.scale_factor), changed)
+@@ -1301,6 +1309,7 @@ fn merge_safe_area(
+         bottom: (height - content_bottom).max(bar_bottom).max(0) as f32,
+         left: content_left.max(bar_left).max(0) as f32,
+         right: (width - content_right).max(bar_right).max(0) as f32,
++        keyboard: 0.,
+     }
+ }
+ 
+@@ -1313,6 +1322,10 @@ fn window_insets(safe_area: SafeAreaInsets) -> gpui::WindowInsets {
+             bottom: gpui::px(safe_area.bottom),
+             left: gpui::px(safe_area.left),
+         },
++        ime: gpui::Edges {
++            bottom: gpui::px(safe_area.keyboard),
++            ..Default::default()
++        },
+         ..Default::default()
+     }
+ }
+@@ -1509,14 +1522,20 @@ impl PlatformWindow for AndroidPlatformWindow {
+ 
+     fn text_input_state_changed(&self, change: gpui::TextInputStateChange) {
+         match change {
+-            gpui::TextInputStateChange::FocusGained => {
+-                super::jni::show_keyboard_android(crate::KeyboardType::Default);
+-            }
++            gpui::TextInputStateChange::FocusGained => super::jni::raise_keyboard(),
+             gpui::TextInputStateChange::FocusLost => super::jni::hide_keyboard_android(),
+             _ => {}
+         }
+     }
+ 
++    fn show_soft_keyboard(&self) {
++        super::jni::raise_keyboard();
++    }
++
++    fn hide_soft_keyboard(&self) {
++        super::jni::hide_keyboard_android();
++    }
++
+     fn prompt(
+         &self,
+         _level: PromptLevel,
+@@ -2296,14 +2315,16 @@ mod tests {
+         let seen_clone = seen.clone();
+         w.on_safe_area_change(move |insets| seen_clone.lock().push(insets));
+ 
+-        w.update_safe_area((0, 0, 1080, 2400), Some((0, 136, 0, 64)));
+-        w.update_safe_area((0, 0, 1080, 2400), Some((0, 136, 0, 64)));
+-        w.update_safe_area((0, 0, 1080, 2400), Some((0, 0, 0, 0)));
++        w.update_safe_area((0, 0, 1080, 2400), Some((0, 136, 0, 64)), 0);
++        w.update_safe_area((0, 0, 1080, 2400), Some((0, 136, 0, 64)), 0);
++        w.update_safe_area((0, 0, 1080, 2400), Some((0, 0, 0, 0)), 0);
++        w.update_safe_area((0, 0, 1080, 2400), Some((0, 0, 0, 0)), 800);
+ 
+         let seen = seen.lock();
+-        assert_eq!(seen.len(), 2);
++        assert_eq!(seen.len(), 3);
+         assert_eq!((seen[0].top, seen[0].bottom), (68.0, 32.0));
+         assert_eq!((seen[1].top, seen[1].bottom), (0.0, 0.0));
++        assert_eq!((seen[2].bottom, seen[2].keyboard), (0.0, 400.0));
+     }
+ 
+     #[test]

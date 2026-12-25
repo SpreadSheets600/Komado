@@ -1,7 +1,15 @@
 use crate::core::Core;
 use crate::downloads::{self, File};
+use crate::model::Work;
+use crate::store::Saved;
 use anyhow::{Context as _, Result, ensure};
-use std::{cmp::Ordering, collections::HashMap, fs, ops::Range, path::PathBuf};
+use std::{
+    cmp::{Ordering, Reverse},
+    collections::HashMap,
+    fs,
+    ops::Range,
+    path::PathBuf,
+};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 const FROM: &str = "https://huggingface.co/minishlab/potion-base-8M/resolve/bf8b056651a2c21b8d2565580b8569da283cab23";
@@ -16,6 +24,7 @@ const LONGEST_WORD: usize = 100;
 const ALIKE: f32 = 0.2;
 const MOST: usize = 100;
 const MOST_ALIKE: usize = 10;
+const MOST_OWN: usize = 20;
 
 fn folded(text: &str) -> (String, Vec<usize>) {
     let (mut out, mut places) = (String::with_capacity(text.len()), Vec::with_capacity(text.len()));
@@ -47,6 +56,106 @@ fn find(text: &str, asked: &str) -> Option<Range<usize>> {
     Some(places[start]..last + text[last..].chars().next()?.len_utf8())
 }
 
+fn split(text: &str) -> Vec<String> {
+    fold(text).split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_owned).collect()
+}
+
+fn slips(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut rows = vec![(0..=b.len()).collect::<Vec<_>>()];
+    for i in 1..=a.len() {
+        let mut row = vec![i];
+        for j in 1..=b.len() {
+            let change = rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut least = change.min(rows[i - 1][j] + 1).min(row[j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                least = least.min(rows[i - 2][j - 2] + 1);
+            }
+            row.push(least);
+        }
+        rows.push(row);
+    }
+    rows[a.len()][b.len()]
+}
+
+fn is_slip(asked: &str, word: &str) -> bool {
+    let long = asked.chars().count();
+    let allowed = match long {
+        0..=3 => return false,
+        4..=7 => 1,
+        _ => 2,
+    };
+    let start: String = word.chars().take(long).collect();
+    slips(asked, word) <= allowed || slips(asked, &start) <= allowed
+}
+
+pub struct Titled {
+    names: Vec<(String, Vec<String>)>,
+    about: Vec<String>,
+}
+
+impl Titled {
+    fn new(work: &Work, about: &[&str]) -> Self {
+        let names = std::iter::once(&work.title).chain(&work.native).chain(&work.aliases);
+        let about = work.genres.iter().chain(&work.credit).map(String::as_str).chain(about.iter().copied());
+        Self {
+            names: names.map(|name| split(name)).map(|words| (words.concat(), words)).collect(),
+            about: about.flat_map(split).collect(),
+        }
+    }
+
+    fn fit(&self, asked: &[String], slips: bool) -> Option<usize> {
+        let whole = asked.concat();
+        let whole = self.names.iter().filter_map(|(name, _)| match name.find(&whole)? {
+            0 if name.len() == whole.len() => Some(100),
+            0 => Some(60),
+            _ => Some(20),
+        });
+        let each = asked.iter().map(|asked| {
+            let of_name = self.names.iter().flat_map(|(_, words)| words).filter_map(|word| match word.find(asked) {
+                Some(0) if word.len() == asked.len() => Some(28),
+                Some(0) => Some(24),
+                Some(_) => Some(16),
+                None => (slips && is_slip(asked, word)).then_some(8),
+            });
+            let of_rest = self.about.iter().filter_map(|word| word.starts_with(asked).then_some(12));
+            of_name.chain(of_rest).max()
+        });
+        whole.max().max(each.sum::<Option<usize>>().map(|sum| sum / asked.len()))
+    }
+}
+
+pub fn titled(library: &[Saved], lists: &[(i64, String)], note: impl Fn(&str) -> String) -> Vec<Titled> {
+    let known = library.iter().map(|saved| {
+        let note = note(&saved.work.key);
+        let lists = lists.iter().filter(|(id, _)| saved.categories.contains(id)).map(|(_, name)| name.as_str());
+        Titled::new(&saved.work, &lists.chain([note.as_str()]).collect::<Vec<_>>())
+    });
+    known.collect()
+}
+
+pub fn titles(known: &[Titled], among: &[usize], asked: &str) -> Option<HashMap<usize, usize>> {
+    let asked = split(asked);
+    if asked.is_empty() {
+        return None;
+    }
+    let found = |slips: bool| -> HashMap<usize, usize> {
+        among.iter().filter_map(|ix| Some((*ix, known[*ix].fit(&asked, slips)?))).collect()
+    };
+    Some(Some(found(false)).filter(|found| !found.is_empty()).unwrap_or_else(|| found(true)))
+}
+
+pub fn in_library(core: &Core, asked: &str, fits: impl Fn(&Work) -> bool) -> Vec<Work> {
+    let mut library = core.store.library().unwrap_or_default();
+    library.retain(|saved| fits(&saved.work));
+    let known = titled(&library, &core.store.categories().unwrap_or_default(), |key| core.store.own(key).note);
+    let mut among: Vec<usize> = (0..library.len()).collect();
+    let Some(found) = titles(&known, &among, asked) else { return Vec::new() };
+    among.retain(|ix| found.contains_key(ix));
+    among.sort_by_key(|ix| (Reverse(found[ix]), Reverse(library[*ix].opened)));
+    among.into_iter().take(MOST_OWN).map(|ix| library[ix].work.clone()).collect()
+}
+
 pub struct Chapter {
     pub ix: usize,
     pub texts: Vec<String>,
@@ -75,13 +184,19 @@ impl Hit {
         let start =
             if start == 0 { 0 } else { text[start..range.start].find(' ').map_or(start, |space| start + space + 1) };
         let end = text[range.end..].char_indices().nth(160).map_or(text.len(), |(at, _)| range.end + at);
+        let end = if end == text.len() {
+            end
+        } else {
+            text[range.end..end].rfind(' ').map_or(end, |space| range.end + space)
+        };
         let cut = if start > 0 { "…" } else { "" };
+        let more = if end < text.len() { "…" } else { "" };
         Self {
             ix: chapter.ix,
             block,
             before: format!("{cut}{}", &text[start..range.start]),
             words: text[range.clone()].to_owned(),
-            after: text[range.end..end].to_owned(),
+            after: format!("{}{more}", &text[range.end..end]),
         }
     }
 }
@@ -241,6 +356,35 @@ mod tests {
         assert_eq!(found("closed door"), [(3, "closed".to_owned())]);
         assert_eq!(found("가"), [(2, "각".to_owned())]);
         assert!(found("  ").is_empty() && found("window").is_empty());
+    }
+
+    #[test]
+    fn titles_are_found_as_people_remember_them() {
+        let known = [
+            ("Frieren: Beyond Journey's End", &["Sousou no Frieren"][..], "Adventure"),
+            ("One Piece", &[], "Adventure"),
+            ("Pokémon", &["ポケットモンスター"], "Comedy"),
+            ("The Apothecary Diaries", &["Kusuriya no Hitorigoto"], "Mystery later"),
+        ];
+        let known = known.map(|(title, aliases, about)| Titled {
+            names: std::iter::once(&title).chain(aliases).map(|name| (split(name).concat(), split(name))).collect(),
+            about: split(about),
+        });
+        let found = |asked: &str| {
+            let mut found: Vec<_> = titles(&known, &[0, 1, 2, 3], asked).unwrap().into_iter().collect();
+            found.sort_by_key(|(ix, score)| (Reverse(*score), *ix));
+            found.into_iter().map(|(ix, _)| ix).collect::<Vec<_>>()
+        };
+        assert_eq!(found("journey frieren"), [0]);
+        assert_eq!(found("frierne"), [0]);
+        assert_eq!(found("onepiece"), [1]);
+        assert_eq!(found("pokemon"), [2]);
+        assert_eq!(found("モンスター"), [2]);
+        assert_eq!(found("apotecary"), [3]);
+        assert_eq!(found("adventure"), [0, 1]);
+        assert_eq!(found("later diaries"), [3]);
+        assert!(found("bleach").is_empty());
+        assert!(titles(&known, &[0], " - ").is_none());
     }
 
     #[test]

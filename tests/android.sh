@@ -10,12 +10,14 @@ friend=$(mktemp -d)
 mkdir -p "$out" "$friend/data"
 cp -r "$data" "$friend/data/komado"
 anime=$(cat "$KOMADO_TEST_EXTENSIONS/Anime.key")
+novel=$(cat "$KOMADO_TEST_EXTENSIONS/Novels.key")
 
 adb root
 adb wait-for-device
 adb shell setenforce 0
 adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell settings put global hide_error_dialogs 1
+adb shell settings put secure show_ime_with_hard_keyboard 1
 echo "127.0.0.1 localhost fixture.test" >hosts
 adb push hosts /data/local/tmp/hosts
 adb shell mount -o bind /data/local/tmp/hosts /system/etc/hosts
@@ -23,7 +25,7 @@ adb reverse tcp:80 tcp:8799
 adb reverse tcp:8799 tcp:8799
 
 adb install "$apk"
-python3 - "$data/komado.db" "$files" <<'PY'
+python3 - "$data/komado.db" "$files" "$novel" "$anime" <<'PY'
 import json
 import sqlite3
 import sys
@@ -34,6 +36,9 @@ for pkg, body in db.execute("SELECT pkg, body FROM extensions").fetchall():
     extension = json.loads(body)
     extension["path"] = f"{sys.argv[2]}/extensions/{Path(extension['path']).name}"
     db.execute("UPDATE extensions SET body = ? WHERE pkg = ?", (json.dumps(extension), pkg))
+for work in sys.argv[3:]:
+    newest = "(SELECT MAX(updated_at) + 1 FROM progress)"
+    assert db.execute(f"UPDATE progress SET updated_at = {newest} WHERE work = ?", (work,)).rowcount
 db.commit()
 db.execute("PRAGMA journal_mode = DELETE")
 PY
@@ -58,6 +63,48 @@ launch() {
     adb shell am force-stop "$app"
     adb shell am start -W -n "$app/dev.gpui.mobile.GpuiActivity"
     sleep 20
+}
+
+find_on() {
+    python3 - "$@" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as tree
+
+page, wanted, top, bottom = sys.argv[1:]
+found = []
+for node in tree.parse(page).iter("node"):
+    left, above, right, below = map(int, re.findall(r"-?\d+", node.get("bounds")))
+    known = (node.get("class").rsplit(".")[-1], node.get("text"), node.get("content-desc"))
+    if wanted in known and right - left > 10 and int(top) < (above + below) // 2 < int(bottom):
+        found.append((above, (left + right) // 2, (above + below) // 2))
+if found:
+    print(*max(found)[1:])
+PY
+}
+press() {
+    local place try
+    for try in 1 2 3 4 5 6; do
+        adb shell uiautomator dump /sdcard/page.xml >/dev/null
+        adb pull /sdcard/page.xml "$friend/page.xml" >/dev/null
+        place=$(find_on "$friend/page.xml" "$1" "$(px 120)" "$(px 800)")
+        [ -n "$place" ] && break
+        sleep 1
+    done
+    if [ -z "$place" ]; then
+        echo "::error::There is no $1 to press"
+        failed=1
+    else
+        adb shell input tap $place
+    fi
+}
+keyboard() {
+    sleep 3
+    if [[ $(adb shell dumpsys input_method) != *"mInputShown=$1"* ]]; then
+        echo "::error::The keyboard is not as it should be for $2"
+        failed=1
+    fi
+    shoot "$2" 1
 }
 
 beside() {
@@ -103,11 +150,29 @@ tap 286 850
 shoot library 5
 tap 80 380
 shoot entries 8
-tap 275 671
+tap 312 732
 shoot script 8
+tap 347 529
+sleep 3
+tap 190 736
+keyboard true keyboard-dialog
+adb shell input keyevent BACK
+keyboard false keyboard-dialog-closed
 launch
 tap 382 84
 shoot settings 4
+tap 200 142
+keyboard true keyboard
+adb shell input keyevent BACK
+keyboard false keyboard-closed
+tap 200 142
+keyboard true keyboard-again
+tap 379 831
+keyboard false keyboard-done
+tap 200 142
+sleep 3
+adb shell input keyevent ENTER
+keyboard false keyboard-entered
 tap 157 288
 shoot sync 3
 tap 120 713
@@ -119,11 +184,20 @@ adb shell am start -n "$app/dev.gpui.mobile.GpuiActivity"
 shoot signed-in 2
 
 launch
-link=$(python3 tests/site/setup.py "$KOMADO_TEST_REPO" mangayomi.7.en mangayomi.8.en)
+link=$(python3 tests/site/setup.py "$KOMADO_TEST_REPO" mangayomi.7.en)
 adb shell am start -W -a android.intent.action.VIEW -d "$link"
 shoot setup-asked 10
 tap 280 843
 shoot setup-added 15
+launch
+tap 341 84
+shoot extensions 5
+for _ in 1 2; do
+    adb shell input swipe "$(px 200)" "$(px 700)" "$(px 200)" "$(px 300)" 1500
+done
+shoot extensions-scrolled 3
+press "Install Fixture Videos"
+shoot extensions-installed 15
 
 adb shell pm grant "$app" android.permission.RECORD_AUDIO
 adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
@@ -192,6 +266,30 @@ adb shell settings put system font_scale 1.15
 shoot changed 5
 adb shell input swipe "$(px 200)" "$(px 600)" "$(px 200)" "$(px 300)" 600
 shoot scrolled 4
+
+python3 tests/renew.py serve 8798 "$apk" &
+serves=$!
+adb reverse tcp:8798 tcp:8798
+adb shell setprop debug.komado.releases http://127.0.0.1:8798/latest
+adb shell settings put global package_verifier_enable 0
+adb shell appops set "$app" REQUEST_INSTALL_PACKAGES allow
+installed() { adb shell dumpsys package "$app" | grep -m1 lastUpdateTime; }
+before=$(installed)
+adb shell am force-stop "$app"
+adb shell am start -W -n "$app/dev.gpui.mobile.GpuiActivity"
+shoot renew-offered 10
+tap 288 702
+sleep 40
+adb exec-out screencap -p >"$out/renew-asked.png"
+press Update
+sleep 30
+if [ "$(installed)" = "$before" ]; then
+    echo "::error::The new version was not installed"
+    failed=1
+fi
+kill $serves
+launch
+shoot renewed 1
 adb logcat -d >"$out/logcat.txt"
 grep -E " (komado|AndroidRuntime|DEBUG|RustStdoutStderr) *:| [EF] " "$out/logcat.txt" | grep -iE "komado|FATAL|panic|scancore" | tail -60 || true
 if grep -q "System.err.*at com.mediumdev.scancore" "$out/logcat.txt"; then

@@ -4,6 +4,7 @@
     <color name="accent">#E8604A</color>
     <color name="text">#F5F1F0</color>
     <color name="icon_back">#150D0B</color>
+    <color name="dim">#B80E0A09</color>
     <color name="raised">#33FFFFFF</color>
     <color name="muted">#B2AAA9</color>
 </resources>

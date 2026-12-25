@@ -1,5 +1,4 @@
 use crate::anilist::{self, Discover, LISTINGS, Listing, listings};
-use crate::anilist_sync;
 use crate::app::{Route, Tab, go};
 use crate::art::{ArtKey, Fit, fetch, preload};
 use crate::core::Core;
@@ -10,6 +9,7 @@ use crate::pixel;
 use crate::store::now;
 use crate::theme::{DISPLAY, palette, palette_of};
 use crate::ui::*;
+use crate::undo;
 use crate::waves;
 use futures::stream::{self, StreamExt};
 use gpui::{prelude::*, *};
@@ -271,7 +271,7 @@ impl Home {
                             .on_click(|_, window, cx| surprise::open(window, cx)),
                     )
                     .child(
-                        icon_button("party", "users", "Watch together", cx)
+                        icon_button("party", "users", "Together", cx)
                             .w(px(42.))
                             .on_click(|_, window, cx| together::open(None, window, cx)),
                     )
@@ -338,10 +338,7 @@ impl Home {
             save_button(saved, cx).on_click(cx.listener(move |_, _, _, cx| {
                 let core = Core::get(cx);
                 let known = core.store.work(&work.key).ok().flatten();
-                if let Err(error) = core.store.set_in_library(known.as_ref().unwrap_or(&work), !saved) {
-                    log::error!("saving {}: {error}", work.title);
-                }
-                anilist_sync::shortly();
+                undo::keep(&[known.unwrap_or_else(|| work.clone())], !saved, cx);
                 cx.notify();
             }))
         };

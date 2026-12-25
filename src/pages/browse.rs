@@ -11,6 +11,7 @@ use crate::pages::{
     source::{Filters, check_button, filters_menu, source_settings},
 };
 use crate::pixel::{STEP, framed};
+use crate::search::in_library;
 use crate::theme::palette;
 use crate::ui::*;
 use anyhow::Result;
@@ -73,6 +74,9 @@ pub struct Browse {
     error: Option<String>,
     list: ListState,
     columns: usize,
+    yours: Vec<Work>,
+    yours_at: ScrollHandle,
+    looking: Task<()>,
     search: Task<()>,
     _typed: Subscription,
 }
@@ -81,7 +85,10 @@ impl Browse {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = cx.new(|cx| TextField::new("Search", cx));
         let typed = cx.subscribe_in(&field, window, |browse, _, event, _, cx| match event {
-            FieldEvent::Changed => browse.start(Duration::from_millis(350), cx),
+            FieldEvent::Changed => {
+                browse.look_at_yours(cx);
+                browse.start(Duration::from_millis(350), cx);
+            }
             FieldEvent::Submitted => browse.start(Duration::ZERO, cx),
         });
         Self {
@@ -101,6 +108,9 @@ impl Browse {
             error: None,
             list: ListState::new(1, ListAlignment::Top, px(700.)),
             columns: 1,
+            yours: Vec::new(),
+            yours_at: ScrollHandle::new(),
+            looking: Task::ready(()),
             search: Task::ready(()),
             _typed: typed,
         }
@@ -133,6 +143,7 @@ impl Browse {
 
     fn show_kind(&mut self, kind: Option<Kind>, cx: &mut Context<Self>) {
         self.kind = kind;
+        self.look_at_yours(cx);
         self.listing = first_listing(kind);
         self.sources = sources(&Core::get(cx), kind);
         self.show_source(None, cx);
@@ -264,6 +275,25 @@ impl Browse {
         [Some(popular), latest, Some(filters), Some(settings), site].into_iter().flatten().collect()
     }
 
+    fn look_at_yours(&mut self, cx: &mut Context<Self>) {
+        let (core, kind) = (Core::get(cx), self.kind);
+        let asked = self.field.read(cx).text().trim().to_owned();
+        self.looking = cx.spawn(async move |this, cx| {
+            let fits = move |work: &Work| kind.is_none_or(|kind| work.kind == kind);
+            let found = blocking::unblock(move || match asked.is_empty() {
+                true => Vec::new(),
+                false => in_library(&core, &asked, fits),
+            });
+            let found = found.await;
+            this.update(cx, |browse, cx| {
+                browse.yours = found;
+                browse.yours_at.set_offset(Point::default());
+                cx.notify();
+            })
+            .ok();
+        });
+    }
+
     fn start(&mut self, wait: Duration, cx: &mut Context<Self>) {
         self.loading = true;
         self.error = None;
@@ -383,8 +413,18 @@ impl Browse {
         if ix == 0 {
             return self.header(window, cx).w_full().pl(left).into_any_element();
         }
+        if ix == 1 {
+            if self.yours.is_empty() {
+                return div().into_any_element();
+            }
+            let width = card_width(window, cx);
+            let cards = self.yours.iter().enumerate();
+            let cards = cards.map(|(at, work)| work_card(("yours", at), work, None, width, window, cx)).collect();
+            let shelf = shelf("yours", "In your library", None, &self.yours_at, cards, window, cx);
+            return shelf.pt_0().pb(px(16.)).into_any_element();
+        }
         if self.everywhere {
-            let Some((name, works, handle)) = self.hits.get(ix - 1).cloned() else {
+            let Some((name, works, handle)) = self.hits.get(ix - 2).cloned() else {
                 return self.end_of_all(window, cx).pl(left).pr(right).into_any_element();
             };
             let width = card_width(window, cx);
@@ -394,7 +434,7 @@ impl Browse {
             return shelf(id, name, None, &handle, cards, window, cx).pt_0().pb(px(16.)).into_any_element();
         }
         let (count, width, gap) = columns(window, cx);
-        let start = (ix - 1) * count;
+        let start = (ix - 2) * count;
         if start >= self.found.len() {
             return self.footer(window, cx).pl(left).pr(right).into_any_element();
         }
@@ -648,7 +688,7 @@ async fn find(
 impl Render for Browse {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (count, ..) = columns(window, cx);
-        let rows = 2 + if self.everywhere { self.hits.len() } else { self.found.len().div_ceil(count) };
+        let rows = 3 + if self.everywhere { self.hits.len() } else { self.found.len().div_ceil(count) };
         if self.columns != count || rows < self.list.item_count() {
             self.columns = count;
             self.list.reset(rows);

@@ -1,19 +1,23 @@
 use crate::anilist::{self, GENRES, roll};
-use crate::anilist_sync;
-use crate::app::{Route, go, refresh};
+use crate::app::{Route, go};
 use crate::art::{ArtKey, Fit, preload};
 use crate::core::Core;
 use crate::mascot::Pose;
 use crate::model::{Kind, Work};
-use crate::overlay::{self, say};
+use crate::overlay;
 use crate::pixel;
 use crate::theme::{DISPLAY, palette, palette_of};
 use crate::ui::*;
+use crate::undo;
 use gpui::{prelude::*, *};
 use std::collections::HashMap;
 use std::time::Duration;
 
 type Genre = Option<&'static str>;
+
+fn saved(work: &Work, cx: &App) -> bool {
+    Core::get(cx).store.in_library(&work.key).unwrap_or_default()
+}
 
 pub fn open(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| {
@@ -23,7 +27,6 @@ pub fn open(window: &mut Window, cx: &mut App) {
             pools: HashMap::new(),
             work: None,
             rolls: 0,
-            saved: false,
             error: None,
             asking: Task::ready(()),
         };
@@ -39,7 +42,6 @@ struct Surprise {
     pools: HashMap<(Kind, Genre), Vec<Work>>,
     work: Option<Work>,
     rolls: usize,
-    saved: bool,
     error: Option<String>,
     asking: Task<()>,
 }
@@ -79,7 +81,6 @@ impl Surprise {
                 preload(&key, cx);
             }
         }
-        self.saved = Core::get(cx).store.in_library(&work.key).unwrap_or_default();
         self.work = Some(work);
         self.rolls += 1;
         cx.notify();
@@ -88,12 +89,7 @@ impl Surprise {
 
     fn toggle_saved(&mut self, cx: &mut Context<Self>) {
         let Some(work) = &self.work else { return };
-        if let Err(error) = Core::get(cx).store.set_in_library(work, !self.saved) {
-            return say(format!("That was not saved. {error}"), cx);
-        }
-        self.saved = !self.saved;
-        anilist_sync::shortly();
-        refresh(cx);
+        undo::keep(std::slice::from_ref(work), !saved(work, cx), cx);
         cx.notify();
     }
 
@@ -225,7 +221,7 @@ impl Render for Surprise {
             .on_click(cx.listener(|surprise, _, window, cx| surprise.another(window, cx)));
         let acts = work.map(|work| {
             let (label, name) =
-                if self.saved { ("In library", "bookmark-check") } else { ("Add to library", "bookmark") };
+                if saved(&work, cx) { ("In library", "bookmark-check") } else { ("Add to library", "bookmark") };
             let save = filled_icon_button("save", name, label, colors.raised, cx)
                 .on_click(cx.listener(|surprise, _, _, cx| surprise.toggle_saved(cx)));
             let open = button("open", "Open", None, Tone::Quiet, cx).on_click(move |_, window, cx| {

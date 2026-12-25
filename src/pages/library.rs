@@ -6,16 +6,12 @@ use crate::input::{FieldEvent, TextField};
 use crate::mascot::Pose;
 use crate::model::{Entry, Kind, Work, story_order};
 use crate::overlay::{Ask, Item, dialog, form, menu, say};
-use crate::pages::{
-    browse::field,
-    entry::edit,
-    health::{Health, fold},
-    home::work_card,
-};
+use crate::pages::{browse::field, entry::edit, health::Health, home::work_card};
+use crate::search::{Titled, titled, titles};
 use crate::store::Saved;
 use crate::theme::palette;
-use crate::trackers;
 use crate::ui::*;
+use crate::undo;
 use crate::updates;
 use gpui::{prelude::*, *};
 use std::{cmp::Reverse, collections::HashSet};
@@ -37,6 +33,7 @@ const APART: &str = "lists.apart";
 
 pub struct Library {
     saved: Vec<Saved>,
+    titled: Vec<Titled>,
     categories: Vec<(i64, String)>,
     kind: Option<Kind>,
     category: Option<i64>,
@@ -56,10 +53,14 @@ impl Library {
         let typed = cx.subscribe(&field, |library: &mut Self, _, event, cx| {
             if matches!(event, FieldEvent::Changed) {
                 library.arrange(cx);
+                if library.list.logical_scroll_top().item_ix > 0 {
+                    library.list.scroll_to(ListOffset { item_ix: 1, offset_in_item: px(0.) });
+                }
             }
         });
         let mut library = Self {
             saved: Vec::new(),
+            titled: Vec::new(),
             categories: Vec::new(),
             kind: None,
             category: None,
@@ -79,12 +80,18 @@ impl Library {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let core = Core::get(cx);
         self.read = Some(cx.spawn(async move |this, cx| {
-            let read = blocking::unblock(move || (core.store.library(), core.store.categories()));
-            let (saved, categories) = read.await;
+            let read = blocking::unblock(move || {
+                let saved = core.store.library().unwrap_or_default();
+                let categories = core.store.categories().unwrap_or_default();
+                let titled = titled(&saved, &categories, |key| core.store.own(key).note);
+                (saved, categories, titled)
+            });
+            let (saved, categories, titled) = read.await;
             this.update(cx, |library, cx| {
                 library.known = true;
-                library.saved = saved.unwrap_or_default();
-                library.categories = categories.unwrap_or_default();
+                library.saved = saved;
+                library.categories = categories;
+                library.titled = titled;
                 if library.category.is_some_and(|id| library.categories.iter().all(|(known, _)| *known != id)) {
                     library.category = None;
                 }
@@ -97,22 +104,19 @@ impl Library {
     fn arrange(&mut self, cx: &mut Context<Self>) {
         let core = Core::get(cx);
         let on = FILTERS.map(|(key, _)| core.flag(key));
-        let wanted = fold(self.field.read(cx).text());
+        let asked = self.field.read(cx).text().to_owned();
+        let searching = !asked.trim().is_empty();
         let apart = core.store.lists_with(APART);
         let fits = |saved: &Saved| {
             self.kind.is_none_or(|kind| saved.work.kind == kind)
                 && match self.category {
                     Some(id) => saved.categories.contains(&id),
-                    None => !wanted.is_empty() || !saved.categories.iter().any(|id| apart.contains(id)),
+                    None => searching || !saved.categories.iter().any(|id| apart.contains(id)),
                 }
                 && (!on[0] || saved.left() > 0)
                 && (!on[1] || saved.opened > 0)
                 && (!on[2] || saved.total > 0 && saved.left() == 0)
                 && (!on[3] || saved.kept > 0)
-                && (wanted.is_empty()
-                    || std::iter::once(&saved.work.title)
-                        .chain(&saved.work.aliases)
-                        .any(|name| fold(name).contains(&wanted)))
         };
         let mut shown: Vec<usize> = (0..self.saved.len()).filter(|ix| fits(&self.saved[*ix])).collect();
         let saved = |ix: &usize| &self.saved[*ix];
@@ -122,6 +126,10 @@ impl Library {
             "found" => shown.sort_by_key(|ix| Reverse(saved(ix).found)),
             "added" => {}
             _ => shown.sort_by_key(|ix| Reverse(saved(ix).opened)),
+        }
+        if let Some(found) = titles(&self.titled, &shown, &asked) {
+            shown.retain(|ix| found.contains_key(ix));
+            shown.sort_by_key(|ix| Reverse(found[ix]));
         }
         self.shown = shown;
         cx.notify();
@@ -198,10 +206,7 @@ impl Library {
                         .map(|(label, name, done)| {
                             let works = works.clone();
                             Item::new(label, name, move |_, cx| {
-                                for work in &works {
-                                    mark_all(work, done, cx);
-                                }
-                                refresh(cx);
+                                mark_all(&works, done, cx);
                             })
                         })
                         .into()
@@ -215,25 +220,11 @@ impl Library {
         let download = on("download", "download", "Download", cx).on_click(cx.listener(
             |library, event: &ClickEvent, window, cx| download_menu(library.picked(), event.position(), window, cx),
         ));
-        let remove = on("remove", "trash-2", "Remove from library", cx).on_click(cx.listener(
-            |library, event: &ClickEvent, window, cx| {
-                let works = library.picked();
-                let library = cx.weak_entity();
-                menu(some(works.len()), event.position(), window, cx, move |_| {
-                    let (works, library) = (works.clone(), library.clone());
-                    vec![Item::new("Remove from library", "trash-2", move |_, cx| {
-                        for work in &works {
-                            if let Err(error) = Core::get(cx).store.set_in_library(work, false) {
-                                say(error.to_string(), cx);
-                            }
-                        }
-                        anilist_sync::shortly();
-                        library.update(cx, |library, _| library.chosen = None).ok();
-                        refresh(cx);
-                    })]
-                });
-            },
-        ));
+        let remove = on("remove", "trash-2", "Remove from library", cx).on_click(cx.listener(|library, _, _, cx| {
+            undo::keep(&library.picked(), false, cx);
+            library.chosen = None;
+            cx.notify();
+        }));
         let done = icon_button("done", "x", "Stop choosing", cx).on_click(cx.listener(|library, _, _, cx| {
             library.chosen = None;
             cx.notify();
@@ -396,7 +387,7 @@ fn arrange_menu(at: Point<Pixels>, window: &Window, cx: &mut App) {
 
 fn category_menu(id: i64, name: String, at: Point<Pixels>, window: &Window, cx: &mut App) {
     menu(name.clone(), at, window, cx, move |cx| {
-        let name = name.clone();
+        let (name, gone) = (name.clone(), name.clone());
         let store = &Core::get(cx).store;
         let named = |setting: &'static str, label: &'static str, inside: bool| {
             let there = store.lists_with(setting).contains(&id);
@@ -424,8 +415,9 @@ fn category_menu(id: i64, name: String, at: Point<Pixels>, window: &Window, cx: 
                 });
             }),
             Item::new("Delete, and keep its titles", "trash-2", move |_, cx| {
-                Core::get(cx).store.remove_category(id).ok();
-                refresh(cx);
+                let works = Core::get(cx).store.works_in(id).unwrap_or_default();
+                let text = format!("The list “{gone}” is gone. Its titles are still here.");
+                undo::change(text, &works, |core| core.store.remove_category(id), |_| anilist_sync::shortly(), cx);
             }),
         ]
     });
@@ -468,17 +460,10 @@ fn picked(width: Pixels, cx: &App) -> Div {
         )))
 }
 
-fn mark_all(work: &Work, done: bool, cx: &mut App) {
+fn mark_all(works: &[Work], done: bool, cx: &mut App) {
     let core = Core::get(cx);
-    let entries = core.store.entries(&work.key).unwrap_or_default();
-    let all: Vec<&Entry> = entries.iter().collect();
-    if let Err(error) = core.store.set_done(work, &all, done) {
-        say(error.to_string(), cx);
-    } else if done {
-        trackers::reached(&core, work, all);
-    } else {
-        anilist_sync::went_back(&core, work);
-    }
+    let entries = |work: &Work| core.store.entries(&work.key).unwrap_or_default();
+    undo::finish(works.iter().map(|work| (work.clone(), entries(work))).collect(), done, cx);
 }
 
 fn lists_menu(works: Vec<Work>, at: Point<Pixels>, window: &Window, cx: &mut App) {
@@ -548,9 +533,7 @@ pub fn work_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
             if saved { ("Remove from library", "bookmark-check") } else { ("Add to library", "bookmark") };
         let own = work.clone();
         items.push(Item::new(label, name, move |_, cx| {
-            Core::get(cx).store.set_in_library(&own, !saved).ok();
-            anilist_sync::shortly();
-            refresh(cx);
+            undo::keep(std::slice::from_ref(&own), !saved, cx);
         }));
         let own = work.clone();
         items.push(Item::new("Edit", "pencil", move |window, cx| edit(own.clone(), window, cx)));
@@ -560,8 +543,7 @@ pub fn work_menu(work: Work, at: Point<Pixels>, window: &Window, cx: &mut App) {
             {
                 let own = work.clone();
                 items.push(Item::new(label, name, move |_, cx| {
-                    mark_all(&own, done, cx);
-                    refresh(cx);
+                    mark_all(std::slice::from_ref(&own), done, cx);
                 }));
             }
         }
@@ -577,7 +559,7 @@ impl Render for Library {
             self.columns = count;
             self.list.reset(rows);
         } else if rows != self.list.item_count() {
-            self.list.splice(1..self.list.item_count(), rows - 1);
+            replace_rows(&self.list, 1..self.list.item_count(), rows - 1);
         }
         let bar = self.bar(window, cx);
         div().relative().size_full().child(list(self.list.clone(), cx.processor(Self::row)).size_full()).children(bar)
