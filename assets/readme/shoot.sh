@@ -94,7 +94,9 @@ sleep 20
 DISPLAY=:82 KOMADO_SIZE=390x844 KOMADO_PARTY="join:$code" XDG_DATA_HOME=$friend/data XDG_CACHE_HOME=$friend/cache \
     KOMADO_OPEN=home "$app" >"$out/p-together.log" 2>&1 &
 sleep 60
-DISPLAY=:81 xdotool mousemove 1440 900 click 1
+DISPLAY=:81 xdotool mousemove 1440 900 key Right
+sleep 12
+DISPLAY=:81 xdotool click 1
 sleep 1.5
 DISPLAY=:81 import -window root "$out/together.png"
 DISPLAY=:82 xdotool mousemove 390 900 click 1
