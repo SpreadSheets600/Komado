@@ -65,11 +65,8 @@ launch() {
     sleep 20
 }
 
-press() {
-    adb shell uiautomator dump /sdcard/page.xml >/dev/null
-    adb pull /sdcard/page.xml "$friend/page.xml" >/dev/null
-    local place
-    place=$(python3 - "$friend/page.xml" "$1" "$(px 120)" "$(px "${2:-720}")" <<'PY'
+find_on() {
+    python3 - "$@" <<'PY'
 import re
 import sys
 import xml.etree.ElementTree as tree
@@ -84,7 +81,16 @@ for node in tree.parse(page).iter("node"):
 if found:
     print(*max(found)[1:])
 PY
-    )
+}
+press() {
+    local place try
+    for try in 1 2 3 4 5 6; do
+        adb shell uiautomator dump /sdcard/page.xml >/dev/null
+        adb pull /sdcard/page.xml "$friend/page.xml" >/dev/null
+        place=$(find_on "$friend/page.xml" "$1" "$(px 120)" "$(px 800)")
+        [ -n "$place" ] && break
+        sleep 1
+    done
     if [ -z "$place" ]; then
         echo "::error::There is no $1 to press"
         failed=1
@@ -148,7 +154,7 @@ tap 312 732
 shoot script 8
 tap 347 529
 sleep 3
-press EditText
+tap 190 736
 keyboard true keyboard-dialog
 adb shell input keyevent BACK
 keyboard false keyboard-dialog-closed
@@ -161,6 +167,10 @@ adb shell input keyevent BACK
 keyboard false keyboard-closed
 tap 200 142
 keyboard true keyboard-again
+tap 379 831
+keyboard false keyboard-done
+tap 200 142
+sleep 3
 adb shell input keyevent ENTER
 keyboard false keyboard-entered
 tap 157 288
@@ -182,7 +192,9 @@ shoot setup-added 15
 launch
 tap 341 84
 shoot extensions 5
-adb shell input swipe "$(px 200)" "$(px 700)" "$(px 200)" "$(px 300)" 1500
+for _ in 1 2; do
+    adb shell input swipe "$(px 200)" "$(px 700)" "$(px 200)" "$(px 300)" 1500
+done
 shoot extensions-scrolled 3
 press "Install Fixture Videos"
 shoot extensions-installed 15
@@ -266,10 +278,10 @@ before=$(installed)
 adb shell am force-stop "$app"
 adb shell am start -W -n "$app/dev.gpui.mobile.GpuiActivity"
 shoot renew-offered 10
-press Update 900
+tap 288 702
 sleep 40
 adb exec-out screencap -p >"$out/renew-asked.png"
-press Update 900
+press Update
 sleep 30
 if [ "$(installed)" = "$before" ]; then
     echo "::error::The new version was not installed"
