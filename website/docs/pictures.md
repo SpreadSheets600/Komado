@@ -16,6 +16,22 @@ A tree is only made for pages that said they have changed. That is why "not draw
 
 ## The life of a cover
 
+```sketch
+size 760 330
+says A cover is looked for in memory first, then on the disk, and only then downloaded. A download is kept on the disk. From the disk it is shrunk to the size it will have, kept in memory and shown.
+choice memory 10 20 180 110 In memory?
+choice disk 270 20 180 110 On the disk?
+box load 550 35 190 80 Download | and keep it
+box shrink 265 220 190 80 Decode, shrink | to the size it has
+box* shown 15 220 170 80 Shown | from behind squares
+memory > disk : no
+disk > load : no
+memory > shown : yes
+disk > shrink : yes
+load > shrink
+shrink > shown
+```
+
 1. A cover comes near the edge of the screen. Its place shows a plain colour.
 2. Is it in memory? Then it is shown.
 3. Is it on the disk? Then it is read from there.

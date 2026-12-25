@@ -89,9 +89,13 @@ export class Waves {
     this.tick()
   }
 
+  get awake() {
+    return !document.hidden && !this.still.matches && performance.now() - this.touched <= REST
+  }
+
   private tick() {
     const now = performance.now()
-    const asleep = document.hidden || this.still.matches || now - this.touched > REST
+    const asleep = !this.awake
     this.dents = this.dents.filter((dent) => now - dent.at < DENT * 1000)
     const wait = this.dents.length ? 45 : 200
     if (now - this.drawn >= wait - 5) {

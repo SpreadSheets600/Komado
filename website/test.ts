@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test'
 import { Follower } from './src/pace'
 import { contrast, palette } from './src/palette'
 import { find } from './src/search'
+import { sketch } from './src/sketch'
 
 test('everything can be read, whatever colour a cover gives', () => {
   for (let hue = 0; hue < 24; hue++) {
@@ -40,4 +41,15 @@ test('titles are found as people remember them', () => {
   expect(found('apotecary')).toEqual([3])
   expect(found('adventure')).toEqual([0, 1])
   expect(found('bleach')).toEqual([])
+})
+
+test('a sketch is drawn from its lines, the same each time', () => {
+  const lines = ['size 300 100', 'says A <b> asks B', 'box* a 0 20 80 60 A <b> | small', 'drum b 200 20 80 60 B', 'a > b : asks']
+  const drawing = sketch(lines)
+  expect(drawing).toBe(sketch(lines))
+  expect(drawing).toContain('aria-label="A &#60;b&#62; asks B"')
+  expect(drawing).not.toContain('<b>')
+  expect(drawing).not.toContain('NaN')
+  expect(() => sketch([...lines, 'a > c'])).toThrow('a > c')
+  expect(() => sketch([...lines, 'circle c 1 2 3 4 C'])).toThrow('circle')
 })

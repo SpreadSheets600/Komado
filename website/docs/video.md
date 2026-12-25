@@ -2,6 +2,24 @@ Between "play episode 4" and a moving picture lie three questions. Who has it? W
 
 ## From an episode to an address
 
+```sketch
+size 760 330
+says An episode has several servers. Komado asks the best one first, and the next one if it has nothing. From its videos it picks the quality you want, and gives the address to mpv, which hands finished pictures to the window.
+box episode 10 125 116 80 Episode 4
+box first 216 10 150 64 Server 1 | your language
+box second 216 133 150 64 Server 2
+box third 216 256 150 64 Server 3
+box* pick 434 10 146 64 1080p | what you want
+box mpv 434 190 146 80 mpv | decodes
+box window 642 190 110 80 Window | draws
+episode > first : first
+first > second : nothing?
+second > third : nothing?
+first > pick
+pick > mpv : its address
+mpv > window
+```
+
 A source rarely gives you a video. It gives a list of **servers**, and each server has the video in several sizes. Komado sorts the servers by the language and the kind you like and asks the first one. If that has nothing, it asks the next. From the videos it gets, it picks the quality you want.
 
 Only addresses with `http` or `https` are accepted from a source. An extension cannot make the player open a file on your disk.

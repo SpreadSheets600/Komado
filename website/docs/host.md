@@ -2,6 +2,18 @@ Thousands of extensions exist for Mihon, Aniyomi, Mangayomi and LNReader. They w
 
 ## Next door, and not in the house
 
+```sketch
+size 760 270
+says Komado starts the extension host when an extension is needed and sends it questions. The host asks the site and answers. After 90 seconds without a question it ends, and its memory is free. If it crashes, Komado starts it again.
+box komado 10 80 160 90 Komado | goes on drawing
+box* host 330 80 176 90 Extension host | Kotlin on Java
+oval site 606 80 144 90 A website
+komado > host -46 : question 7
+host > komado -46 : answer 7
+host <> site
+text 418 210 ends after 90 seconds|without a question
+```
+
 The host is its own process. This has three good effects:
 
 - If an extension crashes or runs forever, Komado does not. It starts the host again and asks once more.

@@ -2,6 +2,7 @@ import { cp, mkdir, rm } from 'node:fs/promises'
 import { GROUPS, type Page } from './pages'
 import { ACCENTS, css as color, rgb, variables } from './src/palette'
 import { leaning } from './src/pixel'
+import { sketch } from './src/sketch'
 
 const SITE = process.env.SITE ?? 'https://komado.spreadsheets600.workers.dev'
 const REPO = 'https://github.com/SpreadSheets600/Komado'
@@ -77,6 +78,7 @@ function layout(options: { at: string; title: string; about: string; body: strin
 <body class="${kind}">
 <canvas id="waves" aria-hidden="true"></canvas>
 <a class="skip" href="#main">Skip to the page</a>
+<button class="square fold" type="button" data-fold aria-label="Hide the sidebar" title="Hide the sidebar (Ctrl+B)">{{panel-left}}</button>
 <div class="side" id="side">
 <div class="brand"><a href="/">{{komado}}<span>Komado</span></a><button class="square close" type="button" data-menu aria-label="Close the menu">{{x}}</button></div>
 <button class="field" type="button" data-search>{{search}}<span>Search</span><kbd>/</kbd></button>
@@ -106,9 +108,10 @@ ${link('/#get', 'download', 'Get', at)}
 `
 }
 
+const rows = (code: string) => plain(code.replace(/\n/g, ' ¶ ')).split('¶').map((row) => row.trim()).filter(Boolean)
+
 function talk(code: string): string {
-  const rows = plain(code.replace(/\n/g, ' ¶ ')).split('¶').map((row) => row.trim()).filter(Boolean)
-  return `<ol class="talk">${rows
+  return `<ol class="talk">${rows(code)
     .map((row) => {
       const [, from, to, said] = row.match(/^(.+?) > (.+?): (.+)$/) ?? []
       if (!said) throw new Error(`This is not a line of a talk: ${row}`)
@@ -123,6 +126,7 @@ const index: Entry[] = []
 async function doc(page: Page, at: number): Promise<string> {
   let html = Bun.markdown.html(await text(`docs/${page.slug}.md`), { headings: { ids: true } })
   html = html.replace(/<pre><code class="language-talk">([\s\S]*?)<\/code><\/pre>/g, (_, code) => talk(code))
+  html = html.replace(/<pre><code class="language-sketch">([\s\S]*?)<\/code><\/pre>/g, (_, code) => sketch(rows(code)))
   html = html.replace(/<table>[\s\S]*?<\/table>/g, (table) => `<div class="wide" tabindex="0" role="region" aria-label="Table">${table}</div>`)
   html = html.replace(/<pre>/g, '<pre tabindex="0">')
   const parts = html.split(/(?=<h2 id=)/)

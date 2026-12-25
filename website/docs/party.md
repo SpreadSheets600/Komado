@@ -6,6 +6,22 @@ You read `7KQ2-M9XT` to a friend, and they are in. No server was asked who you a
 
 The trick: the code is not the name of a room on somebody's computer. It is the seed of a key. Both devices do the same long calculation with it and come to the same result. One half of the result is the host's **address**. The other half is a **password** for the door.
 
+```sketch
+size 760 330
+says Host and guest both turn the same code into the same 64 bytes with Argon2id. The first half is the address the host can be found under, the second half is the password for the door.
+oval host 6 14 116 72 Host
+oval guest 6 240 116 72 Guest
+box* code 226 122 146 80 7KQ2-M9XT | read out loud
+box argon 422 122 140 80 Argon2id | slow on purpose
+box address 618 40 134 80 32 bytes | the address
+box token 618 210 134 80 32 bytes | the password
+host > code : makes it
+guest > code : types it
+code > argon
+argon > address
+argon > token
+```
+
 ```talk
 Host > Itself: a random code, `7KQ2-M9XT`
 Host > Itself: Argon2id makes 64 bytes of it
@@ -33,6 +49,23 @@ Somebody who guesses codes has to do the long calculation for each guess, and ne
 At home, your device has no address of its own on the internet. Your router has one, and lets nothing in that was not asked for. If both routers wait for the other to begin, nobody ever does.
 
 **iroh** solves this. Both sides knock at the same time, told by a helper when to do so. Each router thinks its own side started, and lets the answer through. That is called hole punching. Where it fails, a **relay** passes packets on. It cannot read them, because they are encrypted between the two devices.
+
+```sketch
+size 760 300
+says The host and the guest each sit behind a router. Both knock at the same time, and the direct way opens. If it does not, a relay passes on packets that it cannot read.
+box host 10 180 120 80 Host
+box left 190 180 110 80 Router
+box right 460 180 110 80 Router
+box guest 630 180 120 80 Guest
+box relay 300 20 160 80 Relay | cannot read it
+host <> left
+left <> right
+right <> guest
+left <> relay -20
+relay <> right -20
+text 380 270 both knock at once
+text 212 104 if that fails
+```
 
 <details><summary>QUIC, in a paragraph</summary>
 

@@ -1,20 +1,30 @@
 <section class="hero">
-<div class="art"><img src="/art/fuji.webp" alt="" width="1600" height="960" fetchpriority="high"><canvas></canvas></div>
 <div class="open">
-<h1>Anime, manga and novels. One window for all of it.</h1>
-<p>Komado is a free player and reader that takes its colour from whatever you open. Pick a cover and watch it happen.</p>
+<h1>One window for anime, manga and novels</h1>
+<div>
+<p>Komado is a free player and reader for your computer, your phone and your television. It takes its colour from whatever you open.</p>
 <div class="acts"><a class="button" href="#get" data-own>{{download}}<span>Get Komado</span></a><a class="button second" href="/docs/">{{book-open}}How it works</a></div>
 </div>
-<div class="covers" role="group" aria-label="Covers">
-<button class="slant" type="button" aria-pressed="false" data-art="spectre" data-says="The Skeleton Spectre, Utagawa Kuniyoshi, about 1844"><img src="/art/spectre-cover.webp" alt="The Skeleton Spectre" width="224" height="400"></button>
-<button class="slant" type="button" aria-pressed="false" data-art="sintel" data-says="Sintel, Blender Foundation, 2010"><img src="/art/sintel-cover.webp" alt="Sintel, a dragon" width="224" height="400"></button>
-<button class="slant" type="button" aria-pressed="false" data-art="wave" data-says="The Great Wave, Katsushika Hokusai, about 1831"><img src="/art/wave-cover.webp" alt="The Great Wave" width="224" height="400"></button>
-<button class="slant" type="button" aria-pressed="true" data-art="fuji" data-says="Fine Wind, Clear Morning, Katsushika Hokusai, about 1830"><img src="/art/fuji-cover.webp" alt="Fine Wind, Clear Morning" width="224" height="400"></button>
-<button class="slant" type="button" aria-pressed="false" data-art="plum" data-says="Plum Garden at Kameido, Utagawa Hiroshige, 1857"><img src="/art/plum-cover.webp" alt="Plum Garden at Kameido" width="224" height="400"></button>
-<button class="slant" type="button" aria-pressed="false" data-art="pepper" data-says="Pepper &amp; Carrot, David Revoy, 2015"><img src="/art/pepper-cover.webp" alt="Pepper &amp; Carrot, a dragon falling" width="224" height="400"></button>
-<button class="slant" type="button" aria-pressed="false" data-art="duchess" data-says="The Nursery Alice, John Tenniel, 1890"><img src="/art/duchess-cover.webp" alt="The Nursery Alice" width="224" height="400"></button>
 </div>
-<p class="says"><span aria-live="polite">Fine Wind, Clear Morning, Katsushika Hokusai, about 1830</span><label class="own">or use a picture of yours<input type="file" accept="image/*"></label></p>
+<div class="window" role="group" aria-label="Three things open in Komado">
+<div class="pane film" data-open>
+<video src="/film/sintel.mp4" poster="/film/sintel.webp" width="1120" height="476" muted loop playsinline preload="none" aria-hidden="true"></video>
+<button class="opens" type="button" aria-pressed="true"><span class="leaning">Anime</span></button>
+<div class="bar"><button type="button" data-pause aria-label="Pause">{{pause}}{{play}}</button><span>Sintel</span><i aria-hidden="true"></i></div>
+</div>
+<div class="pane strip">
+<img src="/film/fight.webp" alt="" width="800" height="2214">
+<button class="opens" type="button" aria-pressed="false"><span class="leaning">Manga</span></button>
+<div class="bar"><button type="button" data-pause aria-label="Pause">{{pause}}{{play}}</button><span>Pepper &amp; Carrot, 31</span><i aria-hidden="true"></i></div>
+</div>
+<div class="pane novel">
+<img src="/film/duchess.webp" alt="" width="900" height="739">
+<p><span>“If everybody minded their own business,” the Duchess said in a hoarse growl, “the world would go round a deal faster than it does.”</span> <span>“Which would <em>not</em> be an advantage,” said Alice, who felt very glad to get an opportunity of showing off a little of her knowledge.</span> <span>“Just think of what work it would make with the day and night!”</span></p>
+<button class="opens" type="button" aria-pressed="false"><span class="leaning">Novels</span></button>
+<div class="bar"><button type="button" data-pause aria-label="Pause">{{pause}}{{play}}</button><span>Alice, chapter 6</span><i aria-hidden="true"></i></div>
+</div>
+</div>
+<div class="floor" aria-hidden="true"><canvas></canvas><div class="cat"></div></div>
 </section>
 
 <section class="comic" id="what">
@@ -169,5 +179,5 @@
 
 <footer>
 <p>Komado is free software under <a href="REPO/blob/main/LICENSE">GPL-3.0-or-later</a>. Its extension host comes from <a href="https://github.com/medium-gh/scancore">SCANCORE</a>. Titles and artwork in the app come from AniList.</p>
-<p>On this page: <a href="https://www.peppercarrot.com">Pepper &amp; Carrot</a> by David Revoy (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), <a href="https://durian.blender.org">Sintel</a> © Blender Foundation (<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>), both cropped. Prints by Hokusai, Hiroshige and Kuniyoshi and drawings by Tenniel are in the public domain, from Wikimedia Commons. Other covers in the screenshots belong to their owners. Icons from <a href="/icons-license.txt">pixelarticons</a>, letters in Jersey 20, Bricolage Grotesque and Literata.</p>
+<p>On this page: <a href="https://www.peppercarrot.com">Pepper &amp; Carrot</a> by David Revoy (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), <a href="https://durian.blender.org">Sintel</a> © Blender Foundation (<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>), both cropped. The drawing of the Duchess is by John Tenniel and in the public domain, from the British Library. Other covers in the screenshots belong to their owners. Icons from <a href="/icons-license.txt">pixelarticons</a>, letters in Jersey 20, Bricolage Grotesque and Literata, and in the drawings of the docs Excalifont.</p>
 </footer>

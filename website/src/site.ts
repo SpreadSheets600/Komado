@@ -23,9 +23,9 @@ function wear(seed: Hsl) {
   waves.recolor()
 }
 
-export function wearSlowly(target: Hsl) {
+export function wearSlowly(target: Hsl, keep = true) {
   cancelAnimationFrame(easing)
-  localStorage.setItem('accent', [target.h, target.s, target.l].map((v) => v.toFixed(3)).join(','))
+  if (keep) localStorage.setItem('accent', [target.h, target.s, target.l].map((v) => v.toFixed(3)).join(','))
   for (const swatch of all<HTMLElement>('[data-accent]')) {
     swatch.setAttribute('aria-pressed', String(swatch.dataset.accent === [target.h, target.s, target.l].join(',')))
   }
@@ -93,6 +93,19 @@ side.addEventListener('click', (event) => {
   if (narrow.matches && (event.target as Element).closest('a')) menu(false)
 })
 narrow.addEventListener('change', () => side.classList.contains('open') && menu(false))
+const folder = one<HTMLButtonElement>('[data-fold]')
+const tellFolded = () => {
+  const what = `${'folded' in root.dataset ? 'Show' : 'Hide'} the sidebar`
+  folder.setAttribute('aria-label', what)
+  folder.title = `${what} (Ctrl+B)`
+}
+function fold() {
+  if (root.toggleAttribute('data-folded')) localStorage.setItem('folded', 'yes')
+  else localStorage.removeItem('folded')
+  tellFolded()
+}
+folder.addEventListener('click', fold)
+tellFolded()
 one<HTMLElement>('nav [aria-current]', side)?.scrollIntoView({ block: 'nearest' })
 
 type Entry = Named & { title: string; page: string; href: string; text: string }
@@ -164,6 +177,11 @@ dialog.addEventListener('keydown', (event) => {
 })
 addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && side.classList.contains('open')) menu(false)
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === 'b' && !narrow.matches) {
+    event.preventDefault()
+    fold()
+    return
+  }
   if (event.ctrlKey || event.metaKey || event.altKey || (event.target as Element).closest('input, textarea, select')) return
   if (event.key !== '/') return
   event.preventDefault()

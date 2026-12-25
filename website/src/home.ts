@@ -1,105 +1,13 @@
-import { accent } from './palette'
+import { frame } from './hero'
 import { Follower } from './pace'
-import { chance } from './pixel'
 import { find } from './search'
-import { still, waves, wearSlowly } from './site'
+import { still, waves } from './site'
 
 const all = <T extends Element>(what: string, within: ParentNode = document) => [...within.querySelectorAll<T>(what)]
 const one = <T extends Element>(what: string, within: ParentNode = document) => within.querySelector<T>(what)!
 const press = (buttons: Element[], on: Element | null) => {
   for (const button of buttons) button.setAttribute('aria-pressed', String(button === on))
 }
-
-const art = one<HTMLElement>('.art')
-const canvas = one<HTMLCanvasElement>('canvas', art)
-const pen = canvas.getContext('2d')!
-const covers = all<HTMLButtonElement>('.slant')
-const says = one<HTMLElement>('.says span')
-let picture: CanvasImageSource & { width: number; height: number } = one<HTMLImageElement>('img', art)
-let showing = 0
-
-const natural = () => (picture instanceof HTMLImageElement ? [picture.naturalWidth, picture.naturalHeight] : [picture.width, picture.height]) as [number, number]
-
-function paint(from: number, until: number, cell: number) {
-  const [wide, high] = natural()
-  if (!wide) return
-  const scale = Math.max(canvas.width / wide, canvas.height / high)
-  const left = (wide - canvas.width / scale) / 2
-  const top = (high - canvas.height / scale) / 2
-  for (let y = 0; y * cell < canvas.height; y++) {
-    for (let x = 0; x * cell < canvas.width; x++) {
-      const own = chance(x, y)
-      if (own < from || own >= until) continue
-      pen.drawImage(picture, left + (x * cell) / scale, top + (y * cell) / scale, cell / scale, cell / scale, x * cell, y * cell, cell, cell)
-    }
-  }
-}
-
-function fit() {
-  canvas.width = art.clientWidth
-  canvas.height = art.clientHeight
-  paint(0, 1, Math.max(canvas.width, canvas.height))
-}
-
-function reveal() {
-  const own = ++showing
-  if (still.matches) return fit()
-  const start = performance.now()
-  let done = 0
-  const step = (now: number) => {
-    if (own !== showing) return
-    const t = Math.min(1, (now - start) / 600)
-    paint(done, t, 48)
-    done = t
-    if (t < 1) requestAnimationFrame(step)
-  }
-  requestAnimationFrame(step)
-}
-
-function colorOf(source: CanvasImageSource) {
-  const small = document.createElement('canvas')
-  small.width = small.height = 48
-  const pen = small.getContext('2d', { willReadFrequently: true })!
-  pen.drawImage(source, 0, 0, 48, 48)
-  return accent(pen.getImageData(0, 0, 48, 48).data)
-}
-
-for (const cover of covers) {
-  cover.addEventListener('click', async () => {
-    press(covers, cover)
-    says.textContent = cover.dataset.says!
-    wearSlowly(colorOf(one<HTMLImageElement>('img', cover)))
-    const next = new Image()
-    next.src = `/art/${cover.dataset.art}${innerWidth < 700 ? '-small' : ''}.webp`
-    const mine = ++showing
-    try {
-      await next.decode()
-    } catch {
-      return
-    }
-    if (mine !== showing) return
-    picture = next
-    reveal()
-  })
-}
-one<HTMLInputElement>('.own input').addEventListener('change', async ({ target }) => {
-  const file = (target as HTMLInputElement).files?.[0]
-  if (!file) return
-  try {
-    picture = await createImageBitmap(file)
-  } catch {
-    says.textContent = 'This file is not a picture that a browser can open'
-    return
-  }
-  press(covers, null)
-  says.textContent = 'Your picture. It stays in this page and is not sent anywhere'
-  wearSlowly(colorOf(picture))
-  reveal()
-})
-addEventListener('resize', fit)
-const first = picture as HTMLImageElement
-if (first.complete) fit()
-else first.addEventListener('load', fit, { once: true })
 
 const agent = navigator.userAgent
 const os = /Android/.test(agent) ? 'android' : /Windows/.test(agent) ? 'windows' : /iPhone|iPad/.test(agent) ? null : /Mac/.test(agent) ? 'macos' : /Linux/.test(agent) ? 'linux' : null
@@ -126,7 +34,6 @@ let before = 0
 let near = false
 
 const stamp = (seconds: number) => `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(2).padStart(5, '0')}`
-const frame = (cat: HTMLElement, at: number) => (cat.style.backgroundPositionX = `${-128 * (Math.floor(at * 8) % 24)}px`)
 
 function showParty() {
   const off = guest.at - host
