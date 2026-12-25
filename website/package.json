@@ -1,0 +1,11 @@
+{
+  "name": "komado-website",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build.ts",
+    "check": "bunx -p typescript@5.9 tsc -p . && bun test ./test.ts && bun build.ts",
+    "dev": "bun build.ts && bunx wrangler@4 dev",
+    "deploy": "bun run check && bunx wrangler@4 deploy"
+  }
+}

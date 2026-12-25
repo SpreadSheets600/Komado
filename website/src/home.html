@@ -1,0 +1,171 @@
+<section class="hero">
+<div class="word">
+<h1>Komado</h1>
+<canvas aria-hidden="true"></canvas>
+<div class="cat" aria-hidden="true"></div>
+<div class="titles" role="group" aria-label="What plays in the name">
+<button type="button" aria-pressed="true"><span class="leaning">Anime</span></button>
+<button type="button" aria-pressed="false"><span class="leaning">Manga</span></button>
+<button type="button" aria-pressed="false"><span class="leaning">Novels</span></button>
+</div>
+<video src="/film/sintel.mp4" poster="/film/sintel.webp" width="1120" height="476" muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
+</div>
+<p class="line">One window for all of it.</p>
+<p>Free, for your computer, your phone and your television. It takes its colour from whatever you open.</p>
+<div class="acts"><a class="button" href="#get" data-own>{{download}}<span>Get Komado</span></a><a class="button second" href="/docs/">{{book-open}}How it works</a><button class="square" type="button" data-pause aria-label="Pause the pictures">{{pause}}{{play}}</button></div>
+</section>
+
+<section class="comic" id="what">
+<div class="paper">
+<h2>What it does, as a manga page</h2>
+<div class="panel" data-veil><img src="/shots/comic1.webp" alt="A video playing with a small picture over the seek bar, and a pixel cat at a keyboard asking: where were we?" width="1400" height="560" loading="lazy"></div>
+<p>It skips openings, marks filler, and shows the picture you would land on before you let go. The next episode is ready before this one ends.</p>
+<div class="panel" data-veil><img src="/shots/comic2.webp" alt="A novel page, and two pages of a manga side by side" width="1400" height="610" loading="lazy"></div>
+<p>Manga by the page, in pairs or as one long strip. Novels on the paper and in the letters you like.</p>
+<div class="panel" data-veil><img src="/shots/comic3.webp" alt="Two people reading the same manga page, and a search in a novel for the word rabbit" width="1400" height="541" loading="lazy"></div>
+<p>Friends turn the same page as you. And a whole novel can be searched, by its words or by what you mean.</p>
+<div class="panel" data-veil><img src="/shots/comic4.webp" alt="A library of covers, and a year of history as a field of squares" width="1400" height="436" loading="lazy"></div>
+<p>The library knows where you were, and stays alike with your AniList, both ways. At the end of the year it adds up.</p>
+<div class="panel" data-veil><img src="/shots/comic5.webp" alt="A title picked at random, and the calendar of the week" width="1400" height="610" loading="lazy"></div>
+<p>Nothing comes to mind? Roll the dice. Waiting for something? The calendar knows when.</p>
+</div>
+</section>
+
+<section class="together" id="together">
+<div class="lead">
+<h2 class="section-title">Press play in two places</h2>
+<p>Give a friend eight characters and you watch the same moment, or turn the same page. Here is the code that keeps two players together, running in this page. The guest's clock is a little fast, on purpose. Push it out of step.</p>
+</div>
+<div class="stage">
+<div class="screens">
+<figure><div class="screen"><div class="cat" data-cat="host" role="img" aria-label="The host's cat, playing"></div></div><figcaption><b>Host</b><span class="time" data-time="host">0:10.00</span></figcaption></figure>
+<figure><div class="screen"><div class="cat" data-cat="guest" role="img" aria-label="The guest's cat, playing"></div></div><figcaption><b>Guest</b><span class="time" data-time="guest">0:10.00</span></figcaption></figure>
+</div>
+<div class="gap">
+<p><strong class="numeral" data-gap>0.00 s</strong><span data-does>In step</span></p>
+<canvas width="120" height="21" role="img" aria-label="How far apart the players were in the last seconds"></canvas>
+</div>
+<div class="acts"><button class="button second" type="button" data-push="-0.6">Hold the guest back 0.6 s</button><button class="button second" type="button" data-push="4">Throw it 4 s ahead</button><button class="button second" type="button" data-run aria-pressed="true">{{pause}}<span>Pause</span></button></div>
+</div>
+<p class="plain">Under a second, the guest plays up to 8% faster or slower until it fits, which nobody hears. Over a second, it jumps. <a href="/docs/party">How parties work</a></p>
+</section>
+
+<section class="reads" id="listen">
+<div class="page">
+<p class="book"><span data-line>Alice was beginning to get very tired of sitting by her sister on the bank, and of having nothing to do.</span> <span data-line>Once or twice she had peeped into the book her sister was reading, but it had no pictures or conversations in it.</span> <span data-line class="speech">“And what is the use of a book,”</span> <span data-line>thought Alice,</span> <span data-line class="speech">“without pictures or conversations?”</span></p>
+<button class="button" type="button" data-read aria-pressed="false">{{play}}<span>Follow the voice</span></button>
+</div>
+<div class="lead">
+<h2 class="section-title">A novel that reads itself to you</h2>
+<p>The voice is a model that runs on your own device, so it works on a train and no text is sent anywhere. The sentence being read is lit, what people say can have a second voice, and a press on any sentence moves the voice there.</p>
+<p class="plain">13 English voices from Kokoro, or 10 that speak 31 languages from Supertonic. <a href="/docs/voice">From letters to sound</a></p>
+</div>
+</section>
+
+<section class="finds" id="find">
+<div class="lead">
+<h2 class="section-title">Spell it wrong</h2>
+<p>This is the search of Komado's library, with ten titles in it. Try <button type="button" class="try">frierne</button>, <button type="button" class="try">apotecary</button>, <button type="button" class="try">monte cristo</button> or <button type="button" class="try">adventure</button>.</p>
+<p class="plain">Komado compares letters and counts slips: one is fine in a short word, two in a long one. In a novel it can also search by meaning. <a href="/docs/search">Both kinds, explained</a></p>
+</div>
+<div class="shelf">
+<label class="field">{{search}}<input type="search" value="frierne" autocomplete="off" spellcheck="false" aria-label="Find a title"></label>
+<p class="count" aria-live="polite"></p>
+<ul class="hits"></ul>
+</div>
+</section>
+
+<section class="under" id="inside">
+<div class="lead">
+<h2 class="section-title">Follow one click through it</h2>
+<p>Komado is about 39,000 lines of Rust that draw their own window, and a second program that runs extensions. Choose something to do and see who does the work.</p>
+</div>
+<div class="segment" role="group" aria-label="Something to do"><button type="button" data-task="watch" aria-pressed="true">Open an episode</button><button type="button" data-task="cover" aria-pressed="false">Show a cover</button><button type="button" data-task="join" aria-pressed="false">Join a party</button></div>
+<div class="map">
+<div class="parts">
+<div class="zone here"><h3>Your device</h3>
+<div class="block whole" data-part="window"><b>Window</b><span>GPUI on the graphics card</span></div>
+<div class="block" data-part="core"><b>Core</b><span>Rust, off the drawing thread</span></div>
+<div class="block" data-part="store"><b>Store</b><span>SQLite, one file</span></div>
+<div class="block" data-part="art"><b>Pictures</b><span>decode, keep, forget</span></div>
+<div class="block" data-part="host"><b>Extension host</b><span>its own process, Kotlin</span></div>
+<div class="block" data-part="mpv"><b>Player</b><span>libmpv, or Media3 on Android</span></div>
+<div class="block" data-part="party"><b>Party</b><span>iroh, over QUIC</span></div>
+</div>
+<div class="zone out"><h3>Elsewhere</h3>
+<div class="block" data-part="source"><b>A source</b><span>the site you chose</span></div>
+<div class="block" data-part="friend"><b>A friend</b><span>their Komado</span></div>
+</div>
+</div>
+<ol class="tour" aria-live="polite"></ol>
+</div>
+<p class="plain"><a href="/docs/architecture">The whole architecture</a>, or <a href="/docs/crates">every crate it uses, explained</a></p>
+</section>
+
+<section class="formula" id="look">
+<div class="lead">
+<h2 class="section-title">The background is a formula</h2>
+<p>There is no picture behind this page. Each square asks how high the wave is where it stands, adds a number from a table of 64, and becomes one of three colours. The app does the same, with the same table. Move these.</p>
+</div>
+<div class="knobs">
+<label>Size of a square<input type="range" min="2" max="14" value="3" data-knob="cell"><output>3 px</output></label>
+<label>Colours<input type="range" min="1" max="3" value="3" data-knob="shades"><output>3</output></label>
+<label class="switch"><input type="checkbox" checked data-knob="grain"><span>Use the table of 64</span></label>
+<button class="button second" type="button" data-knobs>{{rotate-ccw}}As it was</button>
+</div>
+<p class="plain">Turn the table off and hard edges show what it hides. <a href="/docs/look">Waves, corners and colours</a></p>
+</section>
+
+<section class="private" id="private">
+<div class="lead">
+<h2 class="section-title">Who hears what</h2>
+<p>There is no Komado account and no Komado server, so there is nobody to send statistics to, and it sends none. These are the ones it does talk to, and why.</p>
+</div>
+<div class="wide" tabindex="0" role="region" aria-label="Who hears what"><table>
+<thead><tr><th>Who</th><th>What they hear</th><th>When</th></tr></thead>
+<tbody>
+<tr><td><b>AniList</b></td><td>What you search for and which titles you open. Your list, if you connect one</td><td>While you browse</td></tr>
+<tr><td><b>Your sources</b></td><td>What you open from them</td><td>When you open it</td></tr>
+<tr><td><b>AniSkip</b></td><td>The number of the anime and the episode</td><td>To find where the opening is</td></tr>
+<tr><td><b>GitHub</b></td><td>That someone asked for the newest version</td><td>At the start, unless you turn it off</td></tr>
+<tr><td><b>Friends in a party</b></td><td>What you watch or read, your voice, your messages</td><td>Until you leave</td></tr>
+</tbody></table></div>
+<p class="plain">A link never installs anything by itself, and downloads are checked before they are used. Extensions are programs, though, and run with your rights. <a href="/docs/security">What is protected, and what is not</a></p>
+</section>
+
+<section class="pocket" id="everywhere">
+<h2 class="section-title">The same app in your pocket</h2>
+<div class="wide-shot" data-veil><img src="/shots/pocket.webp" alt="Five phones: the library, a title, a manga, a novel, and a year looked back at" width="1600" height="787" loading="lazy"></div>
+<p>It is not a smaller copy: the same Rust draws the phone, the desktop and the television. On a sofa, a remote or a game controller leads through every screen.</p>
+</section>
+
+<section class="starts" id="sources">
+<div class="lead">
+<h2 class="section-title">It starts with three shelves</h2>
+<p>These work from the first minute. For anything else, Komado runs the extensions made for Mihon, Aniyomi, Mangayomi and LNReader. You choose which, and you see what is in a link before it adds anything.</p>
+<p class="plain"><a href="/docs/sources">Adding sources, carefully</a></p>
+</div>
+<dl>
+<div><dt>MangaDex</dt><dd>Manga, in many languages</dd></div>
+<div><dt>Project Gutenberg</dt><dd>Books whose copyright has ended</dd></div>
+<div><dt>Internet Archive</dt><dd>Free cartoons and films</dd></div>
+</dl>
+</section>
+
+<section class="get" id="get">
+<div class="cat" aria-hidden="true" data-idle></div>
+<h2>Get Komado</h2>
+<p>Free, open source under the GPL, and no account to make.</p>
+<div class="files">
+<a class="block" data-os="windows" href="REPO/releases/latest/download/komado-windows-x64.zip"><b>Windows</b><span>Unzip it and open komado.exe. It is not signed, so SmartScreen asks once.</span></a>
+<a class="block" data-os="linux" href="REPO/releases/latest/download/komado-linux-x64.tar.gz"><b>Linux</b><span>Needs Vulkan, and libmpv for video.</span></a>
+<a class="block" data-os="macos" href="REPO/releases/latest/download/komado-macos-arm64.zip"><b>macOS</b><span>Apple silicon. Needs mpv from Homebrew for video.</span></a>
+<a class="block" data-os="android" href="REPO/releases/latest/download/komado-android-arm64.apk"><b>Android</b><span>Version 9 or newer, 64-bit ARM. Televisions too.</span></a>
+</div>
+<p class="plain"><a href="/docs/install">Help with installing</a></p>
+</section>
+
+<footer>
+<p>Komado is free software under <a href="REPO/blob/main/LICENSE">GPL-3.0-or-later</a>. Its extension host comes from <a href="https://github.com/medium-gh/scancore">SCANCORE</a>. Titles and artwork in the app come from AniList.</p>
+<p>On this page: <a href="https://www.peppercarrot.com">Pepper &amp; Carrot</a> by David Revoy (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>), <a href="https://durian.blender.org">Sintel</a> © Blender Foundation (<a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>), both cropped. The drawing of the Duchess is by John Tenniel and in the public domain, from the British Library. Other covers in the screenshots belong to their owners. Icons from <a href="/icons-license.txt">pixelarticons</a>, letters in Jersey 20, Bricolage Grotesque and Literata, and in the drawings of the docs Excalifont.</p>
+</footer>

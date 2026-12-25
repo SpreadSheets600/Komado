@@ -18,6 +18,9 @@ gh workflow run ci.yml --ref <branch> -f pictures=<run id>    # screenshots for 
 
 Only `rustfmt` runs locally (`rustfmt --check src/main.rs src/lib.rs`): it formats, it does not build.
 
+The website is the exception: `cd website && bun run check` takes a second, `bun run dev` shows it, and
+`bun run deploy` puts it online.
+
 CI builds every platform, runs the tests, and opens the real app under a virtual display to take the
 `screenshots` artifact, then does the same on an Android emulator for `android-screenshots`. Look at
 those images after any UI change.
@@ -81,6 +84,7 @@ those images after any UI change.
 | `android/` | The APK: manifest, icons, Media3 player. A module of the Gradle build in `host/` |
 | `vendor/gpui-mobile` | GPUI's Android backend, a pinned submodule |
 | `android/gpui-mobile.patch` | What Komado changes in it, applied by CI: the volume buttons, controllers, and the keyboard on the screen |
+| `website/` | The website and its docs, on Cloudflare. `docs/` is the text, `pages.ts` its order, `src/home.html` the front page, `build.ts` makes `dist` and fails on a dead link |
 
 ## Design
 
@@ -127,6 +131,8 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
   folder `komado` or `Komado.app` in them, and `--version` and `--renewed`.
 - `tests/site/anilist.py <port>` stands in for AniList, and `KOMADO_ANILIST=http://127.0.0.1:<port>` makes Komado
   ask it. Two-way sync is tested against it, never against someone's account.
+- What changes how Komado works also changes its page in `website/docs`. The website's waves, colours, search and party
+  demo are ports of `waves.rs`, `theme.rs`, `search.rs` and `party/pace.rs`, and follow them.
 - No comments and no docstrings, in any language: names and structure say what code does, and commits why. The
   exceptions are notices of copyright, and `host/compat`, which stays as its authors left it.
 - Never name or credit a coding assistant, or any other tool a change was made with. That goes for code, commits,

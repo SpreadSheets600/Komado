@@ -7,6 +7,8 @@
   <a href="https://github.com/SpreadSheets600/Komado/releases/latest/download/komado-android-arm64.apk"><img src="assets/readme/android.png" alt="Download for Android" width="23%"></a>
 </p>
 
+<p align="center"><a href="https://komado.spreadsheets600.workers.dev">Website</a> · <a href="https://komado.spreadsheets600.workers.dev/docs">Docs</a> · <a href="https://komado.spreadsheets600.workers.dev/docs/architecture">How it works</a></p>
+
 ![Home on a computer, and a title on a phone](assets/readme/home.webp)
 
 *Koma* is a panel on a manga page. *Mado* is a window. Komado is both: one app for what you watch and what you
