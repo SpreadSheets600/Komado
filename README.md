@@ -20,22 +20,26 @@ Open something, and buttons, bars and the waves behind them take their colour fr
 
 ## What it does, as a manga page
 
-![Six panels: a video with subtitles, a novel, a manga, the library, a title at random and the calendar](assets/readme/comic.webp)
+![Eight panels: a video with subtitles, a novel, a manga, friends reading the same page, a novel searched, the library, a year looked back at, a title at random and the calendar](assets/readme/comic.webp)
 
-- **Watch** with subtitles in any font and colour you like. Openings are skipped.
+- **Watch** with subtitles in any font and colour. Openings are skipped, filler has its own sign, and the bar shows the
+  picture you would land on.
 - **Read** manga by the page, in pairs or as one long strip, and novels on the paper and in the letters you like.
-- **Listen** to novels. A voice on your own device reads them, with the screen off too, from chapter to chapter. There
-  are two models with 23 voices, and one of them can read what the characters say.
-- **Watch together**: start a party and give friends its code. Everybody sees the same picture at the same moment, hears
-  and writes to each other, and can pause it. The video goes straight from your device to theirs, as it is, and there is no account.
-- **Keep** a library that knows where you were. It stays alike with your **AniList**, in both directions, and
-  tells five other sites too.
-- **Know when** the next episode airs. New ones are looked for, and downloaded if you want.
+- **Listen** to novels. A voice on your own device reads them, with the screen off too. Press a sentence and it goes on
+  from there.
+- **Find it again**: mark a sentence, or search a whole novel, by its words or by what you mean: "they finally meet"
+  leads to scenes like that.
+- **Together**: start a party, give friends its code, and watch the same moment or turn the same page. You hear and
+  write to each other. It goes straight from your device to theirs, and there is no account.
+- **Keep** a library that knows where you were and in which order a series goes. It stays alike with your **AniList**, in
+  both directions, and tells five other sites too.
+- **Lean back**: arrows, a remote or a controller lead through every screen, also on Android TV.
+- **Look back** at your year, day by day, and keep it as a picture.
 - **Roll the dice** when nothing comes to mind: `Ctrl R` picks an anime, a manga or a novel.
 
 ## The same app in your pocket
 
-![Library, title, manga, novel and a title at random on phones](assets/readme/pocket.webp)
+![Library, title, manga, novel and a year looked back at on phones](assets/readme/pocket.webp)
 
 ## Where titles come from
 
@@ -70,7 +74,8 @@ PT Serif, Courier Prime and Literata (OFL). Novels are read by
 [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), which learns how words sound from
 [loqui-g2p](https://github.com/Awakened-Labs/loqui) (MIT), and by
 [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) (OpenRAIL-M), both through
-[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0). Friends find each other through
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0). What a search means is told by
+[potion-base-8M](https://huggingface.co/minishlab/potion-base-8M) (MIT). Friends find each other through
 [iroh](https://www.iroh.computer) and hear each other through Opus. The cat is [ours](assets/mascot/draw.py).
 
 In the pictures: [Pepper & Carrot](https://www.peppercarrot.com) by David Revoy (CC BY 4.0),
