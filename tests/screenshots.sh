@@ -129,7 +129,7 @@ works = db.execute("SELECT key, kind FROM works WHERE saved_at IS NOT NULL ORDER
 for back in range(1, 350):
     for ix in range(random.choice([0, 0, 1, 1, 2, 4, 9])):
         key, kind = random.choice(works[: 1 + back % len(works)])
-        long = 1440 if kind == "ANIME" else 20
+        long = 1440 if kind == "anime" else 20
         at = int(time.time()) - back * 86400
         row = (key, f"seeded-{back}-{ix}", "Seeded", long, long, at)
         db.execute(
