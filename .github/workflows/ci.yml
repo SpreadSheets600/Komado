@@ -23,6 +23,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  KOMADO_TEST_REPO: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}/tests/site/index.json
   LINUX_PACKAGES: >-
     clang libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev
     libzstd-dev libvulkan1
@@ -194,7 +195,6 @@ jobs:
       KOMADO_TEST_EXTENSIONS: ${{ github.workspace }}/extensions
       KOMADO_RUNTIME: ${{ github.workspace }}/komado/runtime
       KOMADO_JAVA_OPTS: -Dscancore.testext.base=http://fixture.test:8799
-      KOMADO_TEST_REPO: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}/tests/site/index.json
       SCANCORE_HOST_TEST_LOOPBACK: 1
     steps:
       - uses: actions/checkout@v7
