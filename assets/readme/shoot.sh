@@ -27,7 +27,7 @@ shoot() {
         sleep 2
     fi
     DISPLAY=:77 import -window root "$out/$name.png"
-    kill "$komado"
+    kill "$komado" || { cat "$out/$name.log"; echo "::error::Komado closed on its own while showing $name"; exit 1; }
     wait "$komado" 2>/dev/null
     kill "$display"
     wait "$display" 2>/dev/null

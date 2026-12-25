@@ -355,7 +355,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: |
           sudo apt-get update
-          sudo apt-get install -y libmpv2 mesa-vulkan-drivers xvfb imagemagick ffmpeg pulseaudio xdotool fonts-noto-cjk fonts-noto-core
+          sudo apt-get install -y $LINUX_PACKAGES libmpv2 mesa-vulkan-drivers xvfb imagemagick ffmpeg pulseaudio xdotool fonts-noto-cjk fonts-noto-core
           pulseaudio --start --exit-idle-time=-1 || true
       - uses: actions/download-artifact@v8
         with:
