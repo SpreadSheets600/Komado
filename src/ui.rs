@@ -7,6 +7,7 @@ use crate::theme::{DISPLAY, Palette, Theme, palette, palette_of, parse_hex};
 use gpui::{prelude::*, *};
 use std::{
     cell::Cell,
+    ops::Range,
     rc::Rc,
     sync::{
         Arc, LazyLock,
@@ -73,6 +74,15 @@ pub fn safe_top(window: &Window) -> Pixels {
 pub fn safe_bottom(window: &Window) -> Pixels {
     let strips = (STRIP + px(8.)) * STRIPS.load(Ordering::Relaxed) as f32;
     window.insets().effective().bottom + strips + if compact(window) { px(100.) } else { px(48.) }
+}
+
+pub fn replace_rows(list: &ListState, old: Range<usize>, count: usize) {
+    let top = list.logical_scroll_top();
+    let stays = old.contains(&top.item_ix) && top.item_ix < old.start + count;
+    list.splice(old, count);
+    if stays {
+        list.scroll_to(top);
+    }
 }
 
 pub fn icon(name: &'static str, size: f32, color: Hsla) -> Svg {

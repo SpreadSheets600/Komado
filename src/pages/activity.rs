@@ -58,6 +58,7 @@ impl Activity {
     pub fn show_year(&mut self, cx: &mut Context<Self>) {
         self.part = Part::Year;
         self.refresh(cx);
+        self.list.scroll_to(ListOffset::default());
     }
 
     fn count(&mut self, cx: &mut Context<Self>) {
@@ -107,7 +108,7 @@ impl Activity {
             }
         }
         rows.push(Row::Bottom);
-        self.list.splice(0..self.list.item_count(), rows.len());
+        replace_rows(&self.list, 0..self.list.item_count(), rows.len());
         self.rows = rows;
         cx.notify();
     }

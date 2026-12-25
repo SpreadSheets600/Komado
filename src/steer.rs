@@ -305,6 +305,11 @@ fn reveal(mark: Bounds<Pixels>, area: Bounds<Pixels>) -> Vec<(Point<Pixels>, Poi
         .collect()
 }
 
+pub fn lift(mark: Bounds<Pixels>, room: Bounds<Pixels>, window: &mut Window, cx: &App) {
+    let up = (room.bottom() - MARGIN - mark.bottom()).min(px(0.));
+    scroll(vec![(room.center(), point(px(0.), up))], cx.reduce_motion(), None, window);
+}
+
 fn scroll(moves: Vec<(Point<Pixels>, Point<Pixels>)>, still: bool, then: Option<Wish>, window: &mut Window) {
     let glide = with(|board| {
         board.glide += 1;

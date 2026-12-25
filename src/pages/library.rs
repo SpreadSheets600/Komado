@@ -53,6 +53,9 @@ impl Library {
         let typed = cx.subscribe(&field, |library: &mut Self, _, event, cx| {
             if matches!(event, FieldEvent::Changed) {
                 library.arrange(cx);
+                if library.list.logical_scroll_top().item_ix > 0 {
+                    library.list.scroll_to(ListOffset { item_ix: 1, offset_in_item: px(0.) });
+                }
             }
         });
         let mut library = Self {
@@ -556,7 +559,7 @@ impl Render for Library {
             self.columns = count;
             self.list.reset(rows);
         } else if rows != self.list.item_count() {
-            self.list.splice(1..self.list.item_count(), rows - 1);
+            replace_rows(&self.list, 1..self.list.item_count(), rows - 1);
         }
         let bar = self.bar(window, cx);
         div().relative().size_full().child(list(self.list.clone(), cx.processor(Self::row)).size_full()).children(bar)

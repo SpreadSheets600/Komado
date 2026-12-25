@@ -64,7 +64,7 @@ impl Downloads {
         }
         rows.push(Row::Bottom);
         if rows.len() != self.rows.len() {
-            self.list.splice(0..self.list.item_count(), rows.len());
+            replace_rows(&self.list, 0..self.list.item_count(), rows.len());
         }
         self.rows = rows;
         cx.notify();

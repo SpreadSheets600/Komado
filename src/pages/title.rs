@@ -579,7 +579,7 @@ impl TitlePage {
             self.order.reverse();
         }
         let shown = self.list.item_count() - 3;
-        self.list.splice(2..2 + shown, self.order.len());
+        replace_rows(&self.list, 2..2 + shown, self.order.len());
     }
 
     fn uploads(&self) -> HashSet<usize> {
