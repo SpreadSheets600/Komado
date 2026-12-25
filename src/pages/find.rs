@@ -383,7 +383,7 @@ impl Render for Find {
             .pb(px(0.))
             .text_color(colors.text)
             .child(heading("Search and marks", cx))
-            .child(field("search", &self.field, cx))
+            .child(div().flex_none().child(field("search", &self.field, cx)))
             .child(
                 div()
                     .id("found")
