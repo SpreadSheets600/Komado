@@ -1,8 +1,10 @@
+mod book;
 mod pace;
 mod share;
 mod talk;
 mod wire;
 
+pub use book::{Book, Contents, Turn, read_text};
 pub use pace::{Act, Follower, Order, Scene, Shown};
 
 use crate::core::Core;
@@ -37,7 +39,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-const ALPN: &[u8] = b"komado/party/2";
+const ALPN: &[u8] = b"komado/party/3";
 const LETTERS: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const LENGTH: usize = 8;
 const LINK: &str = "komado://party/";
@@ -131,6 +133,8 @@ enum Up {
     Ready { place: u64, ready: bool },
     Am { muted: bool, watching: bool },
     Say(Line),
+    At { book: u64, at: f32, leads: bool },
+    Beside { book: u64, forward: bool },
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -143,6 +147,9 @@ enum Down {
     Members(Vec<Member>),
     Told(String),
     Said { from: u8, line: Line },
+    Book(Option<Box<Book>>),
+    Turn(Turn),
+    Places(Vec<(u8, f32)>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -180,6 +187,9 @@ struct State {
     chat: VecDeque<Said>,
     lines: usize,
     noted: f64,
+    book: Option<Box<Book>>,
+    turn: Turn,
+    places: BTreeMap<u8, f32>,
 }
 
 pub struct Party {
@@ -256,7 +266,7 @@ pub fn link(code: &str) -> String {
 }
 
 pub fn invitation(code: &str) -> String {
-    format!("Watch with me in Komado. The code is {code}\n{}", link(code))
+    format!("Join me in Komado. The code is {code}\n{}", link(code))
 }
 
 fn keys(code: &str) -> Result<(SecretKey, [u8; 32])> {
@@ -387,6 +397,9 @@ impl Party {
                 chat: VecDeque::new(),
                 lines: 0,
                 noted: 0.,
+                book: None,
+                turn: Turn::default(),
+                places: BTreeMap::new(),
             }),
             version: AtomicUsize::new(0),
             muted: AtomicBool::new(false),
@@ -602,6 +615,7 @@ impl Party {
         self.library.clear();
         let video = self.library.lend(video)?;
         let mut state = self.state.lock().unwrap();
+        self.drop_book(&mut state);
         state.shows += 1;
         state.between = false;
         let number = state.shows;
@@ -863,6 +877,11 @@ impl Party {
                 {
                     down.send(message).ok();
                 }
+                if state.book.is_some() {
+                    down.send(Down::Book(state.book.clone())).ok();
+                    down.send(Down::Turn(state.turn)).ok();
+                    self.tell_places(&state);
+                }
                 self.tell_guests(&state, |_| Down::Members(state.members.clone()));
             }
             id
@@ -902,6 +921,8 @@ impl Party {
                         self.member_is(id, muted, watching);
                     }
                     Up::Say(line) => self.pass_on(id, line),
+                    Up::At { book, at, leads } => self.turned(id, book, at, leads),
+                    Up::Beside { book, forward } => self.beside(id, book, forward),
                 }
             }
         };
@@ -955,6 +976,8 @@ impl Party {
             let mut state = self.state.lock().unwrap();
             state.guests.remove(&id);
             state.members.retain(|member| member.id != id);
+            state.places.remove(&id);
+            self.tell_places(&state);
             self.tell_guests(&state, |_| Down::Members(state.members.clone()));
             state.members.iter().map(|member| member.id).collect()
         };
@@ -1106,6 +1129,12 @@ impl Party {
             Down::Scene { scene, heard } if heard >= state.acts => state.scene = scene,
             Down::Scene { .. } => return,
             Down::Show(show) => state.show = show,
+            Down::Book(book) => {
+                state.book = book;
+                state.places.clear();
+            }
+            Down::Turn(turn) => state.turn = turn,
+            Down::Places(places) => state.places = places.into_iter().filter(|(_, at)| at.is_finite()).collect(),
             Down::Members(members) => {
                 let ids: Vec<u8> = members.iter().map(|member| member.id).collect();
                 state.members = members;

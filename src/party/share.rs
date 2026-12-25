@@ -1,8 +1,10 @@
 use super::wire;
+use crate::art::{self, ArtKey};
 use crate::core::Core;
 use crate::downloads::{Web, attribute, extension};
 use crate::video::{Side, Video};
 use anyhow::{Context as _, Result, bail, ensure};
+use futures::executor::block_on;
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -28,9 +30,11 @@ const PIECE: usize = 64 << 10;
 const PATIENCE: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
-enum Place {
+pub enum Place {
     Web(Url),
     File(PathBuf),
+    Page(ArtKey),
+    Text(Arc<[u8]>),
 }
 
 impl Place {
@@ -54,6 +58,7 @@ impl Place {
                 let own = !uri.contains(['/', '\\', ':']) && uri != "..";
                 own.then(|| Self::File(list.with_file_name(uri)))
             }
+            Self::Page(_) | Self::Text(_) => None,
         }
     }
 
@@ -61,6 +66,8 @@ impl Place {
         match self {
             Self::Web(url) => url.to_string(),
             Self::File(path) => path.to_string_lossy().into_owned(),
+            Self::Page(key) => format!("page {}", key.id()),
+            Self::Text(_) => "text".into(),
         }
     }
 }
@@ -134,7 +141,7 @@ impl Library {
         })
     }
 
-    fn add(&self, place: Place, headers: &Arc<HashMap<String, String>>) -> String {
+    pub fn add(&self, place: Place, headers: &Arc<HashMap<String, String>>) -> String {
         let mut shelf = self.shelf.lock().unwrap();
         let key = place.key();
         if let Some(name) = shelf.names.get(&key) {
@@ -143,6 +150,7 @@ impl Library {
         let kind = match &place {
             Place::Web(url) => extension(url.as_str()),
             Place::File(path) => path.extension().map(|kind| kind.to_string_lossy().to_lowercase()),
+            Place::Page(_) | Place::Text(_) => None,
         };
         shelf.made += 1;
         let name = match kind.filter(|kind| kind.chars().all(|c| c.is_ascii_alphanumeric())) {
@@ -186,6 +194,15 @@ impl Library {
                     kind: header("content-type").filter(|kind| is_plain(kind)),
                 };
                 Ok((reply, Box::new(found.into_body().into_reader())))
+            }
+            Place::Page(key) => {
+                block_on(art::fetch(&self.core, key))?;
+                let place = Place::File(art::file(&self.core, key));
+                self.open(&Item { place, headers: item.headers.clone() }, range)
+            }
+            Place::Text(text) => {
+                let reply = Reply { status: 200, length: Some(text.len() as u64), ..Reply::default() };
+                Ok((reply, Box::new(std::io::Cursor::new(text.clone()))))
             }
             Place::File(path) => {
                 let mut file = File::open(path)?;

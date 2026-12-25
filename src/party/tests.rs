@@ -1,4 +1,6 @@
 use super::{pace::tests::Screen, *};
+use crate::art::Origin;
+use crate::model::{Block, BlockKind, Kind};
 use std::{
     io::{Read, Write},
     net::{Ipv4Addr, TcpStream},
@@ -84,6 +86,96 @@ fn codes_are_read_as_people_write_them() {
     assert_ne!(keys("7KQ2-M9X0").unwrap().1, keys("7KQ2-M9X1").unwrap().1);
 }
 
+struct Table {
+    core: Core,
+    place: EndpointAddr,
+    token: [u8; 32],
+}
+
+type Visit = tokio::task::JoinHandle<Result<()>>;
+
+impl Table {
+    fn new(core: &Core, host: &Arc<Party>) -> Self {
+        let (key, token) = keys(&host.code).unwrap();
+        let place = RUNTIME.block_on(async {
+            let endpoint = endpoint(key, true).await.unwrap();
+            let port = endpoint.bound_sockets().iter().find(|place| place.is_ipv4()).unwrap().port();
+            let place = EndpointAddr::new(endpoint.id()).with_ip_addr((Ipv4Addr::LOCALHOST, port).into());
+            tokio::spawn(host.clone().host(endpoint, token));
+            place
+        });
+        Self { core: core.clone(), place, token }
+    }
+
+    fn come(&self, token: [u8; 32], skew: f64) -> (Arc<Party>, Visit) {
+        let guest = skewed(Party::new(&self.core, "7KQ2-M9X0".into(), false), skew);
+        let (party, place) = (guest.clone(), self.place.clone());
+        let visit = RUNTIME.spawn(async move {
+            let endpoint = endpoint(SecretKey::generate(), true).await?;
+            party.visit(&endpoint, place, token).await
+        });
+        (guest, visit)
+    }
+}
+
+#[test]
+fn a_party_reads_the_same_page() {
+    let (folder, core) = core("reads");
+    let host = Party::new(&core, "7KQ2-M9X0".into(), true);
+    let table = Table::new(&core, &host);
+    let (fox, _fox_visit) = table.come(table.token, 0.);
+    wait_for("the first guest", || fox.stage() == Stage::On);
+
+    let page = |n: u8| {
+        let path = folder.join(format!("{n}.png"));
+        std::fs::write(&path, [n; 9]).unwrap();
+        Origin::File(path.into())
+    };
+    let book = |kind: Kind| Book {
+        number: 0,
+        kind,
+        title: "A book".into(),
+        label: "Chapter 1".into(),
+        previous: false,
+        next: true,
+        strip: false,
+        right_to_left: true,
+        pages: Vec::new(),
+    };
+    let first = host.open_book(book(Kind::Manga), Contents::Pages(vec![page(1), page(2)]), 1.).unwrap();
+    wait_for("the book", || fox.turn().book == first);
+    let shared = fox.book().unwrap();
+    assert_eq!(get(&shared.pages[1], None).1, [2; 9]);
+
+    let (owl, _owl_visit) = table.come(table.token, 0.);
+    wait_for("the book for who came late", || owl.turn() == host.turn() && owl.book_number() == Some(first));
+    owl.read_at(first, 0., true);
+    wait_for("the turn", || fox.turn() == Turn { book: first, count: 1, who: owl.me(), at: 0. });
+    fox.read_at(first, 1., false);
+    fox.read_at(first + 1, 0., true);
+    fox.read_at(first, f32::NAN, true);
+    fox.read_at(first, -3., true);
+    fox.ask_beside(first, false);
+    fox.ask_beside(first, true);
+    wait_for("the wish", || host.wishes() == [Act::Next]);
+    assert_eq!((host.turn().count, host.turn().who), (1, owl.me()));
+    wait_for("the places", || owl.places() == [(HOST, 1.), (fox.me(), 1.), (owl.me(), 0.)]);
+
+    let picture = Block { kind: BlockKind::Image, runs: Vec::new(), url: Some("https://example.org/secret".into()) };
+    let text = Block { kind: BlockKind::Text, runs: Vec::new(), url: None };
+    let contents = Contents::Text { blocks: vec![text, picture], pictures: vec![page(3)] };
+    let second = host.open_book(book(Kind::Novel), contents, 0.).unwrap();
+    wait_for("the novel", || fox.book_number() == Some(second));
+    assert!(get(&shared.pages[1], None).0.starts_with("HTTP/1.1 404"));
+    let blocks = read_text(&get(&fox.book().unwrap().pages[0], None).1).unwrap();
+    assert_eq!(get(&fox.lent(blocks[1].url.as_ref().unwrap()), None).1, [3; 9]);
+
+    host.close_book();
+    wait_for("the end of the book", || fox.book_number().is_none() && owl.book_number().is_none());
+    host.close();
+    std::fs::remove_dir_all(folder).ok();
+}
+
 #[test]
 fn a_party_sees_the_same_picture() {
     let (folder, core) = core("same");
@@ -101,31 +193,16 @@ fn a_party_sees_the_same_picture() {
         timestamps: Vec::new(),
     };
 
-    let (key, token) = keys("7KQ2-M9X0").unwrap();
     let host = Party::new(&core, "7KQ2-M9X0".into(), true);
-    let place = RUNTIME.block_on(async {
-        let endpoint = endpoint(key, true).await.unwrap();
-        let port = endpoint.bound_sockets().iter().find(|place| place.is_ipv4()).unwrap().port();
-        let place = EndpointAddr::new(endpoint.id()).with_ip_addr((Ipv4Addr::LOCALHOST, port).into());
-        tokio::spawn(host.clone().host(endpoint, token));
-        place
-    });
-    let come = |token: [u8; 32], skew: f64| {
-        let guest = skewed(Party::new(&core, "7KQ2-M9X0".into(), false), skew);
-        let (party, place) = (guest.clone(), place.clone());
-        let visit = RUNTIME.spawn(async move {
-            let endpoint = endpoint(SecretKey::generate(), true).await?;
-            party.visit(&endpoint, place, token).await
-        });
-        (guest, visit)
-    };
-    let (_, refused) = come([7; 32], 0.);
+    let table = Table::new(&core, &host);
+    let token = table.token;
+    let (_, refused) = table.come([7; 32], 0.);
     let refused = RUNTIME.block_on(refused).unwrap().unwrap_err();
     assert_eq!(refused.to_string(), "This code is not right.");
 
-    let (fox, _fox_visit) = come(token, 5000.);
+    let (fox, _fox_visit) = table.come(token, 5000.);
     wait_for("the first guest", || fox.stage() == Stage::On);
-    let (owl, owl_visit) = come(token, -300.);
+    let (owl, owl_visit) = table.come(token, -300.);
     wait_for("the second guest", || owl.stage() == Stage::On);
     wait_for("everybody", || [&host, &fox, &owl].iter().all(|party| party.members().len() == 3));
 

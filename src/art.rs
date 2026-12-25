@@ -100,7 +100,7 @@ impl ArtKey {
         }
     }
 
-    fn id(&self) -> Cow<'_, str> {
+    pub fn id(&self) -> Cow<'_, str> {
         match &self.origin {
             Origin::Url(url) => Cow::Borrowed(url),
             Origin::Source { source, page, .. } => format!("{source}|{page}").into(),
