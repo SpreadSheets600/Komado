@@ -39,6 +39,8 @@ async function filled(html: string): Promise<string> {
 
 const address = (page: Page) => (page.slug === 'index' ? '/docs/' : `/docs/${page.slug}`)
 
+const TOP = [['/docs/', 'How it works'], ['/docs/security', 'Security'], [REPO, 'GitHub'], ['/#get', 'Download']]
+
 function link(href: string, name: string, label: string, here: string) {
   return `<a class="entry" href="${href}"${href === here ? ' aria-current="page"' : ''}>{{${name}}}<span>${label}</span></a>`
 }
@@ -78,27 +80,17 @@ function layout(options: { at: string; title: string; about: string; body: strin
 <body class="${kind}">
 <canvas id="waves" aria-hidden="true"></canvas>
 <a class="skip" href="#main">Skip to the page</a>
-<button class="square fold" type="button" data-fold aria-label="Hide the sidebar" title="Hide the sidebar (Ctrl+B)">{{panel-left}}</button>
-<div class="side" id="side">
-<div class="brand"><a href="/">{{komado}}<span>Komado</span></a><button class="square close" type="button" data-menu aria-label="Close the menu">{{x}}</button></div>
-<button class="field" type="button" data-search>{{search}}<span>Search</span><kbd>/</kbd></button>
-<nav aria-label="Pages">
-${link('/', 'house', 'Home', at)}
-${link('/#get', 'arrow-down', 'Get Komado', at)}
-${link(REPO, 'external-link', 'Source code', at)}
-${groups}
-</nav>
-<div class="look" role="group" aria-label="Look"><div class="swatches">${swatches}</div><button class="square" type="button" data-light aria-pressed="false" aria-label="Light"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M4 2h16v2h2v16h-2v2H4v-2H2V4h2zM4 4v16h8V4z"/></svg></button></div>
-</div>
+<header class="top">
+${kind === 'docs' ? '<button class="square" type="button" data-side aria-controls="side" aria-label="Hide the sidebar">{{panel-left}}</button>' : ''}
+<a class="brand" href="/">{{komado}}<span>Komado</span></a>
+<nav aria-label="Komado">${TOP.map(([href, label]) => `<a href="${href}"${href === at ? ' aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
+<button class="square" type="button" data-search aria-label="Search" title="Search (/)">{{search}}</button>
+<button class="square" type="button" data-light aria-pressed="false" aria-label="Light"><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M4 2h16v2h2v16h-2v2H4v-2H2V4h2zM4 4v16h8V4z"/></svg></button>
+</header>
+${kind === 'docs' ? `<div class="side" id="side"><nav aria-label="Docs">${groups}</nav><div class="swatches" role="group" aria-label="Colour">${swatches}</div></div>` : ''}
 <main id="main" tabindex="-1">
 ${body}
 </main>
-<div class="dock"><nav aria-label="Short">
-${link('/', 'house', 'Home', at)}
-${link('/docs/', 'book-open', 'Docs', kind === 'docs' ? '/docs/' : at)}
-${link('/#get', 'download', 'Get', at)}
-<button class="entry" type="button" data-menu aria-expanded="false" aria-controls="side">{{list}}<span>Pages</span></button>
-</nav><button class="square" type="button" data-search aria-label="Search">{{search}}</button></div>
 <dialog id="search" aria-label="Search">
 <label class="field">{{search}}<input type="text" enterkeyhint="search" placeholder="Search the docs, typos are fine" autocomplete="off" spellcheck="false" aria-label="Search the docs"><kbd>Esc</kbd></label>
 <div class="found" aria-live="polite"></div>

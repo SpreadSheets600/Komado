@@ -1,30 +1,18 @@
 <section class="hero">
-<div class="open">
-<h1>One window for anime, manga and novels</h1>
-<div>
-<p>Komado is a free player and reader for your computer, your phone and your television. It takes its colour from whatever you open.</p>
-<div class="acts"><a class="button" href="#get" data-own>{{download}}<span>Get Komado</span></a><a class="button second" href="/docs/">{{book-open}}How it works</a></div>
+<div class="word">
+<h1>Komado</h1>
+<canvas aria-hidden="true"></canvas>
+<div class="cat" aria-hidden="true"></div>
+<div class="titles" role="group" aria-label="What plays in the name">
+<button type="button" aria-pressed="true"><span class="leaning">Anime</span></button>
+<button type="button" aria-pressed="false"><span class="leaning">Manga</span></button>
+<button type="button" aria-pressed="false"><span class="leaning">Novels</span></button>
 </div>
+<video src="/film/sintel.mp4" poster="/film/sintel.webp" width="1120" height="476" muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
 </div>
-<div class="window" role="group" aria-label="Three things open in Komado">
-<div class="pane film" data-open>
-<video src="/film/sintel.mp4" poster="/film/sintel.webp" width="1120" height="476" muted loop playsinline preload="none" aria-hidden="true"></video>
-<button class="opens" type="button" aria-pressed="true"><span class="leaning">Anime</span></button>
-<div class="bar"><button type="button" data-pause aria-label="Pause">{{pause}}{{play}}</button><span>Sintel</span><i aria-hidden="true"></i></div>
-</div>
-<div class="pane strip">
-<img src="/film/fight.webp" alt="" width="800" height="2214">
-<button class="opens" type="button" aria-pressed="false"><span class="leaning">Manga</span></button>
-<div class="bar"><button type="button" data-pause aria-label="Pause">{{pause}}{{play}}</button><span>Pepper &amp; Carrot, 31</span><i aria-hidden="true"></i></div>
-</div>
-<div class="pane novel">
-<img src="/film/duchess.webp" alt="" width="900" height="739">
-<p><span>“If everybody minded their own business,” the Duchess said in a hoarse growl, “the world would go round a deal faster than it does.”</span> <span>“Which would <em>not</em> be an advantage,” said Alice, who felt very glad to get an opportunity of showing off a little of her knowledge.</span> <span>“Just think of what work it would make with the day and night!”</span></p>
-<button class="opens" type="button" aria-pressed="false"><span class="leaning">Novels</span></button>
-<div class="bar"><button type="button" data-pause aria-label="Pause">{{pause}}{{play}}</button><span>Alice, chapter 6</span><i aria-hidden="true"></i></div>
-</div>
-</div>
-<div class="floor" aria-hidden="true"><canvas></canvas><div class="cat"></div></div>
+<p class="line">One window for all of it.</p>
+<p>Free, for your computer, your phone and your television. It takes its colour from whatever you open.</p>
+<div class="acts"><a class="button" href="#get" data-own>{{download}}<span>Get Komado</span></a><a class="button second" href="/docs/">{{book-open}}How it works</a><button class="square" type="button" data-pause aria-label="Pause the pictures">{{pause}}{{play}}</button></div>
 </section>
 
 <section class="comic" id="what">

@@ -71,42 +71,32 @@ for (const swatch of all<HTMLElement>('[data-accent]')) {
   })
 }
 
-const side = one<HTMLElement>('#side')
+const side = document.querySelector<HTMLElement>('#side')
+const sider = document.querySelector<HTMLButtonElement>('[data-side]')
 const narrow = matchMedia('(max-width: 999px)')
-const menus = all<HTMLButtonElement>('[data-menu]')
-let opener: HTMLElement | null = null
-function menu(open: boolean) {
-  side.classList.toggle('open', open)
-  one<HTMLElement>('#main').inert = open
-  for (const button of menus) button.setAttribute('aria-expanded', String(open))
-  if (open) one<HTMLElement>('.close').focus()
-  else opener?.focus()
+const sideShown = () => (narrow.matches ? 'side' in root.dataset : !('folded' in root.dataset))
+function tellSide() {
+  const what = `${sideShown() ? 'Hide' : 'Show'} the sidebar`
+  sider?.setAttribute('aria-label', what)
+  sider?.setAttribute('title', `${what} (Ctrl+B)`)
+  one<HTMLElement>('#main').inert = narrow.matches && sideShown()
 }
-for (const button of menus) {
-  button.addEventListener('click', () => {
-    const open = !side.classList.contains('open')
-    if (open) opener = button
-    menu(open)
-  })
-}
-side.addEventListener('click', (event) => {
-  if (narrow.matches && (event.target as Element).closest('a')) menu(false)
-})
-narrow.addEventListener('change', () => side.classList.contains('open') && menu(false))
-const folder = one<HTMLButtonElement>('[data-fold]')
-const tellFolded = () => {
-  const what = `${'folded' in root.dataset ? 'Show' : 'Hide'} the sidebar`
-  folder.setAttribute('aria-label', what)
-  folder.title = `${what} (Ctrl+B)`
-}
-function fold() {
-  if (root.toggleAttribute('data-folded')) localStorage.setItem('folded', 'yes')
+function turnSide() {
+  if (narrow.matches) root.toggleAttribute('data-side')
+  else if (root.toggleAttribute('data-folded')) localStorage.setItem('folded', 'yes')
   else localStorage.removeItem('folded')
-  tellFolded()
+  tellSide()
 }
-folder.addEventListener('click', fold)
-tellFolded()
-one<HTMLElement>('nav [aria-current]', side)?.scrollIntoView({ block: 'nearest' })
+sider?.addEventListener('click', turnSide)
+side?.addEventListener('click', (event) => {
+  if (narrow.matches && (event.target as Element).closest('a')) turnSide()
+})
+narrow.addEventListener('change', () => {
+  delete root.dataset.side
+  tellSide()
+})
+tellSide()
+if (side) one<HTMLElement>('[aria-current]', side)?.scrollIntoView({ block: 'nearest' })
 
 type Entry = Named & { title: string; page: string; href: string; text: string }
 const dialog = one<HTMLDialogElement>('#search')
@@ -176,10 +166,13 @@ dialog.addEventListener('keydown', (event) => {
   else links[Math.min(next, links.length - 1)]?.focus()
 })
 addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && side.classList.contains('open')) menu(false)
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === 'b' && !narrow.matches) {
+  if (event.key === 'Escape' && 'side' in root.dataset && !dialog.open) {
+    turnSide()
+    sider?.focus()
+  }
+  if (sider && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === 'b') {
     event.preventDefault()
-    fold()
+    turnSide()
     return
   }
   if (event.ctrlKey || event.metaKey || event.altKey || (event.target as Element).closest('input, textarea, select')) return
