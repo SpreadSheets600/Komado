@@ -20,7 +20,7 @@ pub struct Playing {
     title: String,
     part: String,
     cover: Option<String>,
-    length: Option<Duration>,
+    pub length: Option<Duration>,
 }
 
 pub struct Now {
@@ -82,7 +82,7 @@ pub fn follow(player: WeakEntity<Player>, cx: &mut App) {
     cx.default_global::<System>().player = Some(player);
 }
 
-fn player(cx: &App) -> Option<gpui::Entity<Player>> {
+pub fn player(cx: &App) -> Option<gpui::Entity<Player>> {
     cx.try_global::<System>()?.player.as_ref()?.upgrade()
 }
 

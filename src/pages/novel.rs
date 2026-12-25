@@ -60,7 +60,7 @@ struct Placed {
 
 pub struct Novel {
     pub focus: FocusHandle,
-    work: Work,
+    pub work: Work,
     entries: Arc<Vec<Entry>>,
     ix: usize,
     blocks: Vec<Block>,
@@ -353,7 +353,7 @@ impl Novel {
         }
     }
 
-    fn entry(&self) -> &Entry {
+    pub fn entry(&self) -> &Entry {
         &self.entries[self.ix]
     }
 

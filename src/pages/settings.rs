@@ -928,6 +928,25 @@ fn downloading(cx: &mut Context<Settings>) -> Vec<Group> {
 }
 
 fn privacy(cx: &App) -> Vec<Group> {
+    let mut shown = vec![
+        toggle(
+            "incognito",
+            "Incognito",
+            "While it is on, nothing you open is remembered: no history and no progress.",
+            false,
+            cx,
+        ),
+        toggle("adult", "18+ extensions", "Whether repositories list the ones marked as adult.", false, cx),
+    ];
+    if !cfg!(target_os = "android") {
+        shown.push(toggle(
+            "discord",
+            "Show on Discord",
+            "Your profile there says which title and episode or chapter you have open. Not while you are incognito.",
+            false,
+            cx,
+        ));
+    }
     vec![
         Group::new(
             "Lock",
@@ -948,19 +967,7 @@ fn privacy(cx: &App) -> Vec<Group> {
                 ),
             ],
         ),
-        Group::new(
-            "What is remembered and shown",
-            vec![
-                toggle(
-                    "incognito",
-                    "Incognito",
-                    "While it is on, nothing you open is remembered: no history and no progress.",
-                    false,
-                    cx,
-                ),
-                toggle("adult", "18+ extensions", "Whether repositories list the ones marked as adult.", false, cx),
-            ],
-        ),
+        Group::new("What is remembered and shown", shown),
     ]
 }
 
