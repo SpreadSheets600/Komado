@@ -184,13 +184,19 @@ impl Hit {
         let start =
             if start == 0 { 0 } else { text[start..range.start].find(' ').map_or(start, |space| start + space + 1) };
         let end = text[range.end..].char_indices().nth(160).map_or(text.len(), |(at, _)| range.end + at);
+        let end = if end == text.len() {
+            end
+        } else {
+            text[range.end..end].rfind(' ').map_or(end, |space| range.end + space)
+        };
         let cut = if start > 0 { "…" } else { "" };
+        let more = if end < text.len() { "…" } else { "" };
         Self {
             ix: chapter.ix,
             block,
             before: format!("{cut}{}", &text[start..range.start]),
             words: text[range.clone()].to_owned(),
-            after: text[range.end..end].to_owned(),
+            after: format!("{}{more}", &text[range.end..end]),
         }
     }
 }

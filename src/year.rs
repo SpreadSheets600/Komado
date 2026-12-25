@@ -218,7 +218,7 @@ pub fn picture(year: &Year, covers: &[Vec<PathBuf>], colors: &Palette, renderer:
         let words = plain(words);
         write!(
             svg,
-            r#"<text x="{x}" y="{y}" font-family="{family}" font-size="{high}" font-weight="600" fill="{color}">{words}</text>"#
+            r#"<text x="{x}" y="{y}" font-family="'{family}'" font-size="{high}" font-weight="600" fill="{color}">{words}</text>"#
         )
     };
     write(72., 128., 60., DISPLAY, &text, "My year in Komado")?;

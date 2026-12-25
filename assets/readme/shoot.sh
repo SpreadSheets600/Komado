@@ -41,7 +41,7 @@ mkdir -p "$own/Pepper & Carrot/Episode 14" "$own/Sintel"
 for page in 0{1..7}; do
     curl -sfo "$own/Pepper & Carrot/Episode 14/$page.jpg" "$episode/hi-res/en_Pepper-and-Carrot_by-David-Revoy_E14P$page.jpg"
 done
-curl -sfo "$own/Pepper & Carrot/cover.jpg" "$episode/hi-res/Pepper-and-Carrot_by-David-Revoy_E14.jpg"
+curl -sfo "$own/Pepper & Carrot/cover.jpg" "$episode/low-res/Pepper-and-Carrot_by-David-Revoy_E14.jpg"
 curl -sfLo "$own/Sintel/Episode 1.mp4" https://download.blender.org/durian/trailer/sintel_trailer-1080p.mp4
 ffmpeg -v error -ss 23 -i "$own/Sintel/Episode 1.mp4" -frames:v 1 "$own/Sintel/cover.jpg"
 
@@ -65,6 +65,14 @@ for ix in 1 2 3 4 5; do
     ids=(x 21 101922 5114 127230 20605)
     desk "t$ix" "title:${ids[$ix]}" 25
 done
+python3 - "$XDG_DATA_HOME/komado/komado.db" <<'PY'
+import sqlite3
+import sys
+
+db = sqlite3.connect(sys.argv[1])
+db.execute("DELETE FROM settings WHERE key = 'reader.layout'")
+db.commit()
+PY
 phone p-title title:21 25
 phone p-title2 title:101922 25
 phone p-library library 14
@@ -87,8 +95,9 @@ DISPLAY=:82 KOMADO_SIZE=390x844 KOMADO_PARTY="join:$code" XDG_DATA_HOME=$friend/
     KOMADO_OPEN=home "$app" >"$out/p-together.log" 2>&1 &
 sleep 60
 DISPLAY=:81 xdotool mousemove 1440 900 click 1
-DISPLAY=:82 xdotool mousemove 390 900 click 1
-sleep 3
+sleep 1.5
 DISPLAY=:81 import -window root "$out/together.png"
+DISPLAY=:82 xdotool mousemove 390 900 click 1
+sleep 1.5
 DISPLAY=:82 import -window root "$out/p-together.png"
 kill $(jobs -p)

@@ -40,7 +40,7 @@ def local(title, kind, folder):
     link = {"pkg": "local", "source": "local", "source_name": "This device", "url": f"{folder}/{title}", "title": title}
     cover = f"file://{folder}/{title}/cover.jpg".replace(" ", "%20")
     return {
-        "key": f"local:{title}", "kind": kind, "title": title, "cover": cover, "banner": cover,
+        "key": f"local:{title}", "kind": kind, "title": title, "cover": cover,
         "facts": ["On this device"], "link": link,
     }
 
@@ -81,7 +81,7 @@ def main():
         "local.folder": folder,
         "look.opening": "0",
         "reader.layout": "double",
-        "novel.look": json.dumps({"paper": "sepia", "size": 21, "sans": False, "leading": 165, "width": 680}),
+        "novel.look": json.dumps({"size": 21, "sans": False, "leading": 165, "width": 680}),
         "player.subtitles": json.dumps({"font": "Jersey 20", "color": "#ffe14d", "size": 1.4, "edge": "thick"}),
     }
     db.executemany("INSERT OR REPLACE INTO settings VALUES (?, ?)", looks.items())
