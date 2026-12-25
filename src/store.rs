@@ -2,6 +2,7 @@ use crate::backup::{Kept, Row};
 use crate::downloads::{Download, State};
 use crate::extensions::{Installed, Repo};
 use crate::local::LOCAL;
+use crate::marks::Mark;
 use crate::model::{Entry, Kind, Link, Progress, Work};
 use crate::trackers::{Service, Track};
 use anyhow::{Context as _, Result};
@@ -54,6 +55,18 @@ const SCHEMA: &str = "
         note TEXT NOT NULL,
         at INTEGER NOT NULL,
         PRIMARY KEY (work, entry, page)
+    );
+    CREATE TABLE IF NOT EXISTS marks (
+        work TEXT NOT NULL REFERENCES works(key) ON DELETE CASCADE,
+        entry TEXT NOT NULL,
+        label TEXT NOT NULL,
+        block INTEGER NOT NULL,
+        start INTEGER NOT NULL,
+        words TEXT NOT NULL,
+        color INTEGER NOT NULL,
+        note TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        PRIMARY KEY (work, entry, block, start)
     );
     CREATE TABLE IF NOT EXISTS links (
         work TEXT NOT NULL,
@@ -132,12 +145,13 @@ pub struct Own {
     pub blurb: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Bookmark {
     pub entry: String,
     pub label: String,
     pub page: usize,
     pub note: String,
+    pub at: i64,
 }
 
 #[derive(Clone, Debug)]
@@ -257,7 +271,7 @@ impl Store {
                 changed_at = excluded.changed_at",
             params![from.key, to.key, now()],
         )?;
-        for table in ["bookmarks", "links", "work_categories", "downloads", "tracks"] {
+        for table in ["bookmarks", "marks", "links", "work_categories", "downloads", "tracks"] {
             let sql = format!("UPDATE OR IGNORE {table} SET work = ?2 WHERE work = ?1");
             change.execute(&sql, params![from.key, to.key])?;
         }
@@ -515,33 +529,32 @@ impl Store {
     }
 
     pub fn bookmarks(&self, work: &str) -> Result<Vec<Bookmark>> {
-        let db = self.db();
-        let sql = "SELECT entry, label, page, note FROM bookmarks WHERE work = ?1 ORDER BY at DESC, rowid DESC";
-        let mut statement = db.prepare(sql)?;
-        let rows = statement.query_map([work], |row| {
-            Ok(Bookmark {
-                entry: row.get(0)?,
-                label: row.get(1)?,
-                page: row.get::<_, i64>(2)? as usize,
-                note: row.get(3)?,
-            })
-        })?;
-        rows.map(|row| row.map_err(Into::into)).collect()
+        bookmarks_in(&self.db(), work)
     }
 
     pub fn set_bookmark(&self, work: &Work, mark: &Bookmark) -> Result<()> {
         self.save_work(work)?;
-        self.db().execute(
-            "INSERT INTO bookmarks (work, entry, label, page, note, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT(work, entry, page) DO UPDATE SET note = excluded.note",
-            params![work.key, mark.entry, mark.label, mark.page as i64, mark.note, now()],
-        )?;
-        Ok(())
+        save_bookmark(&self.db(), &work.key, mark)
     }
 
     pub fn remove_bookmark(&self, work: &str, mark: &Bookmark) -> Result<()> {
         let sql = "DELETE FROM bookmarks WHERE work = ?1 AND entry = ?2 AND page = ?3";
         self.db().execute(sql, params![work, mark.entry, mark.page as i64])?;
+        Ok(())
+    }
+
+    pub fn marks(&self, work: &str) -> Result<Vec<Mark>> {
+        marks_in(&self.db(), work)
+    }
+
+    pub fn set_mark(&self, work: &Work, mark: &Mark) -> Result<()> {
+        self.save_work(work)?;
+        save_mark(&self.db(), &work.key, mark)
+    }
+
+    pub fn remove_mark(&self, work: &str, mark: &Mark) -> Result<()> {
+        let sql = "DELETE FROM marks WHERE work = ?1 AND entry = ?2 AND block = ?3 AND start = ?4";
+        self.db().execute(sql, params![work, mark.entry, mark.block as i64, mark.start as i64])?;
         Ok(())
     }
 
@@ -842,7 +855,9 @@ impl Store {
         let db = self.db();
         let mut works = db.prepare(
             "SELECT key, body, saved_at, changed_at FROM works w
-             WHERE changed_at > 0 OR EXISTS (SELECT 1 FROM progress p WHERE p.work = w.key) ORDER BY key",
+             WHERE changed_at > 0 OR EXISTS (SELECT 1 FROM progress p WHERE p.work = w.key)
+                OR EXISTS (SELECT 1 FROM bookmarks b WHERE b.work = w.key)
+                OR EXISTS (SELECT 1 FROM marks m WHERE m.work = w.key) ORDER BY key",
         )?;
         let mut lists = db.prepare(
             "SELECT c.name FROM work_categories w JOIN categories c ON c.id = w.category WHERE w.work = ?1 ORDER BY c.name",
@@ -880,6 +895,8 @@ impl Store {
                 tracks: tracks
                     .query_map([&key], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
                     .collect::<Result<_, _>>()?,
+                bookmarks: bookmarks_in(&db, &key)?,
+                marks: marks_in(&db, &key)?,
                 entries: Vec::new(),
             });
         }
@@ -932,6 +949,12 @@ impl Store {
                     "INSERT OR IGNORE INTO tracks (work, service, id, title) VALUES (?1, ?2, ?3, ?4)",
                     params![key, service, id, title],
                 )?;
+            }
+            for mark in &kept.bookmarks {
+                save_bookmark(&change, key, mark)?;
+            }
+            for mark in &kept.marks {
+                save_mark(&change, key, mark)?;
             }
             let known: i64 =
                 change.query_row("SELECT count(*) FROM entries WHERE work = ?1", [key], |row| row.get(0))?;
@@ -1016,6 +1039,62 @@ impl Store {
     }
 }
 
+fn bookmarks_in(db: &Connection, work: &str) -> Result<Vec<Bookmark>> {
+    let sql = "SELECT entry, label, page, note, at FROM bookmarks WHERE work = ?1 ORDER BY at DESC, rowid DESC";
+    let mut statement = db.prepare_cached(sql)?;
+    let rows = statement.query_map([work], |row| {
+        Ok(Bookmark {
+            entry: row.get(0)?,
+            label: row.get(1)?,
+            page: row.get::<_, i64>(2)? as usize,
+            note: row.get(3)?,
+            at: row.get(4)?,
+        })
+    })?;
+    rows.map(|row| row.map_err(Into::into)).collect()
+}
+
+fn save_bookmark(db: &Connection, work: &str, mark: &Bookmark) -> Result<()> {
+    db.execute(
+        "INSERT INTO bookmarks (work, entry, label, page, note, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(work, entry, page) DO UPDATE SET note = excluded.note, at = excluded.at
+         WHERE excluded.at >= at",
+        params![work, mark.entry, mark.label, mark.page as i64, mark.note, mark.at],
+    )?;
+    Ok(())
+}
+
+fn marks_in(db: &Connection, work: &str) -> Result<Vec<Mark>> {
+    let sql = "SELECT entry, label, block, start, words, color, note, at FROM marks
+               WHERE work = ?1 ORDER BY at DESC, rowid DESC";
+    let mut statement = db.prepare_cached(sql)?;
+    let rows = statement.query_map([work], |row| {
+        Ok(Mark {
+            entry: row.get(0)?,
+            label: row.get(1)?,
+            block: row.get::<_, i64>(2)? as usize,
+            start: row.get::<_, i64>(3)? as usize,
+            words: row.get(4)?,
+            color: row.get(5)?,
+            note: row.get(6)?,
+            at: row.get(7)?,
+        })
+    })?;
+    rows.map(|row| row.map_err(Into::into)).collect()
+}
+
+fn save_mark(db: &Connection, work: &str, mark: &Mark) -> Result<()> {
+    let (block, start) = (mark.block as i64, mark.start as i64);
+    db.execute(
+        "INSERT INTO marks (work, entry, label, block, start, words, color, note, at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+         ON CONFLICT(work, entry, block, start) DO UPDATE SET label = excluded.label, words = excluded.words,
+            color = excluded.color, note = excluded.note, at = excluded.at WHERE excluded.at >= at",
+        params![work, mark.entry, mark.label, block, start, mark.words, mark.color, mark.note, mark.at],
+    )?;
+    Ok(())
+}
+
 fn progress_row(row: &rusqlite::Row) -> rusqlite::Result<Progress> {
     Ok(Progress {
         entry: row.get("entry")?,
@@ -1036,6 +1115,16 @@ mod tests {
 
     fn at(entry: &str, position: f64, done: bool) -> Progress {
         Progress { entry: entry.into(), label: entry.into(), position, total: 20., done }
+    }
+
+    fn mark(entry: &str) -> Mark {
+        let words = "She left.".to_owned();
+        let label = entry.to_owned();
+        Mark { entry: entry.into(), label, block: 3, start: 9, words, color: 2, note: "Why?".into(), at: 7 }
+    }
+
+    fn page(entry: &str) -> Bookmark {
+        Bookmark { entry: entry.into(), label: entry.into(), page: 4, note: String::new(), at: 5 }
     }
 
     #[test]
@@ -1065,6 +1154,9 @@ mod tests {
         let store = Store::with(Connection::open_in_memory().unwrap()).unwrap();
         store.set_in_library(&work("a"), true).unwrap();
         store.set_progress(&work("a"), &at("n1", 20., true)).unwrap();
+        let mark = mark("n1");
+        store.set_mark(&work("a"), &mark).unwrap();
+        store.set_bookmark(&work("a"), &page("n1")).unwrap();
         let mut kept = store.kept().unwrap().remove(0);
         let (saved, then) = (kept.saved_at, kept.changed_at);
         kept.saved_at = None;
@@ -1077,6 +1169,10 @@ mod tests {
         store.merge(&[kept.clone()]).unwrap();
         assert!(!store.in_library("a").unwrap() && !store.progress("a").unwrap()["n1"].done);
         assert_eq!(store.kept().unwrap(), [kept.clone()]);
+        store.remove_mark("a", &mark).unwrap();
+        store.remove_bookmark("a", &page("n1")).unwrap();
+        store.merge(&[kept.clone()]).unwrap();
+        assert_eq!((store.marks("a").unwrap(), store.bookmarks("a").unwrap()), (vec![mark], vec![page("n1")]));
         store.merge(&[Kept { saved_at: saved, changed_at: then, ..kept }]).unwrap();
         assert!(!store.in_library("a").unwrap());
     }
@@ -1116,6 +1212,7 @@ mod tests {
         }
         let list = store.add_category("Friday").unwrap();
         store.set_category("src:a", list, true).unwrap();
+        store.set_mark(&from, &mark("n2")).unwrap();
         store.join(&from, &to).unwrap();
         let progress = store.progress("al:1").unwrap();
         assert!(progress["n1"].done);
@@ -1123,5 +1220,6 @@ mod tests {
         let library = store.library().unwrap();
         assert_eq!((library.len(), library[0].work.key.as_str()), (1, "al:1"));
         assert_eq!(library[0].categories, [list]);
+        assert_eq!(store.marks("al:1").unwrap(), [mark("n2")]);
     }
 }

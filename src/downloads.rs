@@ -26,6 +26,57 @@ const AT_ONCE: usize = 4;
 const CHUNK: u64 = 8 << 20;
 const TRIES: usize = 3;
 
+pub type File = (&'static str, u64, &'static str);
+
+fn is_whole(folder: &Path, (name, size, _): &File) -> bool {
+    fs::metadata(folder.join(name)).is_ok_and(|file| file.len() == *size)
+}
+
+pub fn are_here(folder: &Path, files: &[File]) -> bool {
+    files.iter().all(|file| is_whole(folder, file))
+}
+
+pub fn fetch_files(core: &Core, folder: &Path, from: &str, files: &[File], told: impl Fn(f32)) -> Result<()> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _held = ONE_AT_A_TIME.lock().unwrap();
+    fs::create_dir_all(folder)?;
+    let whole: u64 = files.iter().map(|(_, size, _)| size).sum();
+    let mut done = 0;
+    for file in files {
+        let (name, size, hash) = *file;
+        if is_whole(folder, file) {
+            done += size;
+            continue;
+        }
+        let part = folder.join(format!("{name}.part"));
+        let request = core.http.get(format!("{from}/{name}")).config();
+        let mut answer = request
+            .timeout_global(Some(Duration::from_secs(3600)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            .build()
+            .call()
+            .context("It could not be downloaded. Check your connection.")?;
+        let mut from = answer.body_mut().as_reader().take(size + 1);
+        let (mut to, mut sum) = (fs::File::create(&part)?, Sha256::new());
+        let mut piece = vec![0; 256 << 10];
+        loop {
+            let read = from.read(&mut piece).context("The download stopped. Try again.")?;
+            if read == 0 {
+                break;
+            }
+            to.write_all(&piece[..read])?;
+            sum.update(&piece[..read]);
+            done += read as u64;
+            told(done as f32 / whole as f32);
+        }
+        to.sync_all()?;
+        let sum: String = sum.finalize().iter().map(|byte| format!("{byte:02x}")).collect();
+        ensure!(sum == hash, "It arrived damaged. Try again.");
+        fs::rename(part, folder.join(name))?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Waiting,

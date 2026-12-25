@@ -6,6 +6,7 @@ pub mod connect;
 pub mod downloads;
 pub mod entry;
 pub mod extensions;
+pub mod find;
 pub mod health;
 pub mod home;
 pub mod keeping;

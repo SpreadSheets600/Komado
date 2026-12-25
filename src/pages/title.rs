@@ -13,6 +13,7 @@ use crate::overlay::{Ask, Item as MenuItem, form, menu, say};
 use crate::pages::{
     browse::field,
     entry::edit,
+    find as finding,
     home::{save_button, works},
     reader::bookmarks_menu,
     source::check_button,
@@ -162,7 +163,8 @@ impl TitlePage {
         self.downloads = downloads.into_iter().map(|download| (download.entry.key(), download)).collect();
         self.saved = store.in_library(&self.work.key).unwrap_or_default();
         let marks = store.bookmarks(&self.work.key).unwrap_or_default();
-        self.bookmarked = marks.into_iter().map(|mark| mark.entry).collect();
+        let own = store.marks(&self.work.key).unwrap_or_default();
+        self.bookmarked = marks.into_iter().map(|mark| mark.entry).chain(own.into_iter().map(|m| m.entry)).collect();
         if self.unfinished || self.only.is_some() {
             self.sort();
         }
@@ -869,7 +871,12 @@ impl TitlePage {
                 page.chosen = Some(HashSet::new());
                 cx.notify();
             }));
-            if !page.bookmarked.is_empty() {
+            if page.work.kind == Kind::Novel {
+                let (work, entries) = (page.work.clone(), page.entries.clone());
+                items.push(MenuItem::new("Search and marks", "search", move |window, cx| {
+                    finding::open(work.clone(), entries.clone(), None, window, cx)
+                }));
+            } else if !page.bookmarked.is_empty() {
                 let (work, entries) = (page.work.clone(), page.entries.clone());
                 items.push(MenuItem::new("Bookmarks", "bookmark", move |window, cx| {
                     bookmarks_menu(&work, &entries, at, go, window, cx)

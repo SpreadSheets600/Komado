@@ -14,6 +14,7 @@ type Submit = Rc<dyn Fn(Vec<String>, &mut Window, &mut App)>;
 pub struct Item {
     label: SharedString,
     icon: &'static str,
+    swatch: Option<Hsla>,
     on: bool,
     stays: bool,
     act: Act,
@@ -25,11 +26,20 @@ impl Item {
         icon: &'static str,
         act: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        Self { label: label.into(), icon, on: false, stays: false, act: Rc::new(act) }
+        Self { label: label.into(), icon, swatch: None, on: false, stays: false, act: Rc::new(act) }
     }
 
     pub fn choice(label: impl Into<SharedString>, on: bool, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         Self { on, ..Self::new(label, "", act) }
+    }
+
+    pub fn color(
+        label: impl Into<SharedString>,
+        color: Hsla,
+        on: bool,
+        act: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self { swatch: Some(color), ..Self::choice(label, on, act) }
     }
 
     pub fn toggle(label: impl Into<SharedString>, on: bool, act: impl Fn(&mut Window, &mut App) + 'static) -> Self {
@@ -186,7 +196,7 @@ impl Overlay {
     fn menu(&self, menu: &Menu, narrow: bool, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
         let items = (menu.items)(cx).into_iter().enumerate().map(|(ix, item)| {
-            let Item { label, icon: name, on, stays, act } = item;
+            let Item { label, icon: name, swatch, on, stays, act } = item;
             pressable(div().id(("item", ix)), label.clone(), cx)
                 .aria_selected(on)
                 .flex()
@@ -201,6 +211,7 @@ impl Overlay {
                 .text_size(px(15.))
                 .font_weight(FontWeight::MEDIUM)
                 .when(!name.is_empty(), |el| el.child(icon(name, 24., colors.muted)))
+                .children(swatch.map(|color| div().flex_none().m(px(3.)).size(px(18.)).bg(color)))
                 .child(div().flex_1().min_w_0().truncate().child(label))
                 .when(on, |el| el.child(icon("check", 24., colors.accent)))
                 .on_click(cx.listener(move |overlay, _, window, cx| {

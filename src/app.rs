@@ -535,7 +535,7 @@ impl Root {
             }
             Route::Entry { work, entries, ix, page } => match work.kind {
                 Kind::Manga => self.stack.push(Page::Reader(cx.new(|cx| Reader::new(work, entries, ix, page, cx)))),
-                Kind::Novel => self.stack.push(Page::Novel(cx.new(|cx| Novel::new(work, entries, ix, cx)))),
+                Kind::Novel => self.stack.push(Page::Novel(cx.new(|cx| Novel::new(work, entries, ix, page, cx)))),
                 #[cfg(not(target_os = "android"))]
                 Kind::Anime => {
                     if let Some(small) = self.small.take() {

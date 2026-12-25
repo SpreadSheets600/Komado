@@ -15,6 +15,7 @@ use crate::pages::{
     tracking::accounts,
 };
 use crate::pixel::{STEP, block, stepped};
+use crate::search;
 use crate::theme::{ACCENTS, Base, DISPLAY, Theme, palette, palette_in};
 use crate::ui::*;
 use crate::updates::{EVERY, ONLY};
@@ -450,7 +451,9 @@ fn keys(cx: &App) -> Div {
             "Novels",
             &[
                 ("Space, ↑ ↓", "Go down and up"),
-                ("L", "Read aloud"),
+                ("L", "Read aloud, and a click on a sentence moves the voice"),
+                ("M, or hold", "Mark a sentence, or write a note"),
+                ("/", "Search, and everything marked"),
                 ("N, P", "Next and previous chapter"),
                 ("+ −", "Size of the letters"),
                 ("A", "Move on by itself"),
@@ -677,6 +680,16 @@ fn reading_aloud(cx: &App) -> Vec<Row> {
         let hear =
             button("hear-voice", "Hear it", Some("play"), Tone::Quiet, cx).on_click(|_, _, cx| listen::hear_sample(cx));
         rows.push(Row::new("Try it", "Three sentences, with what is chosen here.").control(hear));
+    }
+    if search::is_here(&core) {
+        let remove = icon_button("remove-meaning", "trash-2", "Remove search by meaning", cx).on_click(|_, _, cx| {
+            if let Err(error) = search::remove(&Core::get(cx)) {
+                say(format!("It was not removed. {error}"), cx);
+            }
+            cx.refresh_windows();
+        });
+        let about = format!("Finds passages in novels by what they are about. {} MB.", search::size() / 1_000_000);
+        rows.push(Row::new("Search by meaning", about).control(remove));
     }
     rows
 }

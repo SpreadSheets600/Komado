@@ -1,8 +1,9 @@
 use crate::core::Core;
 use crate::extensions::Package;
+use crate::marks::Mark;
 use crate::model::{Entry, Kind, Link, Progress, Work, number_in};
 use crate::setup;
-use crate::store::now;
+use crate::store::{Bookmark, now};
 use crate::trackers;
 use anyhow::{Context as _, Result, bail, ensure};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
@@ -57,6 +58,10 @@ pub struct Kept {
     pub links: Vec<Link>,
     #[serde(default)]
     pub tracks: Vec<(String, String, String)>,
+    #[serde(default)]
+    pub bookmarks: Vec<Bookmark>,
+    #[serde(default)]
+    pub marks: Vec<Mark>,
     #[serde(skip)]
     pub entries: Vec<Entry>,
 }
@@ -475,6 +480,8 @@ fn tachiyomi_title(
         progress,
         links: vec![link],
         tracks,
+        bookmarks: Vec::new(),
+        marks: Vec::new(),
         entries,
     }))
 }
@@ -589,6 +596,8 @@ mod tests {
             progress: vec![Row::new(Progress { entry: "n1".into(), done: true, ..Progress::default() }, 9)],
             links: Vec::new(),
             tracks: vec![("Kitsu".into(), "7".into(), "A".into())],
+            bookmarks: Vec::new(),
+            marks: Vec::new(),
             entries: Vec::new(),
         };
         let backup = Backup { komado: 1, works: vec![kept.clone()], ..Backup::default() };

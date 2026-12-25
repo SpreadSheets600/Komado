@@ -1,17 +1,21 @@
-use crate::aloud::{self, Now};
-use crate::app::{Route, back, swap};
+use crate::aloud::{self, Now, Sleep};
+use crate::app::{Route, Search, back, swap};
 use crate::art::{self, ArtKey, Fit, Origin};
 use crate::assets;
 use crate::core::Core;
 use crate::downloads;
 use crate::extensions::from_fastest;
+use crate::marks::{Mark, texts};
 use crate::mascot::Pose;
 use crate::model::{Block, BlockKind, Entry, Progress, Work, neighbour};
-use crate::pages::listen;
+use crate::overlay::{Ask, Item, form, menu, say};
+use crate::pages::find::{self, Here};
 use crate::pages::reader::{PAST_END, bottom_bar, chapter_end, chapters_menu, top_bar};
 use crate::pages::stay_awake;
-use crate::theme::{Paper, READING, SANS, WARMTH, palette};
+use crate::pages::{give, listen};
+use crate::theme::{MARKS, Paper, READING, SANS, WARMTH, palette};
 use crate::ui::*;
+use crate::voice::sentence_at;
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use serde::{Deserialize, Serialize};
@@ -41,6 +45,14 @@ impl Default for Look {
     }
 }
 
+const SHORT: usize = 400;
+
+struct Placed {
+    block: usize,
+    range: Range<usize>,
+    mark: Mark,
+}
+
 pub struct Novel {
     pub focus: FocusHandle,
     work: Work,
@@ -61,12 +73,17 @@ pub struct Novel {
     done: bool,
     ahead: Option<Task<()>>,
     aloud: Option<Now>,
+    moving: Option<Sleep>,
+    marks: Vec<Placed>,
+    pointed: Option<(usize, Range<usize>)>,
+    sought: Option<usize>,
+    found: Option<usize>,
     _closed: Subscription,
     _awake: Task<()>,
 }
 
 impl Novel {
-    pub fn new(work: Work, entries: Arc<Vec<Entry>>, ix: usize, cx: &mut Context<Self>) -> Self {
+    pub fn new(work: Work, entries: Arc<Vec<Entry>>, ix: usize, sought: Option<usize>, cx: &mut Context<Self>) -> Self {
         static FONTS: Once = Once::new();
         FONTS.call_once(|| {
             if let Err(error) = cx.text_system().add_fonts(assets::reading_fonts().map(Into::into).into()) {
@@ -84,6 +101,11 @@ impl Novel {
                     novel.update(cx, |novel, cx| novel.scrolled(range, scrolled, cx)).ok();
                 });
             }
+        });
+        let elsewhere = |now: &Now| now.work.key == work.key && now.entries[now.ix].key() != entries[ix].key();
+        let moving = aloud::now().filter(elsewhere).and_then(|now| {
+            aloud::stop();
+            (!now.paused).then_some(now.sleep)
         });
         let mut novel = Self {
             focus: cx.focus_handle(),
@@ -105,6 +127,11 @@ impl Novel {
             done: false,
             ahead: None,
             aloud: None,
+            moving,
+            marks: Vec::new(),
+            pointed: None,
+            sought,
+            found: None,
             _closed: cx.on_release(|novel, cx| {
                 if novel.done {
                     Core::get(cx).finished(&novel.work, &novel.entries, novel.ix);
@@ -130,6 +157,8 @@ impl Novel {
             self.ix = ix;
             self.done = false;
             self.ahead = None;
+            self.found = None;
+            self.pointed = None;
             self.blocks.clear();
             return self.load(cx);
         }
@@ -147,7 +176,144 @@ impl Novel {
         }
         self.auto = None;
         self.settings = false;
-        listen::listen(self.work.clone(), self.entries.clone(), self.ix, self.at, window, cx);
+        listen::listen(self.work.clone(), self.entries.clone(), self.ix, (self.at, 0), window, cx);
+    }
+
+    fn listen_from(&mut self, block: usize, sentence: Range<usize>, window: &Window, cx: &mut Context<Self>) {
+        if self.aloud.is_some() {
+            return aloud::go_to(block, sentence);
+        }
+        self.auto = None;
+        self.settings = false;
+        listen::listen(self.work.clone(), self.entries.clone(), self.ix, (block, sentence.start), window, cx);
+    }
+
+    pub fn ix(&self) -> usize {
+        self.ix
+    }
+
+    pub fn place_marks(&mut self, cx: &mut Context<Self>) {
+        let (key, texts) = (self.entry().key(), texts(&self.blocks));
+        let marks = Core::get(cx).store.marks(&self.work.key).unwrap_or_default();
+        let here = marks.into_iter().filter(|mark| mark.entry == key);
+        self.marks = here
+            .filter_map(|mark| {
+                let (block, range) = mark.place(&texts)?;
+                Some(Placed { block, range, mark })
+            })
+            .collect();
+        cx.notify();
+    }
+
+    fn keep(&mut self, mark: &Mark, cx: &mut Context<Self>) {
+        self.changed(Core::get(cx).store.set_mark(&self.work, mark), cx);
+    }
+
+    fn changed(&mut self, saved: Result<()>, cx: &mut Context<Self>) {
+        if let Err(error) = saved {
+            say(format!("That was not saved. {error}"), cx);
+        }
+        self.place_marks(cx);
+    }
+
+    fn sentence_menu(&self, block: usize, byte: usize, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let text = self.blocks[block].text();
+        let marked = self.marks.iter().find(|placed| placed.block == block && placed.range.contains(&byte));
+        let Some(range) = marked.map(|placed| placed.range.clone()).or_else(|| sentence_at(&text, byte)) else {
+            return;
+        };
+        let mark = marked.map(|placed| placed.mark.clone()).unwrap_or_else(|| Mark {
+            entry: self.entry().key(),
+            label: self.entry().label(self.work.kind),
+            block,
+            start: range.start,
+            words: text[range.clone()].to_owned(),
+            color: 0,
+            note: String::new(),
+            at: 0,
+        });
+        let novel = cx.weak_entity();
+        menu(mark.words.clone(), at, window, cx, move |_| {
+            let act = |act: fn(&mut Self, &Mark, &mut Window, &mut Context<Self>)| {
+                let (novel, mark) = (novel.clone(), mark.clone());
+                move |window: &mut Window, cx: &mut App| {
+                    novel.update(cx, |novel, cx| act(novel, &mark, window, cx)).ok();
+                }
+            };
+            let colored = |color: u8| {
+                let (novel, mark) = (novel.clone(), mark.clone().colored(color));
+                move |_: &mut Window, cx: &mut App| {
+                    novel.update(cx, |novel, cx| novel.keep(&mark, cx)).ok();
+                }
+            };
+            let (from, range) = (novel.clone(), range.clone());
+            let mut items = vec![Item::new("Read aloud from here", "headphones", move |window, cx| {
+                from.update(cx, |novel, cx| novel.listen_from(block, range.clone(), window, cx)).ok();
+            })];
+            items.extend(
+                MARKS
+                    .iter()
+                    .zip(1..)
+                    .map(|((name, color), ix)| Item::color(*name, *color, mark.color == ix, colored(ix))),
+            );
+            let kept = if mark.is_kept() && mark.color == 0 { "bookmark-check" } else { "bookmark" };
+            items.push(Item::new("Bookmark", kept, colored(0)));
+            let note = if mark.note.is_empty() { "Write a note" } else { "Change the note" };
+            items.push(Item::new(note, "pencil", act(Self::write_note)));
+            items.push(Item::new(
+                "Copy",
+                "layers",
+                act(|_, mark, _, cx| {
+                    give(mark.words.clone(), "Copied.", cx);
+                }),
+            ));
+            if mark.is_kept() {
+                items.push(Item::new(
+                    "Take the mark away",
+                    "trash-2",
+                    act(|novel, mark, _, cx| {
+                        novel.changed(Core::get(cx).store.remove_mark(&novel.work.key, mark), cx);
+                    }),
+                ));
+            }
+            items
+        });
+    }
+
+    fn write_note(&mut self, mark: &Mark, window: &mut Window, cx: &mut Context<Self>) {
+        let ask = Ask { text: mark.note.clone(), ..Ask::new("A note, if you like") };
+        let (novel, words, mark) = (cx.weak_entity(), mark.words.clone(), mark.clone());
+        form("Note", words, vec![ask], "Save", window, cx, move |texts, _, cx| {
+            let mark = mark.clone().noted(texts.concat());
+            novel.update(cx, |novel, cx| novel.keep(&mark, cx)).ok();
+        });
+    }
+
+    fn mark_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let read = self.aloud.as_ref().and_then(|now| now.place.clone()).map(|(block, range)| (block, range.start));
+        let first = || (self.at..self.blocks.len()).find(|block| !self.blocks[*block].text().trim().is_empty());
+        let Some((block, byte)) = read.or_else(|| Some((first()?, 0))) else { return };
+        let room = window.viewport_size();
+        let at = point((room.width - px(270.)) / 2., room.height * 0.25);
+        self.sentence_menu(block.min(self.blocks.len() - 1), byte, at, window, cx);
+    }
+
+    fn find(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.auto = None;
+        let here = Here { novel: cx.weak_entity(), ix: self.ix, texts: texts(&self.blocks) };
+        find::open(self.work.clone(), self.entries.clone(), Some(here), window, cx);
+    }
+
+    pub fn seek(&mut self, block: usize, cx: &mut Context<Self>) {
+        let moved = self.marks.iter().find(|placed| placed.mark.block == block).map(|placed| placed.block);
+        let block = moved.unwrap_or(block).min(self.blocks.len().saturating_sub(1));
+        self.found = Some(block);
+        self.controls = false;
+        self.settings = false;
+        self.go_to(block, cx);
+        if block > 0 && self.blocks[block - 1].text().len() < SHORT {
+            self.list.scroll_to(ListOffset { item_ix: block, offset_in_item: px(0.) });
+        }
     }
 
     fn entry(&self) -> &Entry {
@@ -187,8 +353,20 @@ impl Novel {
         let heard = self.aloud.as_ref().and_then(|now| now.place.as_ref()).map(|(block, _)| block + 1);
         self.blocks = blocks;
         self.list.reset(self.blocks.len() + 2);
-        self.go_to(heard.unwrap_or(left).saturating_sub(1), cx);
-        self.hide_soon(cx);
+        self.place_marks(cx);
+        match self.sought.take() {
+            Some(block) => self.seek(block, cx),
+            None => {
+                self.go_to(heard.unwrap_or(left).saturating_sub(1), cx);
+                self.hide_soon(cx);
+            }
+        }
+        if let Some(sleep) = self.moving.take() {
+            let from = (self.found.unwrap_or(self.at), 0);
+            aloud::start(Core::get(cx), self.work.clone(), self.entries.clone(), self.ix, from);
+            aloud::sleep(sleep);
+            listen::follow(cx);
+        }
     }
 
     fn go_to(&mut self, block: usize, cx: &mut Context<Self>) {
@@ -365,6 +543,7 @@ impl Novel {
             "f" => window.toggle_fullscreen(),
             "a" => self.toggle_auto(window, cx),
             "l" => self.listen(window, cx),
+            "m" => self.mark_here(window, cx),
             "s" => {
                 self.settings = !self.settings;
                 self.show_controls(true, cx);
@@ -382,7 +561,12 @@ impl Novel {
         let column = div().w_full().max_w(px(self.look.width as f32));
         let content = match ix {
             0 => self.name(column, cx),
-            ix if ix <= self.blocks.len() => self.block(ix - 1, column, window, cx),
+            ix if ix <= self.blocks.len() => {
+                let found = self.found == Some(ix - 1);
+                let side = || div().absolute().left(px(-14.)).top_0().bottom(px(size)).w(px(4.)).bg(palette(cx).accent);
+                let side = found.then(side);
+                self.block(ix - 1, column, window, cx).relative().children(side)
+            }
             _ => {
                 let end = chapter_end(&self.work, &self.entries, self.ix, cx).on_click(cx.listener(
                     |novel, _, window, cx| {
@@ -433,24 +617,20 @@ impl Novel {
         let size = self.look.size as f32;
         let block = &self.blocks[ix];
         let column = column.pb(px(size));
-        let place = self.aloud.as_ref().and_then(|now| now.place.as_ref());
-        let mark = palette(cx).accent.opacity(0.3);
-        let said = place.filter(|(at, _)| *at == ix).map(|(_, range)| (range.clone(), mark));
         match block.kind {
-            BlockKind::Text => column.child(styled(block, said)),
+            BlockKind::Text => column.child(self.words(ix, cx)),
             BlockKind::Heading => {
                 let large = size * 1.3;
-                let text = styled(block, said);
                 column
                     .pt(px(size))
                     .text_size(px(large))
                     .line_height(px(large * 1.35))
                     .font_weight(FontWeight::BOLD)
-                    .child(text)
+                    .child(self.words(ix, cx))
             }
             BlockKind::Quote => {
                 let bar = div().flex_none().w(px(4.)).bg(ink.opacity(0.3));
-                let text = div().flex_1().min_w_0().text_color(ink.opacity(0.8)).child(styled(block, said));
+                let text = div().flex_1().min_w_0().text_color(ink.opacity(0.8)).child(self.words(ix, cx));
                 column.flex().gap(px(16.)).child(bar).child(text)
             }
             BlockKind::Break => {
@@ -479,6 +659,74 @@ impl Novel {
                 }
             }
         }
+    }
+
+    fn words(&self, ix: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+        let accent = palette(cx).accent;
+        let ground = |color: Hsla| HighlightStyle { background_color: Some(color), ..Default::default() };
+        let mut layers: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+        for placed in self.marks.iter().filter(|placed| placed.block == ix) {
+            let mark = &placed.mark;
+            let color = (mark.color as usize).checked_sub(1).and_then(|at| MARKS.get(at)).map(|(_, color)| *color);
+            let lined = color.is_none() || !mark.note.is_empty();
+            let underline = UnderlineStyle { thickness: px(2.), color: Some(color.unwrap_or(accent)), wavy: false };
+            let style = HighlightStyle {
+                background_color: color.map(|color| color.opacity(0.35)),
+                underline: lined.then_some(underline),
+                ..Default::default()
+            };
+            layers.push((placed.range.clone(), style));
+        }
+        let aloud = self.aloud.is_some();
+        let pointed = self.pointed.as_ref().filter(|(at, _)| aloud && *at == ix);
+        layers.extend(pointed.map(|(_, range)| (range.clone(), ground(accent.opacity(0.14)))));
+        let place = self.aloud.as_ref().and_then(|now| now.place.as_ref()).filter(|(at, _)| *at == ix);
+        let said = place.map(|(_, range)| range.clone());
+        layers.extend(said.clone().map(|range| (range, ground(accent.opacity(0.3)))));
+        let text = styled(&self.blocks[ix], layers);
+        let layout = text.layout().clone();
+        let words = div().id(("words", ix)).min_w_0().child(text).on_aux_click(cx.listener({
+            let layout = layout.clone();
+            move |novel, event: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                let byte = layout.index_for_position(event.position()).unwrap_or_else(|near| near);
+                novel.sentence_menu(ix, byte, event.position(), window, cx);
+            }
+        }));
+        if !aloud {
+            return words;
+        }
+        words
+            .cursor_pointer()
+            .on_mouse_move(cx.listener({
+                let layout = layout.clone();
+                move |novel, event: &MouseMoveEvent, _, cx| {
+                    let byte = layout.index_for_position(event.position).ok();
+                    let sentence =
+                        byte.and_then(|byte| sentence_at(&novel.blocks.get(ix)?.text(), byte)).map(|range| (ix, range));
+                    if novel.pointed != sentence {
+                        novel.pointed = sentence;
+                        cx.notify();
+                    }
+                }
+            }))
+            .on_hover(cx.listener(move |novel, on: &bool, _, cx| {
+                if !on && novel.pointed.as_ref().is_some_and(|(at, _)| *at == ix) {
+                    novel.pointed = None;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |novel, event: &ClickEvent, _, cx| {
+                let Ok(byte) = layout.index_for_position(event.position()) else { return };
+                if said.as_ref().is_some_and(|said| said.contains(&byte)) {
+                    return;
+                }
+                let text = novel.blocks.get(ix).map(Block::text).unwrap_or_default();
+                if let Some(sentence) = sentence_at(&text, byte) {
+                    cx.stop_propagation();
+                    aloud::go_to(ix, sentence);
+                }
+            }))
     }
 
     fn picture(&self, block: &Block) -> Option<ArtKey> {
@@ -589,7 +837,9 @@ impl Novel {
             icon_button(id, name, label, cx)
                 .on_click(cx.listener(move |novel, _, window, cx| novel.open_beside(forward, window, cx)))
         };
-        let top = top_bar(&self.work, self.entry(), window, cx).child(
+        let search = icon_button("find", "search", "Search and marks", cx)
+            .on_click(cx.listener(|novel, _, window, cx| novel.find(window, cx)));
+        let top = top_bar(&self.work, self.entry(), window, cx).child(search).child(
             icon_button("chapters", "list", "Chapters", cx).on_click(cx.listener(
                 |novel, event: &ClickEvent, window, cx| {
                     chapters_menu(&novel.work, &novel.entries, novel.ix, event.position(), window, cx)
@@ -629,7 +879,7 @@ impl Novel {
     }
 }
 
-fn styled(block: &Block, said: Option<(Range<usize>, Hsla)>) -> StyledText {
+fn styled(block: &Block, layers: Vec<(Range<usize>, HighlightStyle)>) -> StyledText {
     let mut text = String::new();
     let mut marks = Vec::new();
     for run in &block.runs {
@@ -644,11 +894,12 @@ fn styled(block: &Block, said: Option<(Range<usize>, Hsla)>) -> StyledText {
             marks.push((start..text.len(), style));
         }
     }
-    let said = said.filter(|(range, _)| text.get(range.clone()).is_some()).map(|(range, color)| {
-        let end = range.start + text[range.clone()].trim_end().len();
-        (range.start..end, HighlightStyle { background_color: Some(color), ..Default::default() })
+    let layers = layers.into_iter().filter_map(|(range, style)| {
+        let end = range.start + text.get(range.clone())?.trim_end().len();
+        Some((range.start..end, style))
     });
-    StyledText::new(text).with_highlights(combine_highlights(marks, said))
+    let highlights: Vec<_> = combine_highlights(marks, layers).collect();
+    StyledText::new(text).with_highlights(highlights)
 }
 
 pub async fn fetch_text(core: &Core, work: &Work, entry: &Entry) -> Result<Vec<Block>> {
@@ -683,12 +934,14 @@ impl Render for Novel {
             .id("novel")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .on_action(cx.listener(|novel, _: &Search, window, cx| novel.find(window, cx)))
             .relative()
             .size_full()
             .bg(if self.blocks.is_empty() { colors.bg } else { self.look.paper.colors(&colors).0 })
             .child(div().id("text").size_full().child(body).on_scroll(cx.listener(Self::pulled)).on_click(cx.listener(
                 |novel, _, _, cx| {
                     let stopped = novel.auto.take().is_some();
+                    novel.found = None;
                     novel.show_controls(stopped || !novel.controls, cx);
                 },
             )))

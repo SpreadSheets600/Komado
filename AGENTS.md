@@ -46,6 +46,9 @@ those images after any UI change.
 | `src/store.rs` | SQLite: library, progress, settings |
 | `src/voice.rs` | The voices novels are read with: two models and their files, who reads, and a chapter in sentences |
 | `src/pages/chat.rs` | What people in a party write to each other. It is kept in memory, and gone with the party |
+| `src/marks.rs` | Sentences someone marked in a novel, found again when the chapter changed |
+| `src/search.rs` | Searching novels, by words and by meaning, and the small model for the second |
+| `src/pages/find.rs` | The dialog that searches a novel and lists its marks |
 | `src/aloud.rs` | Reading a novel aloud, from chapter to chapter, whichever page is open |
 | `src/party/` | Watching together: `mod.rs` who is there and what they are told, `pace.rs` how players stay in step, `share.rs` the video from the host to the guests, `talk.rs` the voices |
 | `src/updates.rs` | Looking for new episodes and chapters |

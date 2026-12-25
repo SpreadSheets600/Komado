@@ -10,22 +10,25 @@ use crate::ui::*;
 use crate::voice::{self, Model, SPEEDS};
 use gpui::{prelude::*, *};
 use std::{
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 const LOOK: Duration = Duration::from_millis(120);
 
-pub fn listen(work: Work, entries: Arc<Vec<Entry>>, ix: usize, block: usize, window: &Window, cx: &mut App) {
+pub fn listen(work: Work, entries: Arc<Vec<Entry>>, ix: usize, from: (usize, usize), window: &Window, cx: &mut App) {
     let core = Core::get(cx);
     let lang = aloud::spoken_in(&core, &work);
     let model = Model::reader(&core, &lang);
     if model.is_here(&core) {
-        aloud::start(core, work, entries, ix, block);
+        aloud::start(core, work, entries, ix, from);
         return follow(cx);
     }
     let view = cx.new(|_| Fetching {
-        asked: Some((work, entries, ix, block)),
+        asked: Some((work, entries, ix, from)),
         model,
         offers: Model::for_language(&lang),
         state: State::Asks,
@@ -48,7 +51,11 @@ pub fn hear_sample(cx: &mut App) {
     .detach();
 }
 
-fn follow(cx: &mut App) {
+pub fn follow(cx: &mut App) {
+    static FOLLOWED: AtomicBool = AtomicBool::new(false);
+    if FOLLOWED.swap(true, Ordering::Relaxed) {
+        return;
+    }
     cx.spawn(async move |cx| {
         let mut seen = None;
         loop {
@@ -60,6 +67,7 @@ fn follow(cx: &mut App) {
                 cx.update(|cx| say(trouble, cx));
             }
             if !on {
+                FOLLOWED.store(false, Ordering::Relaxed);
                 return;
             }
             cx.background_executor().timer(LOOK).await;
@@ -74,8 +82,10 @@ enum State {
     Failed(String),
 }
 
+type Asked = (Work, Arc<Vec<Entry>>, usize, (usize, usize));
+
 struct Fetching {
-    asked: Option<(Work, Arc<Vec<Entry>>, usize, usize)>,
+    asked: Option<Asked>,
     model: Model,
     offers: Vec<Model>,
     state: State,
@@ -115,8 +125,8 @@ impl Fetching {
                     handle
                         .update(cx, |_, window, cx| {
                             overlay::close(window, cx);
-                            if let Some((work, entries, ix, block)) = asked {
-                                listen(work, entries, ix, block, window, cx);
+                            if let Some((work, entries, ix, from)) = asked {
+                                listen(work, entries, ix, from, window, cx);
                             }
                             cx.refresh_windows();
                         })
