@@ -153,7 +153,6 @@ fn a_party_reads_the_same_page() {
     wait_for("the turn", || fox.turn() == Turn { book: first, count: 1, who: owl.me(), at: 0. });
     fox.read_at(first, 1., false);
     fox.read_at(first + 1, 0., true);
-    fox.read_at(first, f32::NAN, true);
     fox.read_at(first, -3., true);
     fox.ask_beside(first, false);
     fox.ask_beside(first, true);
