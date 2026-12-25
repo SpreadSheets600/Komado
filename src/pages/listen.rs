@@ -82,8 +82,10 @@ enum State {
     Failed(String),
 }
 
+type Asked = (Work, Arc<Vec<Entry>>, usize, (usize, usize));
+
 struct Fetching {
-    asked: Option<(Work, Arc<Vec<Entry>>, usize, (usize, usize))>,
+    asked: Option<Asked>,
     model: Model,
     offers: Vec<Model>,
     state: State,

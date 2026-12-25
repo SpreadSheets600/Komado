@@ -148,8 +148,7 @@ impl Meaning {
         let bytes = fs::read(folder.join(ROWS))?;
         let (long, rest) = bytes.split_first_chunk().context("The search by meaning is damaged.")?;
         let rows = rest.get(u64::from_le_bytes(*long) as usize..).context("The search by meaning is damaged.")?;
-        let rows: Vec<f32> =
-            rows.chunks_exact(4).map(|four| f32::from_le_bytes([four[0], four[1], four[2], four[3]])).collect();
+        let rows: Vec<f32> = rows.as_chunks().0.iter().map(|four| f32::from_le_bytes(*four)).collect();
         ensure!(rows.len() == vocabulary.len() * WIDE, "The search by meaning is damaged.");
         Ok(Self { vocabulary, rows })
     }
