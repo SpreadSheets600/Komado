@@ -146,7 +146,7 @@ fn show(now: Option<Now>, cx: &mut App) -> Result<(), souvlaki::Error> {
 
 fn attach(cx: &mut App) -> Result<MediaControls, souvlaki::Error> {
     #[cfg(windows)]
-    let hwnd = crate::app::handle(cx);
+    let hwnd = crate::app::native(cx);
     #[cfg(not(windows))]
     let hwnd = None;
     let mut controls = MediaControls::new(PlatformConfig { display_name: "Komado", dbus_name: "komado", hwnd })?;

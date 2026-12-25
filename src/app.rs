@@ -241,7 +241,7 @@ pub fn follow_links(cx: &mut App) {
 }
 
 #[cfg(windows)]
-pub fn handle(cx: &mut App) -> Option<*mut std::ffi::c_void> {
+pub fn native(cx: &mut App) -> Option<*mut std::ffi::c_void> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let main = cx.global::<Nav>().window;
     main.update(cx, |_, window, _| match HasWindowHandle::window_handle(window).ok()?.as_raw() {
