@@ -167,6 +167,7 @@ fn get(release: Release, cx: &mut App) {
     let (tell, mut told) = mpsc::unbounded();
     let wanted = release.clone();
     let getting = blocking::unblock(move || {
+        tidy(&core);
         bring(&core, &wanted, move |part| {
             tell.unbounded_send((part * 100.) as u8).ok();
         })
@@ -341,12 +342,15 @@ fn swap(root: &std::path::Path, new: &std::path::Path, old: &std::path::Path) ->
 }
 
 pub fn tidy(core: &Core) {
-    if let Ok(folder) = folder(core)
-        && folder.exists()
-        && let Err(error) = fs::remove_dir_all(&folder)
-    {
-        log::warn!("what is left of an update: {error}");
-    }
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Ok(folder) = folder(core)
+            && folder.exists()
+            && let Err(error) = fs::remove_dir_all(&folder)
+        {
+            log::warn!("what is left of an update: {error}");
+        }
+    });
 }
 
 #[cfg(test)]
