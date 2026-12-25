@@ -17,6 +17,7 @@ TABLES = {
     "extensions": 1,
     "settings": 3,
 }
+WHERE_KOMADO_IS = "local.links"
 
 
 def fill(db, folder):
@@ -55,7 +56,9 @@ def fill(db, folder):
 
 def rows(db):
     db.row_factory = sqlite3.Row
-    return {table: [dict(row) for row in db.execute(f"SELECT * FROM {table}")] for table in TABLES}
+    found = {table: [dict(row) for row in db.execute(f"SELECT * FROM {table}")] for table in TABLES}
+    found["settings"] = [row for row in found["settings"] if row["key"] != WHERE_KOMADO_IS]
+    return found
 
 
 def compare(before, after):
