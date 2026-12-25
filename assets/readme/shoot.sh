@@ -38,11 +38,14 @@ phone() { shoot "$1" 390 844 "${@:2}"; }
 
 episode=https://www.peppercarrot.com/0_sources/ep14_The-Dragon-s-Tooth
 mkdir -p "$own/Pepper & Carrot/Episode 14" "$own/Sintel"
+fetch() {
+    curl -sSfL --retry 6 --retry-all-errors --retry-delay 10 -o "$1" "$2" || exit 1
+}
 for page in 0{1..7}; do
-    curl -sfo "$own/Pepper & Carrot/Episode 14/$page.jpg" "$episode/hi-res/en_Pepper-and-Carrot_by-David-Revoy_E14P$page.jpg"
+    fetch "$own/Pepper & Carrot/Episode 14/$page.jpg" "$episode/hi-res/en_Pepper-and-Carrot_by-David-Revoy_E14P$page.jpg"
 done
-curl -sfo "$own/Pepper & Carrot/cover.jpg" "$episode/low-res/Pepper-and-Carrot_by-David-Revoy_E14.jpg"
-curl -sfLo "$own/Sintel/Episode 1.mp4" https://download.blender.org/durian/trailer/sintel_trailer-1080p.mp4
+fetch "$own/Pepper & Carrot/cover.jpg" "$episode/low-res/Pepper-and-Carrot_by-David-Revoy_E14.jpg"
+fetch "$own/Sintel/Episode 1.mp4" https://download.blender.org/durian/trailer/sintel_trailer-1080p.mp4
 ffmpeg -v error -ss 23 -i "$own/Sintel/Episode 1.mp4" -frames:v 1 "$own/Sintel/cover.jpg"
 
 desk welcome welcome 40
