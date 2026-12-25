@@ -54,6 +54,7 @@ mod updates;
 mod video;
 mod voice;
 mod waves;
+mod year;
 
 use crate::core::Core;
 use gpui::{

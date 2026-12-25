@@ -530,6 +530,9 @@ impl Root {
         if screen == "surprise" {
             return pages::surprise::open(window, cx);
         }
+        if screen == "year" {
+            return self.activity.update(cx, |page, cx| page.show_year(cx));
+        }
         match screen.strip_prefix("settings:") {
             Some("subtitles") => pages::subtitles::edit(window, cx),
             Some("connect") => pages::connect::open(Service::AniList, window, cx),
@@ -1048,7 +1051,7 @@ fn first_screen(name: &str, cx: &App) -> Option<Route> {
         "browse" => Tab::Browse,
         "library" => Tab::Library,
         "calendar" => Tab::Calendar,
-        "activity" => Tab::Activity,
+        "activity" | "year" => Tab::Activity,
         "downloads" => Tab::Downloads,
         "extensions" => Tab::Extensions,
         screen if screen == "settings" || screen.starts_with("settings:") => Tab::Settings,

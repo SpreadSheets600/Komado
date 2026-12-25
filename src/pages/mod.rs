@@ -27,6 +27,7 @@ pub mod title;
 pub mod together;
 pub mod tracking;
 pub mod welcome;
+pub mod year;
 
 use gpui::{App, AppContext, Task};
 

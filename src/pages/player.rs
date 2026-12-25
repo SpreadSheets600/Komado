@@ -1425,6 +1425,12 @@ impl Shape {
     }
 }
 
+fn dimmed(cx: &App) -> impl IntoElement {
+    let color = palette(cx).bg;
+    let slowly = Animation::new(Duration::from_millis(260));
+    div().absolute().inset_0().with_animation("dimmed", slowly, move |el, t| el.bg(color.opacity(0.72 * t)))
+}
+
 impl Render for Player {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let small = self.small;
@@ -1446,11 +1452,13 @@ impl Render for Player {
                     .occlude()
                     .on_click(cx.listener(|player, _, _, cx| player.open(cx)))
             });
-            Some(centre.p(px(24.)).child(notice(Pose::Worry, "This episode did not open", error, cx).children(again)))
+            let trouble = notice(Pose::Worry, "This episode did not open", error, cx).relative().children(again);
+            Some(centre.p(px(24.)).child(dimmed(cx)).child(trouble))
         } else if self.opening || self.state.waiting || self.state.seeking {
-            Some(centre.child(loading("player-loading", cx)))
+            Some(centre.child(dimmed(cx)).child(loading("player-loading", cx).relative()))
         } else if let Some(text) = self.party().and_then(|party| party.waits_for()) {
-            Some(centre.flex_col().gap(px(8.)).child(loading("player-waits", cx)).child(fact(text, cx)))
+            let waits = loading("player-waits", cx).relative();
+            Some(centre.flex_col().gap(px(8.)).child(dimmed(cx)).child(waits).child(fact(text, cx)))
         } else {
             self.after(cx).map(|after| centre.child(after))
         };

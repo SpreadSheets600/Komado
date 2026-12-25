@@ -604,6 +604,7 @@ class PlayerActivity : Activity() {
 
     private fun load(on: Boolean) {
         busy.visibility = if (on) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.dim).animate().alpha(if (on) 1f else 0f).setDuration(260)
         findViewById<View>(R.id.middle).visibility = if (on) View.INVISIBLE else View.VISIBLE
     }
 

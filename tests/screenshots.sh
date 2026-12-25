@@ -112,6 +112,37 @@ shoot desktop-more 1440x900 title:16498 12 "mousemove 477 521 click 1 sleep 8 mo
 choose look.folded 1
 shoot desktop-folded 1440x900 home 12
 shoot desktop-folded-library 1440x900 library 8
+choose look.folded
+
+kept=$XDG_DATA_HOME
+XDG_DATA_HOME=$(mktemp -d)
+cp -r "$kept/komado" "$XDG_DATA_HOME/"
+python3 - "$XDG_DATA_HOME/komado/komado.db" <<'PY'
+import random
+import sqlite3
+import sys
+import time
+
+random.seed(7)
+db = sqlite3.connect(sys.argv[1])
+works = db.execute("SELECT key, kind FROM works WHERE saved_at IS NOT NULL ORDER BY key").fetchall()
+for back in range(1, 350):
+    for ix in range(random.choice([0, 0, 1, 1, 2, 4, 9])):
+        key, kind = random.choice(works[: 1 + back % len(works)])
+        long = 1440 if kind == "ANIME" else 20
+        at = int(time.time()) - back * 86400
+        row = (key, f"seeded-{back}-{ix}", "Seeded", long, long, at)
+        db.execute(
+            "INSERT INTO progress (work, entry, label, position, total, done, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?)", row
+        )
+db.commit()
+PY
+folders=${XDG_CONFIG_HOME:-$HOME/.config}
+mkdir -p "$folders" "$HOME/Pictures"
+echo 'XDG_PICTURES_DIR="$HOME/Pictures"' >"$folders/user-dirs.dirs"
+shoot phone-year 390x844 year 8
+shoot desktop-year 1440x900 year 8 "mousemove 1270 218 click 1 sleep 5"
+cp "$HOME"/Pictures/Komado/Komado*.png "$out/year-picture.png" || failed=1
 
 link=$(python3 tests/site/setup.py "$KOMADO_TEST_REPO" mangayomi.7.en mangayomi.8.en mangayomi.9.en lnreader.gone)
 for view in "desktop 1440x900" "phone 390x844"; do
