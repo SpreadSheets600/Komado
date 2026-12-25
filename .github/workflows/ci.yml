@@ -229,6 +229,9 @@ jobs:
         if: ${{ !cancelled() }}
       - run: tests/measure.sh komado/komado screenshots
         if: ${{ !cancelled() }}
+      - run: tests/update.sh komado/komado screenshots
+        if: ${{ !cancelled() }}
+        env: { GH_TOKEN: "${{ github.token }}" }
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with: { name: screenshots, path: screenshots }

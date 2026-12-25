@@ -1310,7 +1310,7 @@ pub fn bookmarks_menu(
 
 fn shade(angle: f32, cx: &App) -> Background {
     let bg = palette(cx).bg;
-    linear_gradient(angle, linear_color_stop(bg.opacity(0.96), 0.4), linear_color_stop(bg.opacity(0.), 1.))
+    linear_gradient(angle, linear_color_stop(bg.opacity(0.98), 0.72), linear_color_stop(bg.opacity(0.), 1.))
 }
 
 fn bar_side(window: &Window) -> Pixels {

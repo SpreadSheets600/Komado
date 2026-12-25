@@ -13,6 +13,7 @@ gh run watch --exit-status        # or: gh run view --log-failed
 gh run download -n screenshots    # what the UI looks like
 gh workflow run ci.yml --ref <branch> -f quick=true    # only format, lint and test: a minute
 gh workflow run ci.yml --ref <branch> -f files=true    # only the four files of a release, untested
+gh workflow run ci.yml --ref <branch> -f pictures=<run id>    # screenshots for the README, with that run's app
 ```
 
 Only `rustfmt` runs locally (`rustfmt --check src/main.rs src/lib.rs`): it formats, it does not build.
@@ -32,7 +33,7 @@ those images after any UI change.
 | `src/pages/` | One file per screen. `home.rs` is Home, Manga, Novels and Anime; `surprise.rs` is a title at random; `welcome.rs` is what someone new sees |
 | `src/waves.rs` | The dithered waves behind every page, and the rule that nothing moves when nobody is there |
 | `src/opening.rs` | What Komado opens with |
-| `assets/readme/draw.py` | The README's pictures, from a folder of screenshots taken at `GPUI_X11_SCALE_FACTOR=2`, and the one Komado has on a television |
+| `assets/readme/` | `shoot.sh` takes screenshots of a filled Komado (the job `pictures`), `draw.py` makes the README's pictures of them, and the one Komado has on a television |
 | `src/mascot.rs` | The cat that plays while something loads. Drawn by `assets/mascot/draw.py` |
 | `src/measure.rs` | How long frames take, with `KOMADO_MEASURE` |
 | `src/art.rs` | Images: disk cache, decoding, how much memory they take, and what goes once nobody is there |
@@ -116,6 +117,8 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
   system would. `KOMADO_PARTY=start:<code>|join:<code>|open` opens a party. CI uses all four.
 - `KOMADO_MEASURE=1` logs how long it takes to put a frame together, every five seconds. `tests/measure.sh` does it in
   CI with 2,000 titles, a video and a novel, and its numbers are in the log of that step.
+- `tests/update.sh` fills the library of the release before with titles, history and a download, opens it with this
+  Komado, and fails when a row is not the same.
 - `tests/site/anilist.py <port>` stands in for AniList, and `KOMADO_ANILIST=http://127.0.0.1:<port>` makes Komado
   ask it. Two-way sync is tested against it, never against someone's account.
 - No comments and no docstrings, in any language: names and structure say what code does, and commits why. The
