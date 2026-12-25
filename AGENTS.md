@@ -58,6 +58,7 @@ those images after any UI change.
 | `src/party/` | Being together: `mod.rs` who is there and what they are told, `pace.rs` how players stay in step, `book.rs` a chapter everybody reads and who is where, `share.rs` videos, pages and text from the host to the guests, `talk.rs` the voices |
 | `src/pages/company.rs` | Reading with a party, for both readers: who leads, who follows, and the bar with everybody in it |
 | `src/updates.rs` | Looking for new episodes and chapters |
+| `src/release.rs` | Komado renewing itself from its newest release: looking, getting, putting in, and what is left after |
 | `src/downloads.rs` | Episodes and chapters kept on the device |
 | `src/trackers.rs` | Lists on AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi |
 | `src/backup.rs` | The library as a file, and other apps' backups |
@@ -79,7 +80,7 @@ those images after any UI change.
 | `host/` | The Kotlin host that runs Mihon, Aniyomi, Mangayomi and LNReader extensions. From SCANCORE, see its README for how it stays current: `host.yml` opens an issue when theirs changed |
 | `android/` | The APK: manifest, icons, Media3 player. A module of the Gradle build in `host/` |
 | `vendor/gpui-mobile` | GPUI's Android backend, a pinned submodule |
-| `android/gpui-mobile.patch` | What Komado changes in it, applied by CI: the volume buttons |
+| `android/gpui-mobile.patch` | What Komado changes in it, applied by CI: the volume buttons, controllers, and the keyboard on the screen |
 
 ## Design
 
@@ -119,6 +120,11 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
   CI with 2,000 titles, a video and a novel, and its numbers are in the log of that step.
 - `tests/update.sh` fills the library of the release before with titles, history and a download, opens it with this
   Komado, and fails when a row is not the same.
+- `KOMADO_RELEASES=<url>` is asked for the newest release instead of GitHub (on Android `setprop
+  debug.komado.releases <url>`), and `KOMADO_OPEN=settings:update` takes it in. `tests/renew.py` does this in CI on
+  every platform.
+- A Komado renews itself with the program of the next one. So every release keeps the names of its four files, the
+  folder `komado` or `Komado.app` in them, and `--version` and `--renewed`.
 - `tests/site/anilist.py <port>` stands in for AniList, and `KOMADO_ANILIST=http://127.0.0.1:<port>` makes Komado
   ask it. Two-way sync is tested against it, never against someone's account.
 - No comments and no docstrings, in any language: names and structure say what code does, and commits why. The

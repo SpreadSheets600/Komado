@@ -87,6 +87,8 @@ switched off to read at your own pace.
 
 - An update from 0.10.0 keeps library, history, marks and downloads. This is tested with a database from 0.10.0.
 - All four files are built, tested on Linux, Windows and the Android emulator, and built for macOS.
+- **Komado updates itself**: it looks on GitHub when it opens, says so, and one press gets the new version, checks it,
+  puts it in and opens it. On Android the system asks once more. Whatever fails leaves the version that was there.
 - Notes that say what is new, what to know, and what could not be tested.
 
 ## Looked at, and not in 1.0.0

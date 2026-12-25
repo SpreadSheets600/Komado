@@ -40,6 +40,7 @@ mod party;
 mod pixel;
 #[cfg(not(target_os = "android"))]
 mod playing;
+mod release;
 mod search;
 mod setup;
 mod steer;
@@ -73,6 +74,7 @@ fn start(core: Core, cx: &mut App) {
     }
     cx.set_global(core);
     cx.set_global(updates::Updates::default());
+    cx.set_global(release::Step::default());
     input::bind_keys(cx);
     app::bind_keys(cx);
 
@@ -95,6 +97,7 @@ fn start(core: Core, cx: &mut App) {
     #[cfg(not(target_os = "android"))]
     controller::start(cx);
     updates::check_if_due(cx);
+    release::look_by_itself(cx);
     follow_downloads(cx);
     pages::settings::keep_own(cx);
     let core = Core::get(cx);
@@ -104,6 +107,7 @@ fn start(core: Core, cx: &mut App) {
         if let Err(error) = take_links(&core) {
             log::warn!("links will not open Komado: {error:#}");
         }
+        release::tidy(&core);
         if let Err(error) = backup::copy_today(&core) {
             log::warn!("keeping a copy of the library: {error:#}");
         }
@@ -189,9 +193,17 @@ fn first_size() -> Size<Pixels> {
 pub fn run() -> anyhow::Result<()> {
     use anyhow::Context as _;
 
+    let first = std::env::args().nth(1);
+    if first.as_deref() == Some(release::VERSION) {
+        println!(env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,komado=info")).init();
     let folders =
         directories::ProjectDirs::from("", "", "komado").context("There is no home folder to keep data in.")?;
+    if first.as_deref() == Some(release::RENEWED) {
+        links::wait_until_left(folders.data_dir())?;
+    }
     let Some(_door) = links::enter(folders.data_dir(), links::asked().as_deref())? else { return Ok(()) };
     let core = Core::open(folders.data_dir().into(), folders.cache_dir().into())?;
     let app = gpui_platform::application().with_assets(assets::Assets);

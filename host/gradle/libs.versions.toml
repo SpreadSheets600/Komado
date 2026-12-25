@@ -50,6 +50,7 @@ nanohttpd = "org.nanohttpd:nanohttpd:2.3.1"
 junit = "junit:junit:4.13.2"
 jcef = { module = "org.jetbrains.intellij.deps.jcef:jcef", version.ref = "jcef" }
 coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+androidx-core = "androidx.core:core:1.12.0"
 androidx-splashscreen = "androidx.core:core-splashscreen:1.0.1"
 media3-exoplayer = { module = "androidx.media3:media3-exoplayer", version.ref = "media3" }
 media3-hls = { module = "androidx.media3:media3-exoplayer-hls", version.ref = "media3" }

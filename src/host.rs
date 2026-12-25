@@ -68,6 +68,11 @@ impl Host {
         self.0.held.clone()
     }
 
+    #[cfg(not(target_os = "android"))]
+    pub fn stop(&self) {
+        self.0.link.lock().unwrap().take();
+    }
+
     pub fn rest(&self) {
         let inner = &self.0;
         let idle = inner.used.lock().unwrap().elapsed() > UNUSED;

@@ -36,6 +36,7 @@ android {
 
 dependencies {
     implementation(project(":android"))
+    implementation(libs.androidx.core)
     implementation(libs.androidx.splashscreen)
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.hls)

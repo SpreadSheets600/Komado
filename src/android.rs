@@ -569,6 +569,10 @@ pub fn save_file(path: &std::path::Path, name: &str) -> Result<()> {
     tell(PHONE, "keep", &json!({ "path": path, "name": name }).to_string())
 }
 
+pub fn install(path: &std::path::Path) -> Result<()> {
+    tell(PHONE, "install", &path.to_string_lossy())
+}
+
 pub fn downloading(now: Option<(&str, String)>) {
     let text = now.map(|(title, label)| json!({ "title": title, "body": label }).to_string());
     if let Err(error) = tell(PHONE, "downloading", &text.unwrap_or_default()) {

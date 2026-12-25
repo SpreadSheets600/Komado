@@ -58,8 +58,9 @@ and has the same repositories and extensions one press later. Your own videos an
 | [**macOS**](https://github.com/SpreadSheets600/Komado/releases/latest/download/komado-macos-arm64.zip) | Apple silicon. `brew install mpv` for video, then right-click and Open |
 | [**Android**](https://github.com/SpreadSheets600/Komado/releases/latest/download/komado-android-arm64.apk) | 9 or newer, 64-bit ARM |
 
-What changed is in the [releases](https://github.com/SpreadSheets600/Komado/releases). Press `?` in the app for its
-keys; backups, a PIN and everything else are in the settings, which have a search.
+Komado says when there is a new version, and one press puts it in. What changed is in the
+[releases](https://github.com/SpreadSheets600/Komado/releases). Press `?` in the app for its keys; backups, a PIN and
+everything else are in the settings, which have a search.
 
 ## Build it
 

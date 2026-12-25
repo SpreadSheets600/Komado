@@ -15,14 +15,17 @@ type Items = Rc<dyn Fn(&App) -> Vec<Item>>;
 type Submit = Rc<dyn Fn(Vec<String>, &mut Window, &mut App)>;
 type Back = Box<dyn FnOnce(&Core) -> Result<()>>;
 type After = Box<dyn FnOnce(&Core) + Send>;
+type Proposal = (&'static str, Box<dyn FnOnce(&mut App)>);
 
 const SAID: Duration = Duration::from_millis(3600);
 const OFFERED: Duration = Duration::from_secs(8);
+const PROPOSED: Duration = Duration::from_secs(20);
 
 struct Said {
     text: SharedString,
     back: Option<Back>,
     after: Option<After>,
+    proposal: Option<Proposal>,
 }
 
 pub struct Item {
@@ -164,7 +167,14 @@ pub fn form(
 
 pub fn say(text: impl Into<SharedString>, cx: &mut App) {
     let text = text.into();
-    app::with_overlay_later(cx, move |overlay, cx| overlay.tell(Said { text, back: None, after: None }, SAID, cx));
+    app::with_overlay_later(cx, move |overlay, cx| {
+        overlay.tell(Said { text, back: None, after: None, proposal: None }, SAID, cx)
+    });
+}
+
+pub fn propose(text: impl Into<SharedString>, label: &'static str, act: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+    let said = Said { text: text.into(), back: None, after: None, proposal: Some((label, Box::new(act))) };
+    app::with_overlay_later(cx, move |overlay, cx| overlay.tell(said, PROPOSED, cx));
 }
 
 pub fn offer(
@@ -173,7 +183,7 @@ pub fn offer(
     after: impl FnOnce(&Core) + Send + 'static,
     cx: &mut App,
 ) {
-    let said = Said { text: text.into(), back: Some(Box::new(back)), after: Some(Box::new(after)) };
+    let said = Said { text: text.into(), back: Some(Box::new(back)), after: Some(Box::new(after)), proposal: None };
     app::with_overlay_later(cx, move |overlay, cx| overlay.tell(said, OFFERED, cx));
 }
 
@@ -214,6 +224,13 @@ impl Overlay {
             Err(error) => say(format!("It could not be put back. {error}"), cx),
         }
         app::refresh(cx);
+        cx.notify();
+    }
+
+    fn accept(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, act)) = self.said.take().and_then(|said| said.proposal) {
+            cx.defer(act);
+        }
         cx.notify();
     }
 
@@ -414,6 +431,10 @@ impl Render for Overlay {
                 button("undo", "Undo", None, Tone::Quiet, cx)
                     .on_click(cx.listener(|overlay, _, _, cx| overlay.undo(cx)))
             });
+            let accept = said.proposal.as_ref().map(|(label, _)| {
+                button("accept", *label, None, Tone::Primary, cx)
+                    .on_click(cx.listener(|overlay, _, _, cx| overlay.accept(cx)))
+            });
             div()
                 .absolute()
                 .left_0()
@@ -430,7 +451,8 @@ impl Render for Overlay {
                             .items_center()
                             .gap(px(16.))
                             .child(div().flex_1().min_w_0().child(text.clone()))
-                            .children(undo),
+                            .children(undo)
+                            .children(accept),
                     )
                     .id("said")
                     .role(Role::Status)

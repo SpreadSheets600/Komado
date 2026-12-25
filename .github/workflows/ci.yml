@@ -183,6 +183,17 @@ jobs:
           if (@(Get-Process komado).Count -ne 1) { throw "A link opened Komado twice." }
           if (Test-Path "$env:APPDATA/komado/data/link") { throw "Komado did not take the link." }
           Stop-Process $app
+      - name: Take a new version in
+        if: ${{ !inputs.files && runner.os != 'Linux' }}
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            python3 tests/renew.py "komado-${{ matrix.name }}.zip" screencapture -x macos.png
+          else
+            python tests/renew.py "komado-${{ matrix.name }}.zip"
+          fi
+      - if: ${{ !inputs.files && !cancelled() && runner.os == 'macOS' }}
+        uses: actions/upload-artifact@v7
+        with: { name: macos-screenshot, path: macos.png, if-no-files-found: ignore }
       - if: ${{ !inputs.files && !cancelled() && runner.os == 'Windows' }}
         uses: actions/upload-artifact@v7
         with: { name: windows-screenshot, path: windows.png }
@@ -229,6 +240,9 @@ jobs:
         if: ${{ !cancelled() }}
       - run: tests/measure.sh komado/komado screenshots
         if: ${{ !cancelled() }}
+      - run: xvfb-run -a -s "-screen 0 1000x700x24" python3 tests/renew.py komado-linux-x64.tar.gz import -window root screenshots/renewed.png
+        if: ${{ !cancelled() }}
+        env: { WAYLAND_DISPLAY: "" }
       - run: tests/update.sh komado/komado screenshots
         if: ${{ !cancelled() }}
         env: { GH_TOKEN: "${{ github.token }}" }

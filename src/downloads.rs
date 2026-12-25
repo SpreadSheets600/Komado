@@ -26,7 +26,7 @@ const AT_ONCE: usize = 4;
 const CHUNK: u64 = 8 << 20;
 const TRIES: usize = 3;
 
-pub type File = (&'static str, u64, &'static str);
+pub type File<'a> = (&'a str, u64, &'a str);
 
 fn is_whole(folder: &Path, (name, size, _): &File) -> bool {
     fs::metadata(folder.join(name)).is_ok_and(|file| file.len() == *size)

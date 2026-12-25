@@ -279,6 +279,15 @@ pub fn renew(cx: &mut App) {
     });
 }
 
+pub fn is_in_use(cx: &App) -> bool {
+    let reads = cx
+        .global::<Nav>()
+        .root
+        .upgrade()
+        .is_some_and(|root| !matches!(root.read(cx).stack.last(), None | Some(Page::Welcome(_) | Page::Title(_))));
+    reads || aloud::is_on() || party::get().is_some()
+}
+
 pub fn go(route: Route, window: &Window, cx: &mut App) {
     with_root(window, cx, move |root, window, cx| root.go(route, window, cx));
 }
@@ -536,6 +545,10 @@ impl Root {
         match screen.strip_prefix("settings:") {
             Some("subtitles") => pages::subtitles::edit(window, cx),
             Some("connect") => pages::connect::open(Service::AniList, window, cx),
+            Some("update") => {
+                self.settings.update(cx, |page, cx| page.show_named("about", window, cx));
+                crate::release::renew(cx);
+            }
             Some(part) => self.settings.update(cx, |page, cx| page.show_named(part, window, cx)),
             None => {}
         }
