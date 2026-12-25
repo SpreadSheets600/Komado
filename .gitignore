@@ -1,6 +1,7 @@
 /target/
 /runtime/
 /dist/
+/komado-signing/
 build/
 .gradle/
 .kotlin/

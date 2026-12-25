@@ -11,6 +11,7 @@ use std::pin::pin;
 use std::time::Duration;
 use url::Url;
 
+pub const AT_ONCE: usize = if cfg!(target_os = "android") { 3 } else { 6 };
 const MAX_INDEX: u64 = 32 << 20;
 const MAX_FILE: u64 = 64 << 20;
 
@@ -552,6 +553,13 @@ pub fn sources(core: &Core, kind: impl Into<Option<Kind>>) -> Vec<(Installed, So
     all.retain(|(_, source)| !hidden.contains(&source.id));
     all.sort_by_key(|(extension, _)| extension.rank(&front));
     all
+}
+
+pub fn in_order(core: &Core) -> Result<Vec<Installed>> {
+    let front = marked(core, FRONT);
+    let mut installed = core.store.extensions()?;
+    installed.sort_by_key(|extension| extension.rank(&front));
+    Ok(installed)
 }
 
 pub fn put_first(core: &Core, mut pkgs: Vec<String>) -> Result<()> {

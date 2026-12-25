@@ -1,17 +1,20 @@
 use crate::anilist::{self, listings};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
-use crate::extensions::{self, Installed, Package, Repo};
+use crate::extensions::{self, AT_ONCE, Installed, Package, Repo};
 use crate::input::{FieldEvent, TextField};
 use crate::local;
 use crate::mascot::Pose;
 use crate::model::{Kind, Work};
 use crate::overlay::{Item, menu, say};
 use crate::pages::{
+    self,
     browse::field,
+    give,
     source::{check_button, extension_settings},
 };
 use crate::pixel::{STEP, framed};
+use crate::setup::{self, Setup};
 use crate::store::now;
 use crate::theme::palette;
 use crate::trial::{self, Outcome, Report, Verdict};
@@ -24,7 +27,6 @@ use std::{
 };
 
 const REPORTS: &str = "reports";
-const AT_ONCE: usize = if cfg!(target_os = "android") { 3 } else { 6 };
 
 pub struct Extensions {
     repos: Vec<Repo>,
@@ -89,8 +91,8 @@ impl Render for Ghost {
 }
 
 impl Extensions {
-    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
-        let address = cx.new(|cx| TextField::new("https://… repository link", cx));
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let address = cx.new(|cx| TextField::new("Repository or setup link", cx));
         let filter = cx.new(|cx| TextField::new("Find an extension", cx));
         let wanted = cx.new(|cx| TextField::new("Any title", cx));
         let typed = [
@@ -99,9 +101,9 @@ impl Extensions {
                     page.test(None, false, cx);
                 }
             }),
-            cx.subscribe(&address, |page, _, event, cx| {
+            cx.subscribe_in(&address, window, |page: &mut Self, _, event, window, cx| {
                 if matches!(event, FieldEvent::Submitted) {
-                    page.add_repo(cx);
+                    page.add_repo(window, cx);
                 }
             }),
             cx.subscribe(&filter, |page, _, _, cx| page.arrange(cx)),
@@ -131,12 +133,11 @@ impl Extensions {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let store = &Core::get(cx).store;
+        let core = &Core::get(cx);
+        let store = &core.store;
         self.repos = store.repos().unwrap_or_default();
         let first = self.rows.is_empty();
-        let front = extensions::marked(&Core::get(cx), extensions::FRONT);
-        self.installed = store.extensions().unwrap_or_default();
-        self.installed.sort_by_key(|extension| extension.rank(&front));
+        self.installed = extensions::in_order(core).unwrap_or_default();
         if first {
             self.reports = store.cached(REPORTS).map(|(reports, _)| reports).unwrap_or_default();
         }
@@ -277,8 +278,20 @@ impl Extensions {
         }
     }
 
-    fn add_repo(&mut self, cx: &mut Context<Self>) {
+    fn share(&mut self, cx: &mut Context<Self>) {
+        match Setup::mine(&Core::get(cx)).and_then(|setup| setup.invitation()) {
+            Ok(text) => give(text, "Copied. Whoever opens it can add the same.", cx),
+            Err(error) => say(error.to_string(), cx),
+        }
+    }
+
+    fn add_repo(&mut self, window: &Window, cx: &mut Context<Self>) {
         let address = self.address.read(cx).text().trim().to_owned();
+        if let Some(found) = setup::find(&address) {
+            self.added = true;
+            cx.notify();
+            return pages::setup::open(found, window, cx);
+        }
         if !address.is_empty() {
             self.read_repo(address, cx);
         }
@@ -576,7 +589,7 @@ impl Extensions {
         }
         let reading = self.busy.contains(self.address.read(cx).text().trim());
         let add = button("add", if reading { "Reading…" } else { "Add" }, Some("plus"), Tone::Primary, cx)
-            .on_click(cx.listener(|page, _, _, cx| page.add_repo(cx)));
+            .on_click(cx.listener(|page, _, window, cx| page.add_repo(window, cx)));
         let repos: Vec<_> = self
             .repos
             .iter()
@@ -610,6 +623,12 @@ impl Extensions {
                     )
             })
             .collect();
+        let share = (!self.repos.is_empty()).then(|| {
+            button("share", "Share", Some("link"), Tone::Quiet, cx)
+                .aria_label("Share your repositories and extensions")
+                .on_click(cx.listener(|page, _, _, cx| page.share(cx)))
+                .into_any_element()
+        });
         let kinds = Kind::ALL.map(|kind| (kind, kind.shelf()));
         let kinds = segmented(
             "kind",
@@ -621,12 +640,12 @@ impl Extensions {
                 page.arrange(cx);
             }),
         );
-        let about = "MangaDex, Project Gutenberg and the Internet Archive are here from the start. For more, paste the link of a repository for Mihon, Aniyomi, Mangayomi or LNReader. Extensions are programs: add only those you trust.";
+        let about = "MangaDex, Project Gutenberg and the Internet Archive are here from the start. For more, paste the link of a repository for Mihon, Aniyomi, Mangayomi or LNReader, or a setup that someone shared. Extensions are programs: add only those you trust.";
         div()
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(page_title("Extensions", Some(about), None, window, cx))
+            .child(page_title("Extensions", Some(about), share, window, cx))
             .child(
                 div()
                     .flex()

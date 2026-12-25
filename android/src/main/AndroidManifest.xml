@@ -67,6 +67,7 @@
                 <data
                     android:host="party"
                     android:scheme="komado" />
+                <data android:host="setup" />
             </intent-filter>
         </activity>
 

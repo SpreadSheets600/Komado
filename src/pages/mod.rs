@@ -16,6 +16,7 @@ pub mod novel;
 pub mod player;
 pub mod reader;
 pub mod settings;
+pub mod setup;
 pub mod source;
 pub mod subtitles;
 pub mod surprise;
@@ -25,6 +26,21 @@ pub mod tracking;
 pub mod welcome;
 
 use gpui::{App, AppContext, Task};
+
+pub fn give(text: String, said: &'static str, cx: &mut App) {
+    #[cfg(target_os = "android")]
+    {
+        let _ = said;
+        if let Err(error) = crate::android::share(&text) {
+            crate::overlay::say(error.to_string(), cx);
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        crate::overlay::say(said, cx);
+    }
+}
 
 #[cfg(not(target_os = "android"))]
 pub fn pictures() -> anyhow::Result<std::path::PathBuf> {

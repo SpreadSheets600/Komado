@@ -184,6 +184,7 @@ jobs:
       KOMADO_TEST_EXTENSIONS: ${{ github.workspace }}/extensions
       KOMADO_RUNTIME: ${{ github.workspace }}/komado/runtime
       KOMADO_JAVA_OPTS: -Dscancore.testext.base=http://fixture.test:8799
+      KOMADO_TEST_REPO: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}/tests/site/index.json
       SCANCORE_HOST_TEST_LOOPBACK: 1
     steps:
       - uses: actions/checkout@v7
@@ -275,12 +276,12 @@ jobs:
             export KOMADO_KEYSTORE="$RUNNER_TEMP/komado.p12"
             base64 -d <<< "$KEYSTORE" > "$KOMADO_KEYSTORE"
           fi
-          ./gradlew --console=plain :app:assembleDebug -Pabi=$ABI
+          ./gradlew --console=plain :app:assembleRelease -Pabi=$ABI
           if [ -n "$KEYSTORE" ]; then
-            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs ../android/build/outputs/apk/debug/*.apk |
+            "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs ../android/build/outputs/apk/release/*.apk |
               tee /dev/stderr | grep -q 717915122b618fcf42c6d778263a154b6456e1a13f5dfcc4505c1f3ab10fb4b3
           fi
-      - run: mv android/build/outputs/apk/debug/*.apk komado-android-${{ matrix.name }}.apk
+      - run: mv android/build/outputs/apk/release/*.apk komado-android-${{ matrix.name }}.apk
       - uses: actions/upload-artifact@v7
         with: { name: "komado-android-${{ matrix.name }}", path: "komado-android-${{ matrix.name }}.apk" }
 

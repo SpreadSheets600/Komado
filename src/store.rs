@@ -91,7 +91,6 @@ const SCHEMA: &str = "
         title TEXT NOT NULL DEFAULT '',
         mark TEXT,
         off INTEGER NOT NULL DEFAULT 0,
-        -- The last one finished that the site has not heard of.
         waiting INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (work, service)
     );
@@ -268,8 +267,8 @@ impl Store {
                 (SELECT max(updated_at) FROM progress p WHERE p.work = w.key),
                 (SELECT max(found_at) FROM entries e WHERE e.work = w.key),
                 (SELECT count(DISTINCT key) FROM entries e WHERE e.work = w.key),
-                (SELECT count(DISTINCT e.key) FROM entries e JOIN progress p ON p.work = e.work AND p.entry = e.key
-                    WHERE e.work = w.key AND p.done),
+                (SELECT count(*) FROM progress p WHERE p.work = w.key AND p.done
+                    AND EXISTS (SELECT 1 FROM entries e WHERE e.work = p.work AND e.key = p.entry)),
                 (SELECT group_concat(category) FROM work_categories c WHERE c.work = w.key),
                 (SELECT count(*) FROM downloads d WHERE d.work = w.key AND d.state = 'done'),
                 (SELECT value FROM settings s WHERE s.key = 'trouble:' || w.key AND s.value != '')
@@ -523,8 +522,11 @@ impl Store {
     pub fn recent(&self, limit: usize) -> Result<Vec<(Work, Progress)>> {
         let db = self.db();
         let mut statement = db.prepare(
-            "SELECT p.entry, p.label, p.position, p.total, p.done, w.body, max(p.updated_at) AS at
-             FROM progress p JOIN works w ON w.key = p.work WHERE p.updated_at > 0 GROUP BY p.work ORDER BY at DESC LIMIT ?1",
+            "SELECT p.entry, p.label, p.position, p.total, p.done, w.body
+             FROM (SELECT work, max(updated_at) AS at FROM progress WHERE updated_at > 0
+                   GROUP BY work ORDER BY at DESC LIMIT ?1) last
+             JOIN progress p ON p.work = last.work AND p.updated_at = last.at JOIN works w ON w.key = p.work
+             GROUP BY p.work ORDER BY last.at DESC",
         )?;
         let rows = statement.query_map([limit as i64], |row| Ok((row.get::<_, String>(5)?, progress_row(row)?)))?;
         let mut out = Vec::new();
@@ -626,7 +628,8 @@ impl Store {
     }
 
     pub fn next_download(&self) -> Result<Option<Download>> {
-        Ok(self.downloads_where("d.state = 'waiting'", [])?.into_iter().next())
+        let first = "d.rowid = (SELECT min(rowid) FROM downloads WHERE state = 'waiting')";
+        Ok(self.downloads_where(first, [])?.pop())
     }
 
     pub fn set_download(&self, work: &str, key: &str, state: State, error: Option<&str>) -> Result<()> {
@@ -677,8 +680,10 @@ impl Store {
     }
 
     pub fn extension(&self, pkg: &str) -> Result<Installed> {
-        let found = self.extensions()?.into_iter().find(|e| e.package.pkg == pkg);
-        let found = found.or_else(|| self.1.lock().unwrap().get(pkg).cloned());
+        let sql = "SELECT body FROM extensions WHERE pkg = ?1";
+        let body: Option<String> = self.db().query_row(sql, [pkg], |row| row.get(0)).optional()?;
+        let found =
+            body.and_then(|body| serde_json::from_str(&body).ok()).or_else(|| self.1.lock().unwrap().get(pkg).cloned());
         found.with_context(|| format!("The extension {pkg} is not installed."))
     }
 

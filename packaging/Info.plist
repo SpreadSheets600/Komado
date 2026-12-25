@@ -9,6 +9,13 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.2.0</string>
     <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>io.github.spreadsheets600.komado</string>
+            <key>CFBundleURLSchemes</key><array><string>komado</string></array>
+        </dict>
+    </array>
     <key>LSMinimumSystemVersion</key><string>12.0</string>
     <key>NSMicrophoneUsageDescription</key><string>Friends hear you while you watch together.</string>
     <key>NSHighResolutionCapable</key><true/>

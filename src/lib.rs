@@ -18,6 +18,8 @@ mod end_to_end;
 mod extensions;
 mod host;
 mod input;
+#[cfg(not(target_os = "android"))]
+mod links;
 mod local;
 mod lock;
 mod mascot;
@@ -29,6 +31,7 @@ mod overlay;
 mod pages;
 mod party;
 mod pixel;
+mod setup;
 mod store;
 mod subtitles;
 mod theme;
@@ -82,6 +85,10 @@ fn start(core: Core, cx: &mut App) {
     let core = Core::get(cx);
     anilist_sync::start(core.clone());
     std::thread::spawn(move || {
+        #[cfg(not(target_os = "android"))]
+        if let Err(error) = take_links(&core) {
+            log::warn!("links will not open Komado: {error:#}");
+        }
         if let Err(error) = backup::copy_today(&core) {
             log::warn!("keeping a copy of the library: {error:#}");
         }
@@ -92,6 +99,18 @@ fn start(core: Core, cx: &mut App) {
         }
         trackers::deliver(&core)
     });
+}
+
+#[cfg(not(target_os = "android"))]
+fn take_links(core: &Core) -> anyhow::Result<()> {
+    const KNOWN: &str = "local.links";
+    let app = std::env::current_exe()?;
+    let app = app.to_string_lossy();
+    if core.store.setting(KNOWN).as_deref() == Some(&*app) {
+        return Ok(());
+    }
+    links::register(&app)?;
+    core.store.set_setting(KNOWN, &app)
 }
 
 fn follow_downloads(cx: &mut App) {
@@ -113,6 +132,8 @@ fn follow_downloads(cx: &mut App) {
             if turn.is_multiple_of(80) {
                 core.host.rest();
             }
+            #[cfg(not(target_os = "android"))]
+            cx.update(app::follow_links);
             let there = waves::awake();
             if !there && !rested {
                 cx.update(app::rest);
@@ -149,7 +170,17 @@ pub fn run() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,komado=info")).init();
     let folders =
         directories::ProjectDirs::from("", "", "komado").context("There is no home folder to keep data in.")?;
+    let Some(_door) = links::enter(folders.data_dir(), links::asked().as_deref())? else { return Ok(()) };
     let core = Core::open(folders.data_dir().into(), folders.cache_dir().into())?;
-    gpui_platform::application().with_assets(assets::Assets).run(move |cx| start(core, cx));
+    let app = gpui_platform::application().with_assets(assets::Assets);
+    let data = core.data.clone();
+    app.on_open_urls(move |urls| {
+        for url in urls {
+            if let Err(error) = links::leave(&data, &url) {
+                log::warn!("a link was lost: {error}");
+            }
+        }
+    });
+    app.run(move |cx| start(core, cx));
     Ok(())
 }

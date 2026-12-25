@@ -42,7 +42,8 @@ Open something, and buttons, bars and the waves behind them take their colour fr
 **MangaDex** works from the start, and so do the books of **Project Gutenberg** and the free cartoons and films of the
 **Internet Archive**. For the rest, Komado runs the extensions you know from Mihon, Aniyomi, Mangayomi and LNReader:
 add the repositories you trust. **Extensions** can try all of them without installing any, and puts the ones that work
-best first. Drag yours into the order they are asked in. Your own videos and CBZ files work too.
+best first. Drag yours into the order they are asked in, and **share** them: whoever opens your link sees what is in it,
+and has the same repositories and extensions one press later. Your own videos and CBZ files work too.
 
 ## Get it
 

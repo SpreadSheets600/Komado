@@ -12,6 +12,12 @@ use std::{
     },
     time::{Duration, Instant},
 };
+#[cfg(not(target_os = "android"))]
+use std::{
+    ffi::OsString,
+    hash::{DefaultHasher, Hash, Hasher},
+    path::Path,
+};
 use url::Url;
 
 pub const USER_AGENT: &str =
@@ -69,8 +75,10 @@ impl Host {
             return;
         }
         let mut link = inner.link.lock().unwrap();
-        if link.is_some() && inner.waiting.lock().unwrap().is_empty() {
-            *link = None;
+        if inner.waiting.lock().unwrap().is_empty()
+            && let Some(link) = link.take()
+        {
+            std::thread::spawn(move || link.end());
         }
     }
 
@@ -191,7 +199,7 @@ impl Inner {
 #[cfg(not(target_os = "android"))]
 struct Link {
     child: std::process::Child,
-    stdin: std::process::ChildStdin,
+    stdin: Option<std::process::ChildStdin>,
 }
 
 #[cfg(not(target_os = "android"))]
@@ -204,12 +212,16 @@ impl Link {
             "The extension runtime is missing. Install Komado from a full download, which has it in \"runtime\".",
         )?;
         std::fs::create_dir_all(&inner.root)?;
+        let mut archive = OsString::from("-XX:SharedArchiveFile=");
+        archive.push(classes(&inner.root, &runtime)?);
         let java = runtime.join("bin").join(if cfg!(windows) { "java.exe" } else { "java" });
         let mut command = Command::new(java);
         command
             .args(["-XX:+UnlockDiagnosticVMOptions", "-XX:-BytecodeVerificationRemote"])
             .args(["-Xms16m", "-Xmx512m", "-XX:MinHeapFreeRatio=10", "-XX:MaxHeapFreeRatio=25"])
             .args(["-Xss2m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Dfile.encoding=UTF-8"])
+            .args(["-Xlog:disable", "-Xlog:all=warning:stderr", "-XX:+AutoCreateSharedArchive"])
+            .arg(archive)
             .args(std::env::var("KOMADO_JAVA_OPTS").iter().flat_map(|opts| opts.split_whitespace()))
             .arg("-cp")
             .arg(runtime.join("lib").join("host").join("*"))
@@ -228,7 +240,7 @@ impl Link {
             command.creation_flags(CREATE_NO_WINDOW);
         }
         let mut child = command.spawn().context("The extension runtime could not start.")?;
-        let stdin = child.stdin.take().context("no stdin")?;
+        let stdin = Some(child.stdin.take().context("no stdin")?);
         let stdout = child.stdout.take().context("no stdout")?;
         let stderr = child.stderr.take().context("no stderr")?;
         std::thread::spawn(move || {
@@ -258,7 +270,18 @@ impl Link {
 
     fn write(&mut self, line: &str) -> Result<()> {
         use std::io::Write;
-        writeln!(self.stdin, "{line}").and_then(|_| self.stdin.flush()).context("The extension host stopped.")
+        let stdin = self.stdin.as_mut().context("The extension host stopped.")?;
+        writeln!(stdin, "{line}").and_then(|_| stdin.flush()).context("The extension host stopped.")
+    }
+
+    fn end(mut self) {
+        self.stdin = None;
+        for _ in 0..100 {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 }
 
@@ -268,6 +291,20 @@ impl Drop for Link {
         self.child.kill().ok();
         self.child.wait().ok();
     }
+}
+
+#[cfg(not(target_os = "android"))]
+fn classes(root: &Path, runtime: &Path) -> Result<PathBuf> {
+    let folder = root.join("classes");
+    std::fs::create_dir_all(&folder)?;
+    let mut hasher = DefaultHasher::new();
+    let changed = runtime.join("lib").join("host").metadata()?.modified()?;
+    (runtime, env!("CARGO_PKG_VERSION"), changed).hash(&mut hasher);
+    let archive = folder.join(format!("{:x}.jsa", hasher.finish()));
+    for old in std::fs::read_dir(&folder)?.flatten().filter(|file| file.path() != archive) {
+        std::fs::remove_file(old.path()).ok();
+    }
+    Ok(archive)
 }
 
 #[cfg(not(target_os = "android"))]
@@ -323,6 +360,8 @@ impl Link {
         .map_err(|error| anyhow!("The extension host could not start: {error}"))?;
         Ok(Self)
     }
+
+    fn end(self) {}
 
     fn write(&mut self, line: &str) -> Result<()> {
         use gpui_mobile::android::jni::{find_app_class, with_env};
