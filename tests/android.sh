@@ -10,6 +10,7 @@ friend=$(mktemp -d)
 mkdir -p "$out" "$friend/data"
 cp -r "$data" "$friend/data/komado"
 anime=$(cat "$KOMADO_TEST_EXTENSIONS/Anime.key")
+novel=$(cat "$KOMADO_TEST_EXTENSIONS/Novels.key")
 
 adb root
 adb wait-for-device
@@ -23,7 +24,7 @@ adb reverse tcp:80 tcp:8799
 adb reverse tcp:8799 tcp:8799
 
 adb install "$apk"
-python3 - "$data/komado.db" "$files" <<'PY'
+python3 - "$data/komado.db" "$files" "$novel" "$anime" <<'PY'
 import json
 import sqlite3
 import sys
@@ -34,6 +35,9 @@ for pkg, body in db.execute("SELECT pkg, body FROM extensions").fetchall():
     extension = json.loads(body)
     extension["path"] = f"{sys.argv[2]}/extensions/{Path(extension['path']).name}"
     db.execute("UPDATE extensions SET body = ? WHERE pkg = ?", (json.dumps(extension), pkg))
+for work in sys.argv[3:]:
+    newest = "(SELECT MAX(updated_at) + 1 FROM progress)"
+    assert db.execute(f"UPDATE progress SET updated_at = {newest} WHERE work = ?", (work,)).rowcount
 db.commit()
 db.execute("PRAGMA journal_mode = DELETE")
 PY
@@ -103,7 +107,7 @@ tap 286 850
 shoot library 5
 tap 80 380
 shoot entries 8
-tap 275 671
+tap 312 732
 shoot script 8
 launch
 tap 382 84

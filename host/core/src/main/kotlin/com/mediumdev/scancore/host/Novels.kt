@@ -82,6 +82,7 @@ private class NovelPlugin(
         val engine = QuickJs.create(Dispatchers.IO)
         try {
             engine.maxStackSize = 512 * 1024
+            engine.memoryLimit = SCRIPT_MEMORY
             engine.function("__host") {
                 val request = Json.parseToJsonElement(it[0] as String).jsonArray
                 if (request[0].jsonPrimitive.content == "stop") waits.remove(request[1].jsonPrimitive.content.toLong())?.complete(Unit)

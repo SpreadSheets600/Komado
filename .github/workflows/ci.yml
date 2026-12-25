@@ -84,7 +84,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: "runtime-${{ matrix.os }}", path: runtime.tar.gz, retention-days: 5 }
       - if: runner.os == 'Linux'
-        run: ./gradlew --console=plain :testext:apk
+        run: ./gradlew --console=plain :core:test :testext:apk
         working-directory: host
       - if: runner.os == 'Linux'
         uses: actions/upload-artifact@v7
@@ -241,6 +241,7 @@ jobs:
           path: |
             home/data/komado
             extensions/Anime.key
+            extensions/Novels.key
             video
           retention-days: 5
 

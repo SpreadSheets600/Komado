@@ -108,6 +108,7 @@ private class MangayomiScript(
         val engine = QuickJs.create(Dispatchers.IO)
         try {
             engine.maxStackSize = 512 * 1024
+            engine.memoryLimit = SCRIPT_MEMORY
             engine.function("__host") { page.answer(Json.parseToJsonElement(it[0] as String).jsonArray).toString() }
             engine.asyncFunction("__wait") { delay((it[0] as Number).toLong()) }
             engine.asyncFunction("__fetch") {

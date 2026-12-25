@@ -1,0 +1,31 @@
+name: Extension host upstream
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      UPSTREAM: medium-gh/scancore
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          ours=$(cat host/UPSTREAM)
+          theirs=$(gh api "repos/$UPSTREAM/commits?path=host&per_page=1" --jq '.[0].sha')
+          echo "ours $ours, theirs $theirs"
+          test -n "$theirs"
+          [ "$ours" != "$theirs" ] || exit 0
+          title="chore: SCANCORE's extension host changed (${theirs:0:7})"
+          known=$(gh issue list --state all --limit 200 --json title --jq '.[].title')
+          ! grep -qxF "$title" <<<"$known" || exit 0
+          gh issue create --title "$title" --body "https://github.com/$UPSTREAM/compare/$ours...$theirs
+
+          What changed in \`host/\` is worth a look. \`host/README.md\` says how to bring it in."
