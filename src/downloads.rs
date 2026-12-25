@@ -2,9 +2,9 @@ use crate::core::Core;
 use crate::extensions::from_any;
 use crate::host::USER_AGENT;
 use crate::local::{self, LOCAL};
-use crate::model::{Block, Entry, Kind, Link, Work};
+use crate::model::{Block, Entry, Kind, Link, Work, following};
 use crate::pages::novel::fetch_text;
-use crate::video::{Side, Stream, Video, preferred};
+use crate::video::{self, Side, Stream, Video, preferred};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use futures::{StreamExt, executor::block_on, stream};
 use serde_json::{Value, json};
@@ -239,10 +239,11 @@ fn move_on(core: &Core, work: &Work, entries: &[Entry], ix: usize) -> Result<()>
         remove(core, &work.key, &[entries[ix].key()])?;
     }
     let ahead = core.store.setting("downloads.ahead").and_then(|text| text.parse().ok()).unwrap_or(0);
+    let skips = work.kind == Kind::Anime && video::skips_filler(core);
     let mut at = ix;
     let mut next = Vec::new();
     while next.len() < ahead {
-        let Some(after) = crate::model::neighbour(entries, at, true) else { break };
+        let Some(after) = following(entries, at, skips) else { break };
         next.push(&entries[after]);
         at = after;
     }

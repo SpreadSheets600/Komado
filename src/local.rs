@@ -103,6 +103,7 @@ pub fn entries(link: &Link) -> Result<Vec<Entry>> {
             uploaded: changed,
             scanlator: None,
             preview: None,
+            filler: false,
         }
     };
     let mut entries: Vec<Entry> = parts.into_iter().map(entry).collect();

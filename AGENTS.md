@@ -49,6 +49,7 @@ those images after any UI change.
 | `src/marks.rs` | Sentences someone marked in a novel, found again when the chapter changed |
 | `src/search.rs` | Searching novels, by words and by meaning, and the small model for the second |
 | `src/pages/find.rs` | The dialog that searches a novel and lists its marks |
+| `src/order.rs` | The order a series is watched or read in, from what AniList says belongs together |
 | `src/undo.rs` | What can be taken back: a change to titles, a mark, downloads that went |
 | `src/pages/entry.rs`, `src/pages/looks.rs` | The dialog of a title: its place on someone's list, and the name, cover, colour and note they give it |
 | `src/aloud.rs` | Reading a novel aloud, from chapter to chapter, whichever page is open |

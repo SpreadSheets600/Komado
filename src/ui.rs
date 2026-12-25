@@ -305,6 +305,28 @@ pub fn label(text: impl Into<SharedString>, cx: &App) -> Div {
     )
 }
 
+pub fn tag(text: impl Into<SharedString>, cx: &App) -> Div {
+    let colors = palette(cx);
+    let text = div()
+        .relative()
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(colors.text)
+        .child(text.into());
+    let mark = div().relative().size(px(6.)).bg(colors.accent);
+    div()
+        .relative()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(22.))
+        .px(px(8.))
+        .child(framed(colors.bg, colors.line, 2.))
+        .child(mark)
+        .child(text)
+}
+
 pub fn heading(text: impl Into<SharedString>, cx: &App) -> Div {
     let colors = palette(cx);
     div()

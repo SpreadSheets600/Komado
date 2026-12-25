@@ -2,7 +2,7 @@ use crate::app::{Back, back, pop_in, pop_out, stop_watching};
 use crate::core::Core;
 use crate::downloads;
 use crate::mascot::Pose;
-use crate::model::{Entry, Progress, Work, neighbour};
+use crate::model::{Entry, Progress, Work};
 use crate::mpv::{Mpv, State, Track};
 use crate::overlay::say;
 use crate::pages::{
@@ -321,7 +321,8 @@ impl Player {
     fn share(&mut self, party: &Party, cx: &mut Context<Self>) {
         self.tried = true;
         let Some(video) = &self.playing else { return };
-        let beside = [false, true].map(|forward| neighbour(&self.entries, self.ix, forward).is_some());
+        let core = Core::get(cx);
+        let beside = [false, true].map(|forward| video::beside(&core, &self.entries, self.ix, forward).is_some());
         let label = self.entry().label(self.work.kind);
         match party.present(&self.work.title, &label, beside, video, self.start) {
             Ok(number) => {
@@ -337,8 +338,12 @@ impl Player {
         self.party().map_or(self.state.paused, |party| !party.scene().playing)
     }
 
-    fn has_beside(&self, forward: bool) -> bool {
-        if self.guest { self.beside[forward as usize] } else { neighbour(&self.entries, self.ix, forward).is_some() }
+    fn beside(&self, forward: bool, cx: &App) -> Option<usize> {
+        video::beside(&Core::get(cx), &self.entries, self.ix, forward)
+    }
+
+    fn has_beside(&self, forward: bool, cx: &App) -> bool {
+        if self.guest { self.beside[forward as usize] } else { self.beside(forward, cx).is_some() }
     }
 
     fn forget(&mut self) {
@@ -567,7 +572,7 @@ impl Player {
         if self.ahead.is_none()
             && !self.opening
             && near_end(self.state.position, self.state.duration)
-            && let Some(ix) = neighbour(&self.entries, self.ix, true)
+            && let Some(ix) = self.beside(true, cx)
         {
             let next = video::prepare(Core::get(cx), self.work.clone(), self.entries[ix].clone());
             self.ahead = Some(cx.spawn(async move |_, _| next.await));
@@ -578,7 +583,7 @@ impl Player {
         if self.state.ended && !was_ended && !self.opening {
             self.save(cx);
             let next = Core::get(cx).store.setting("player.next");
-            if next.as_deref() != Some("0") && neighbour(&self.entries, self.ix, true).is_some() {
+            if next.as_deref() != Some("0") && self.beside(true, cx).is_some() {
                 self.go_on(next.as_deref() == Some("now"), cx);
             }
         }
@@ -644,7 +649,7 @@ impl Player {
             }
             return;
         }
-        let Some(ix) = neighbour(&self.entries, self.ix, forward) else { return };
+        let Some(ix) = self.beside(forward, cx) else { return };
         self.save(cx);
         let core = Core::get(cx);
         if is_finished(&core, self.state.position, self.state.duration) {
@@ -958,7 +963,7 @@ impl Player {
         });
         let (pause, pause_label) = if self.is_paused() { ("play", "Play") } else { ("pause", "Pause") };
         let speaker = if self.muted || self.volume == 0. { "volume-x" } else { "volume-2" };
-        let beside = |forward| self.has_beside(forward);
+        let beside = [false, true].map(|forward| self.has_beside(forward, cx));
         let time = |text: String| {
             div().flex_none().min_w(px(44.)).text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(text)
         };
@@ -1023,7 +1028,7 @@ impl Player {
                             .flex_none()
                             .items_center()
                             .gap(px(if narrow { 0. } else { 12. }))
-                            .when(!narrow, |el| el.child(or_gap(beside(false), previous)))
+                            .when(!narrow, |el| el.child(or_gap(beside[0], previous)))
                             .child(self.control("sooner", "rewind", "Back 10 seconds", cx, |player, _, cx| {
                                 player.seek(player.state.position - 10., cx)
                             }))
@@ -1031,7 +1036,7 @@ impl Player {
                             .child(self.control("later", "fast-forward", "Forward 10 seconds", cx, |player, _, cx| {
                                 player.seek(player.state.position + 10., cx)
                             }))
-                            .when(!narrow, |el| el.child(or_gap(beside(true), next))),
+                            .when(!narrow, |el| el.child(or_gap(beside[1], next))),
                     )
                     .child(
                         div()
@@ -1215,17 +1220,20 @@ impl Player {
         }
         let State { position, duration, .. } = self.state;
         let near = duration > 300. && duration - position < CREDITS;
-        (near && !self.opening && self.has_beside(true)).then(|| {
+        (near && !self.opening && self.has_beside(true, cx)).then(|| {
             button("skip", "Next episode", Some("skip-forward"), Tone::Primary, cx)
                 .on_click(cx.listener(|player, _, _, cx| player.open_beside(true, cx)))
         })
     }
 
     fn after(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let next = &self.entries[neighbour(&self.entries, self.ix, true)?];
+        let next = &self.entries[self.beside(true, cx)?];
         let label = next.label(self.work.kind);
         let (title, about) = match self.next.as_ref()? {
-            Next::In(left) => (label, format!("Starts in {left}")),
+            Next::In(left) => {
+                let aside = next.aside().map(|aside| format!("{aside}. ")).unwrap_or_default();
+                (label, format!("{aside}Starts in {left}"))
+            }
             Next::Asks => ("Still watching?".into(), format!("Next is {}.", label.to_lowercase())),
         };
         let colors = palette(cx);

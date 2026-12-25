@@ -814,6 +814,13 @@ fn watching(cx: &App) -> Vec<Group> {
                     "1",
                     cx,
                 ),
+                toggle(
+                    "player.filler",
+                    "Skip filler and recaps",
+                    "The next episode is then the next one of the story. Not every source says which are which.",
+                    false,
+                    cx,
+                ),
                 pick(
                     "player.finished",
                     "Counts as watched",

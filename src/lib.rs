@@ -29,6 +29,7 @@ mod model;
 #[cfg(not(target_os = "android"))]
 mod mpv;
 mod opening;
+mod order;
 mod overlay;
 mod pages;
 mod party;

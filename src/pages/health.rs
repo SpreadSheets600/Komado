@@ -10,7 +10,7 @@ use crate::ui::*;
 use gpui::{prelude::*, *};
 use std::collections::HashMap;
 
-pub fn fold(text: &str) -> String {
+fn fold(text: &str) -> String {
     text.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 

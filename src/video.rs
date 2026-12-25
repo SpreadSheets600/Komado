@@ -2,7 +2,7 @@ use crate::anilist;
 use crate::core::Core;
 use crate::downloads;
 use crate::extensions::{Installed, from_fastest};
-use crate::model::{Entry, Work};
+use crate::model::{Entry, Work, following, neighbour};
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -122,6 +122,14 @@ pub async fn find(core: &Core, work: &Work, entry: &Entry) -> Result<Found> {
         Ok((stream, server, videos))
     };
     from_fastest(core, work, entry, ask).await
+}
+
+pub fn skips_filler(core: &Core) -> bool {
+    core.flag("player.filler")
+}
+
+pub fn beside(core: &Core, entries: &[Entry], ix: usize, forward: bool) -> Option<usize> {
+    if forward { following(entries, ix, skips_filler(core)) } else { neighbour(entries, ix, false) }
 }
 
 pub fn near_end(position: f64, duration: f64) -> bool {

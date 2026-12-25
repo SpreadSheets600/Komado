@@ -131,6 +131,8 @@ pub struct Entry {
     pub scanlator: Option<String>,
     #[serde(alias = "thumbnail")]
     pub preview: Option<String>,
+    #[serde(default)]
+    pub filler: bool,
 }
 
 fn unnumbered() -> f64 {
@@ -139,11 +141,27 @@ fn unnumbered() -> f64 {
 
 impl Entry {
     pub fn numbered(number: f64) -> Self {
-        Self { url: String::new(), name: String::new(), number, uploaded: 0, scanlator: None, preview: None }
+        Self {
+            url: String::new(),
+            name: String::new(),
+            number,
+            uploaded: 0,
+            scanlator: None,
+            preview: None,
+            filler: false,
+        }
     }
 
     pub fn key(&self) -> String {
         if self.number >= 0. { format!("n{}", self.number) } else { self.url.clone() }
+    }
+
+    pub fn aside(&self) -> Option<&'static str> {
+        let mut words = self.name.split(|c: char| !c.is_alphanumeric());
+        match self.filler {
+            true => Some("Filler"),
+            false => words.any(|word| word.eq_ignore_ascii_case("recap")).then_some("Recap"),
+        }
     }
 
     pub fn label(&self, kind: Kind) -> String {
@@ -260,6 +278,13 @@ pub fn neighbour(entries: &[Entry], ix: usize, forward: bool) -> Option<usize> {
     if forward { order[at + 1..].iter().copied().find(other) } else { order[..at].iter().rev().copied().find(other) }
 }
 
+pub fn following(entries: &[Entry], ix: usize, skips: bool) -> Option<usize> {
+    let order = story_order(entries);
+    let at = order.iter().position(|i| *i == ix)?;
+    let fits = |i: &usize| entries[*i].key() != entries[ix].key() && !(skips && entries[*i].aside().is_some());
+    order[at + 1..].iter().copied().find(fits)
+}
+
 pub fn resume_index(entries: &[Entry], progress: impl Fn(&str) -> Option<Progress>) -> usize {
     let order = story_order(entries);
     let mut next = 0;
@@ -287,5 +312,15 @@ mod tests {
         assert_eq!(of("Season 2 - 04 (1080p)"), Some(4.));
         assert_eq!(of("第5話"), Some(5.));
         assert_eq!(of("Extra"), None);
+    }
+
+    #[test]
+    fn what_is_beside_the_story_is_skipped() {
+        let story = r#"[{"url": "1", "number": 1}, {"url": "2", "number": 2, "filler": true},
+            {"url": "3", "number": 3, "name": "3 - Recap: the journey"}, {"url": "4", "number": 4, "name": "Recapture"}]"#;
+        let entries: Vec<Entry> = serde_json::from_str(story).unwrap();
+        assert_eq!(entries.iter().map(Entry::aside).collect::<Vec<_>>(), [None, Some("Filler"), Some("Recap"), None]);
+        assert_eq!((following(&entries, 0, false), following(&entries, 0, true)), (Some(1), Some(3)));
+        assert_eq!(following(&entries, 3, true), None);
     }
 }

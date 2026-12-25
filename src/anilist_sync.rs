@@ -376,7 +376,7 @@ pub fn shelve(core: &Core, work: &Work, status: Status) -> Result<()> {
     Ok(())
 }
 
-fn shelved(core: &Core, work: &Work) -> Result<Option<Status>> {
+pub fn shelved(core: &Core, work: &Work) -> Result<Option<Status>> {
     let of = core.store.categories_of(&work.key)?;
     let names: Vec<String> =
         core.store.categories()?.into_iter().filter(|(id, _)| of.contains(id)).map(|(_, name)| name).collect();

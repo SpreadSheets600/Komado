@@ -275,7 +275,7 @@ impl Looks {
 
     fn colors(&self, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
-        let mut paint = |color: String| {
+        let paint = |color: String| {
             cx.listener(move |looks: &mut Self, _: &ClickEvent, _, cx| {
                 looks.color = color.clone();
                 cx.notify();

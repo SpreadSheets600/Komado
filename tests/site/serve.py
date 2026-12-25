@@ -74,7 +74,7 @@ def answer(path: str):
     if path == "/series/1/chapters":
         return {"chapters": numbered("chapter", "Chapter")}
     if path == "/anime/1/episodes":
-        return {"episodes": numbered("episode", "Episode")}
+        return {"episodes": [{**row, "filler": row["number"] == 3} for row in numbered("episode", "Episode")]}
     if re.fullmatch(r"/chapter/\d+/pages", path):
         return {"pages": [{"page": f"/page/{n}"} for n in range(1, PAGES + 1)]}
     if match := re.fullmatch(r"/page/(\d+)", path):

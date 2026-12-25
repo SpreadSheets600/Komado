@@ -6,12 +6,8 @@ use crate::input::{FieldEvent, TextField};
 use crate::mascot::Pose;
 use crate::model::{Entry, Kind, Work, story_order};
 use crate::overlay::{Ask, Item, dialog, form, menu, say};
-use crate::pages::{
-    browse::field,
-    entry::edit,
-    health::{Health, fold},
-    home::work_card,
-};
+use crate::pages::{browse::field, entry::edit, health::Health, home::work_card};
+use crate::search::{Titled, titled, titles};
 use crate::store::Saved;
 use crate::theme::palette;
 use crate::ui::*;
@@ -37,6 +33,7 @@ const APART: &str = "lists.apart";
 
 pub struct Library {
     saved: Vec<Saved>,
+    titled: Vec<Titled>,
     categories: Vec<(i64, String)>,
     kind: Option<Kind>,
     category: Option<i64>,
@@ -60,6 +57,7 @@ impl Library {
         });
         let mut library = Self {
             saved: Vec::new(),
+            titled: Vec::new(),
             categories: Vec::new(),
             kind: None,
             category: None,
@@ -79,12 +77,18 @@ impl Library {
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         let core = Core::get(cx);
         self.read = Some(cx.spawn(async move |this, cx| {
-            let read = blocking::unblock(move || (core.store.library(), core.store.categories()));
-            let (saved, categories) = read.await;
+            let read = blocking::unblock(move || {
+                let saved = core.store.library().unwrap_or_default();
+                let categories = core.store.categories().unwrap_or_default();
+                let titled = titled(&saved, &categories, |key| core.store.own(key).note);
+                (saved, categories, titled)
+            });
+            let (saved, categories, titled) = read.await;
             this.update(cx, |library, cx| {
                 library.known = true;
-                library.saved = saved.unwrap_or_default();
-                library.categories = categories.unwrap_or_default();
+                library.saved = saved;
+                library.categories = categories;
+                library.titled = titled;
                 if library.category.is_some_and(|id| library.categories.iter().all(|(known, _)| *known != id)) {
                     library.category = None;
                 }
@@ -97,22 +101,19 @@ impl Library {
     fn arrange(&mut self, cx: &mut Context<Self>) {
         let core = Core::get(cx);
         let on = FILTERS.map(|(key, _)| core.flag(key));
-        let wanted = fold(self.field.read(cx).text());
+        let asked = self.field.read(cx).text().to_owned();
+        let searching = !asked.trim().is_empty();
         let apart = core.store.lists_with(APART);
         let fits = |saved: &Saved| {
             self.kind.is_none_or(|kind| saved.work.kind == kind)
                 && match self.category {
                     Some(id) => saved.categories.contains(&id),
-                    None => !wanted.is_empty() || !saved.categories.iter().any(|id| apart.contains(id)),
+                    None => searching || !saved.categories.iter().any(|id| apart.contains(id)),
                 }
                 && (!on[0] || saved.left() > 0)
                 && (!on[1] || saved.opened > 0)
                 && (!on[2] || saved.total > 0 && saved.left() == 0)
                 && (!on[3] || saved.kept > 0)
-                && (wanted.is_empty()
-                    || std::iter::once(&saved.work.title)
-                        .chain(&saved.work.aliases)
-                        .any(|name| fold(name).contains(&wanted)))
         };
         let mut shown: Vec<usize> = (0..self.saved.len()).filter(|ix| fits(&self.saved[*ix])).collect();
         let saved = |ix: &usize| &self.saved[*ix];
@@ -122,6 +123,10 @@ impl Library {
             "found" => shown.sort_by_key(|ix| Reverse(saved(ix).found)),
             "added" => {}
             _ => shown.sort_by_key(|ix| Reverse(saved(ix).opened)),
+        }
+        if let Some(found) = titles(&self.titled, &shown, &asked) {
+            shown.retain(|ix| found.contains_key(ix));
+            shown.sort_by_key(|ix| Reverse(found[ix]));
         }
         self.shown = shown;
         cx.notify();

@@ -1,4 +1,4 @@
-use crate::app::{Route, Tab, go, refresh};
+use crate::app::{Route, Tab, go};
 use crate::art::{ArtKey, Fit};
 use crate::core::Core;
 use crate::mascot::Pose;

@@ -250,7 +250,7 @@ impl Editor {
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.add_list(window, cx);
         let listed = self.side == Side::List || self.before.as_ref() != Some(&self.now(cx));
-        let filled = self.filled(cx).map(|filled| Some(filled).filter(|_| listed));
+        let filled = self.filled(cx).map(|filled| listed.then_some(filled));
         let (looks, filled) = match self.looks.read(cx).changed(cx).and_then(|looks| Ok((looks, filled?))) {
             Ok(filled) => filled,
             Err(error) => {
