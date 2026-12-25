@@ -228,9 +228,9 @@ pub fn picture(year: &Year, covers: &[Vec<PathBuf>], colors: &Palette, renderer:
         write(x, 470., 100., DISPLAY, &text, count)?;
         write(x, 508., 27., SANS, &muted, what)?;
     }
-    for month in 0..12 {
+    for (month, name) in MONTHS.iter().enumerate() {
         let week = (year.weekday + year.starts(month)).div_ceil(7);
-        write(72. + week as f32 * 17.4, 712., 22., SANS, &muted, &MONTHS[month][..3])?;
+        write(72. + week as f32 * 17.4, 712., 22., SANS, &muted, &name[..3])?;
     }
     for (ix, sentence) in year.sentences().iter().enumerate() {
         write(72., 772. + ix as f32 * 42., 29., SANS, &text, sentence)?;

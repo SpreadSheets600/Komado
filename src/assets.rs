@@ -99,8 +99,16 @@ icons![
     "x",
 ];
 
+const DRAWN_WITH: [(&str, &[u8]); 2] = [
+    ("fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf", include_bytes!("../assets/fonts/Jersey20-Regular.ttf")),
+    ("fonts/lilex/Lilex-Regular.ttf", include_bytes!("../assets/fonts/BricolageGrotesque-SemiBold.ttf")),
+];
+
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some((_, bytes)) = DRAWN_WITH.iter().find(|(name, _)| *name == path) {
+            return Ok(Some(Cow::Borrowed(*bytes)));
+        }
         Ok(ICONS.iter().find(|(name, _)| *name == path).map(|(_, bytes)| Cow::Borrowed(*bytes)))
     }
 

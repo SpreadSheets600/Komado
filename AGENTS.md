@@ -50,6 +50,7 @@ those images after any UI change.
 | `src/search.rs` | Searching novels, by words and by meaning, and the small model for the second |
 | `src/pages/find.rs` | The dialog that searches a novel and lists its marks |
 | `src/order.rs` | The order a series is watched or read in, from what AniList says belongs together |
+| `src/year.rs`, `src/pages/year.rs` | A year of someone's history: its numbers, its days, and the picture they can keep |
 | `src/undo.rs` | What can be taken back: a change to titles, a mark, downloads that went |
 | `src/pages/entry.rs`, `src/pages/looks.rs` | The dialog of a title: its place on someone's list, and the name, cover, colour and note they give it |
 | `src/aloud.rs` | Reading a novel aloud, from chapter to chapter, whichever page is open |
@@ -109,7 +110,7 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
 - Network and file work goes through `blocking::unblock`, never on the UI thread. Single SQLite rows
   are fine where they are needed.
 - Every screen has to work at 390 px and at 1440 px wide, and with a keyboard.
-- `KOMADO_OPEN=welcome|home|surprise|manga|novels|anime|library|calendar|activity|downloads|browse|extensions|settings|opening|title:<anilist id>|resume:<work key>` opens a
+- `KOMADO_OPEN=welcome|home|surprise|manga|novels|anime|library|calendar|activity|year|downloads|browse|extensions|settings|opening|title:<anilist id>|resume:<work key>` opens a
   screen directly (`settings:watching` a part of the settings, `settings:subtitles` and `settings:connect` a dialog) and
   `KOMADO_SIZE=390x844` sets the window size. `KOMADO_FRAME=own` draws the title bar Windows has, where the
   system would. `KOMADO_PARTY=start:<code>|join:<code>|open` opens a party. CI uses all four.
