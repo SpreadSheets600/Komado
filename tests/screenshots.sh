@@ -47,9 +47,9 @@ choose own.removed 1
 manga=$(cat "$KOMADO_TEST_EXTENSIONS/Manga.key")
 novel=$(cat "$KOMADO_TEST_EXTENSIONS/Novels.key")
 anime=$(cat "$KOMADO_TEST_EXTENSIONS/Anime.key")
-for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321" \
-    "phone 390x844 80 340 200 119 200 505 302 73 242 585"; do
-    read -r kind size card_x card_y field_x field_y test_x test_y many_x many_y edit_x edit_y <<<"$view"
+for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321 520 324" \
+    "phone 390x844 80 340 200 119 200 505 302 73 242 585 190 263"; do
+    read -r kind size card_x card_y field_x field_y test_x test_y many_x many_y edit_x edit_y looks_x looks_y <<<"$view"
     shoot "$kind-home" "$size" home 14
     shoot "$kind-manga" "$size" manga 12
     shoot "$kind-novels" "$size" novels 12
@@ -64,6 +64,7 @@ for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321" \
     shoot "$kind-menu" "$size" library 8 "mousemove $card_x $card_y click 3"
     shoot "$kind-choosing" "$size" library 8 "mousemove $many_x $many_y click 1 sleep 1 mousemove $card_x $card_y click 1"
     shoot "$kind-edit" "$size" title:154587 12 "mousemove $edit_x $edit_y click 1 sleep 3"
+    shoot "$kind-looks" "$size" title:154587 12 "mousemove $edit_x $edit_y click 1 sleep 3 mousemove $looks_x $looks_y click 1 sleep 1"
     choose lock.pin 00:00
     shoot "$kind-locked" "$size" home 5
     choose lock.pin
@@ -101,6 +102,7 @@ for view in "desktop 1440x900 340 300 420 140 700 402 1332 90 823 321" \
     choose look.accent
 done
 shoot desktop-opening 1440x900 opening 1.2
+shoot desktop-more 1440x900 title:16498 12 "mousemove 477 521 click 1 sleep 8 mousemove 900 700 click --repeat 5 --delay 60 5 sleep 2"
 choose look.folded 1
 shoot desktop-folded 1440x900 home 12
 shoot desktop-folded-library 1440x900 library 8
