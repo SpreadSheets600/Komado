@@ -254,7 +254,7 @@ fn keep_step(opened: usize) {
     }
 }
 
-fn show(core: &Core, work: &Work, entries: &[Entry], ix: usize, video: &Video, start: f64) {
+fn begin(core: &Core, work: &Work, entries: &[Entry], ix: usize, video: &Video, start: f64) {
     if let Some(party) = party::get().filter(|party| party.hosts) {
         let beside = [false, true].map(|forward| video::beside(core, entries, ix, forward).is_some());
         let start = PULSE.lock().unwrap().map_or(start, |(shown, _)| shown.position.max(start));
@@ -374,7 +374,7 @@ async fn follow(
         let mut opened: Option<Opened> = None;
         let kept = downloads::video(&core, &work, entry);
         if let Some(video) = &kept {
-            show(&core, &work, &entries, ix, video, start);
+            begin(&core, &work, &entries, ix, video, start);
         }
         let mut opening: Option<Opening> = match kept {
             Some(_) => None,
@@ -392,7 +392,7 @@ async fn follow(
                             "video": found.at,
                         });
                         tell(PLAYER, "choices", &choices.to_string()).ok();
-                        show(&core, &work, &entries, ix, &found.video, start);
+                        begin(&core, &work, &entries, ix, &found.video, start);
                         opened = Some(found);
                         continue;
                     }
