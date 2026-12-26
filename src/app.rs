@@ -162,7 +162,6 @@ pub fn heard(cx: &mut App) {
     }
 }
 
-#[cfg(not(target_os = "android"))]
 pub fn reading(cx: &App) -> Option<(Work, Entry)> {
     let root = cx.try_global::<Nav>()?.root.upgrade()?;
     match root.read(cx).stack.last()? {

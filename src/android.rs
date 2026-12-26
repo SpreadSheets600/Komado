@@ -74,8 +74,10 @@ static GUEST: AtomicBool = AtomicBool::new(false);
 static OPENED: AtomicUsize = AtomicUsize::new(0);
 static SHOWN: AtomicU64 = AtomicU64::new(0);
 static PULSE: Mutex<Option<(Shown, Instant)>> = Mutex::new(None);
+static WATCHED: Mutex<Option<(Work, Entry)>> = Mutex::new(None);
 
 const STEER: Duration = Duration::from_millis(20);
+const AWAY: Duration = Duration::from_secs(3);
 
 pub fn play(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize) {
     let (tx, rx) = mpsc::unbounded();
@@ -252,7 +254,7 @@ fn keep_step(opened: usize) {
     }
 }
 
-fn show(core: &Core, work: &Work, entries: &[Entry], ix: usize, video: &Video, start: f64) {
+fn begin(core: &Core, work: &Work, entries: &[Entry], ix: usize, video: &Video, start: f64) {
     if let Some(party) = party::get().filter(|party| party.hosts) {
         let beside = [false, true].map(|forward| video::beside(core, entries, ix, forward).is_some());
         let start = PULSE.lock().unwrap().map_or(start, |(shown, _)| shown.position.max(start));
@@ -357,6 +359,7 @@ async fn follow(
 ) {
     loop {
         let entry = &entries[ix];
+        *WATCHED.lock().unwrap() = Some((work.clone(), entry.clone()));
         let progress = core.store.progress(&work.key).unwrap_or_default();
         let start = progress.get(&entry.key()).filter(|p| !p.done).map_or(0., |p| p.position);
         let about = json!({
@@ -371,7 +374,7 @@ async fn follow(
         let mut opened: Option<Opened> = None;
         let kept = downloads::video(&core, &work, entry);
         if let Some(video) = &kept {
-            show(&core, &work, &entries, ix, video, start);
+            begin(&core, &work, &entries, ix, video, start);
         }
         let mut opening: Option<Opening> = match kept {
             Some(_) => None,
@@ -389,7 +392,7 @@ async fn follow(
                             "video": found.at,
                         });
                         tell(PLAYER, "choices", &choices.to_string()).ok();
-                        show(&core, &work, &entries, ix, &found.video, start);
+                        begin(&core, &work, &entries, ix, &found.video, start);
                         opened = Some(found);
                         continue;
                     }
@@ -609,6 +612,30 @@ pub fn is_metered() -> bool {
 
 pub fn is_playing() -> bool {
     PLAYING.load(Ordering::Relaxed)
+}
+
+pub fn watching() -> Option<(Work, Entry, Shown)> {
+    let (now, at) = (*PULSE.lock().unwrap())?;
+    if !is_playing() || GUEST.load(Ordering::Relaxed) || at.elapsed() > AWAY {
+        return None;
+    }
+    let (work, entry) = WATCHED.lock().unwrap().clone()?;
+    Some((work, entry, now))
+}
+
+pub struct Discord;
+
+impl Drop for Discord {
+    fn drop(&mut self) {
+        if let Err(error) = tell(PHONE, "discord", "") {
+            log::warn!("Discord was not told that nothing is open: {error}");
+        }
+    }
+}
+
+pub fn show(open: &mut Option<Discord>, app: &str, command: &serde_json::Value) -> Result<()> {
+    open.get_or_insert(Discord);
+    tell(PHONE, "discord", &json!({ "app": app, "frame": command.to_string() }).to_string())
 }
 
 fn tell(class: &str, method: &'static str, message: &str) -> Result<()> {

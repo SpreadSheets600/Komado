@@ -37,10 +37,11 @@ mod order;
 mod overlay;
 mod pages;
 mod party;
+#[cfg(not(target_os = "android"))]
+mod pipe;
 mod pixel;
 #[cfg(not(target_os = "android"))]
 mod playing;
-#[cfg(not(target_os = "android"))]
 mod presence;
 mod release;
 mod search;
@@ -153,10 +154,12 @@ fn follow_downloads(cx: &mut App) {
             if turn.is_multiple_of(80) {
                 core.host.rest();
             }
-            #[cfg(not(target_os = "android"))]
             cx.update(|cx| {
-                app::follow_links(cx);
-                playing::tell(cx);
+                #[cfg(not(target_os = "android"))]
+                {
+                    app::follow_links(cx);
+                    playing::tell(cx);
+                }
                 presence::tell(cx);
             });
             let there = waves::awake();

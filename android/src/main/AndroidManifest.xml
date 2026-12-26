@@ -24,6 +24,10 @@
         android:name="android.hardware.microphone"
         android:required="false" />
 
+    <queries>
+        <package android:name="com.discord" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:banner="@drawable/banner"
