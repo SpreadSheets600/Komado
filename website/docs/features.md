@@ -36,6 +36,7 @@ This is the list. Each part links to the page that explains how it is done.
 - A calendar of what comes out this week.
 - Two-way sync with AniList. Progress also goes to MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi.
 - Downloads, on Android only over Wi-Fi if you prefer.
+- Your Discord profile can say what you are watching or reading, on a computer. It is off until you turn it on under Settings, Privacy, where you also choose whether it shows the title, the episode or chapter, the cover and how far you are.
 - A year looked back at, day by day, that you can keep as a picture.
 - Undo, for changes to titles, marks and deleted downloads.
 

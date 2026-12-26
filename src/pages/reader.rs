@@ -149,7 +149,7 @@ struct Part {
 
 pub struct Reader {
     pub focus: FocusHandle,
-    work: Work,
+    pub work: Work,
     entries: Arc<Vec<Entry>>,
     ix: usize,
     pages: Vec<ArtKey>,
@@ -256,7 +256,7 @@ impl Reader {
         reader
     }
 
-    fn entry(&self) -> &Entry {
+    pub fn entry(&self) -> &Entry {
         &self.entries[self.ix]
     }
 

@@ -19,6 +19,7 @@ This page says what Komado protects, how, and where its protection ends. The las
 | Repositories you added | That someone asks for their list | When it is renewed |
 | Hugging Face | That someone gets a voice or the search model | When you press download |
 | Other lists | How far you are | If you connect them |
+| Discord | What you have open: the title, episode or chapter, cover and how far a video is. You choose which of these | If you turn it on. Not while you are incognito |
 | iroh's helpers | That two devices look for each other | During a party |
 | Friends | What you watch or read, your voice and messages | During a party |
 

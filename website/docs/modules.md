@@ -69,6 +69,7 @@ Komado's own code is in [`src/`](REPO/tree/main/src), one file for each job. Thi
 | `subtitles.rs` | How subtitles look |
 | `voice.rs`, `aloud.rs` | The voices, and reading from chapter to chapter |
 | `playing.rs` | Media keys |
+| `presence.rs` | What you have open, on Discord |
 | `steer.rs`, `controller.rs` | Arrows, remotes and controllers |
 
 ## Together

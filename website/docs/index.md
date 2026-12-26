@@ -10,7 +10,7 @@ Every page begins in plain words. Where there is more to tell, there is a box yo
 
 <details><summary>This is one of those boxes</summary>
 
-Inside are numbers, names of files and the reasoning behind a decision. Everything in them was read out of the source code of version 1.0.0. When a page and the code disagree, the code is right, and [an issue](REPO/issues) would be kind.
+Inside are numbers, names of files and the reasoning behind a decision. Everything in them was read out of the source code of version 1.1.0. When a page and the code disagree, the code is right, and [an issue](REPO/issues) would be kind.
 
 </details>
 

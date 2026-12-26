@@ -162,6 +162,16 @@ pub fn heard(cx: &mut App) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
+pub fn reading(cx: &App) -> Option<(Work, Entry)> {
+    let root = cx.try_global::<Nav>()?.root.upgrade()?;
+    match root.read(cx).stack.last()? {
+        Page::Reader(page) => Some((page.read(cx).work.clone(), page.read(cx).entry().clone())),
+        Page::Novel(page) => Some((page.read(cx).work.clone(), page.read(cx).entry().clone())),
+        _ => None,
+    }
+}
+
 pub fn read_along(cx: &mut App) {
     let main = cx.global::<Nav>().window;
     let shown = main.update(cx, |_, window, cx| with_root(window, cx, Root::read_along));
