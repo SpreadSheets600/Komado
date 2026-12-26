@@ -75,7 +75,7 @@ UI, open the app of that run and look at it.
 | `src/steer.rs` | Moving from control to control with the arrows, a remote or a controller |
 | `src/controller.rs` | Game controllers, told to the window as keys (desktop) |
 | `src/playing.rs` | What plays, told to the system, and its media keys (desktop) |
-| `src/presence.rs` | What is open, told to the Discord on the same computer (desktop) |
+| `src/presence.rs` | What is open, told to the Discord on the same device: through `src/pipe.rs` on a computer, `Discord.kt` on Android |
 | `src/glimpse.rs` | The picture over the seek bar: a second, quiet mpv, only there once someone points at it (desktop) |
 | `src/mpv.rs` | libmpv, loaded at run time (desktop) |
 | `src/android.rs` | Android's entry point, and the bridge to its player |

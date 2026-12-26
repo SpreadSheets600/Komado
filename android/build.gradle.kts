@@ -23,6 +23,7 @@ android {
             keyPassword = storePassword
         }
     }
+    buildFeatures { aidl = true }
     buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
     sourceSets["main"].java.directories += "../vendor/gpui-mobile/src/android/java"
     sourceSets["main"].assets.directories += listOf("../assets/fonts", "../assets/mascot")

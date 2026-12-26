@@ -142,6 +142,7 @@ class PlayerActivity : Activity() {
             if (counting > 0 && --counting == 0) event("next", "", 0.0, 0.0)
             showSkip()
             showTime()
+            beat()
             if (ticks++ % 10 == 0 && player.isPlaying) report("at")
             clock.postDelayed(this, 500)
         }
@@ -455,7 +456,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun beat() {
-        if (!party || away || player.playbackState == Player.STATE_IDLE) return
+        if (away || player.playbackState == Player.STATE_IDLE) return
         val busy = player.playbackState == Player.STATE_BUFFERING || player.playbackSuppressionReason != 0
         val total = if (player.duration == C.TIME_UNSET) 0 else player.duration
         val how = (if (player.playWhenReady) "" else "p") + if (busy) "b" else ""

@@ -1,13 +1,17 @@
 use crate::aloud;
+#[cfg(target_os = "android")]
+use crate::android::{self, show};
 use crate::app;
 use crate::core::Core;
 use crate::model::{Entry, Kind, Work};
+#[cfg(not(target_os = "android"))]
+use crate::pipe::show;
+#[cfg(not(target_os = "android"))]
 use crate::playing;
 use crate::store;
-use anyhow::{Context as _, Result, bail, ensure};
+use crate::waves;
 use gpui::{App, Global};
 use serde_json::{Value, json};
-use std::io::{Read, Write};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
@@ -25,12 +29,6 @@ const DETAILS: u8 = 2;
 const DRIFT: i64 = 3000;
 const PACE: Duration = Duration::from_secs(4);
 const AGAIN: Duration = Duration::from_secs(15);
-
-const HANDSHAKE: u32 = 0;
-const FRAME: u32 = 1;
-const PING: u32 = 3;
-const PONG: u32 = 4;
-const LONGEST: u32 = 1 << 16;
 
 #[derive(Clone)]
 struct Shown {
@@ -114,20 +112,29 @@ pub fn tell(cx: &mut App) {
 
 fn opened(core: &Core, cx: &App) -> Option<Shown> {
     let shows = |what: &str| core.store.setting(what).as_deref() != Some("0");
+    #[cfg(not(target_os = "android"))]
     if let Some(player) = playing::player(cx) {
         let player = player.read(cx);
         let now = player.now(cx)?;
-        let span = now.what.length.filter(|_| !now.paused).map(|length| {
-            let start = store::now() * 1000 - (now.at * 1000.) as i64;
-            (start, start + length.as_millis() as i64)
-        });
+        let span = now.what.length.filter(|_| !now.paused).map(|length| span(now.at, length.as_secs_f64()));
         return Some(Shown::new(&player.work, player.entry(), span, shows));
     }
-    if let Some((work, entry)) = app::reading(cx) {
+    #[cfg(target_os = "android")]
+    if let Some((work, entry, now)) = android::watching() {
+        let runs = !now.paused && now.duration > 0.;
+        return Some(Shown::new(&work, &entry, runs.then(|| span(now.position, now.duration)), shows));
+    }
+    let seen = !cfg!(target_os = "android") || waves::seen();
+    if let Some((work, entry)) = app::reading(cx).filter(|_| seen) {
         return Some(Shown::new(&work, &entry, None, shows));
     }
     let now = aloud::now().filter(|now| !now.paused)?;
     Some(Shown::new(&now.work, &now.entries[now.ix], None, shows))
+}
+
+fn span(at: f64, length: f64) -> (i64, i64) {
+    let start = store::now() * 1000 - (at * 1000.) as i64;
+    (start, start + (length * 1000.) as i64)
 }
 
 fn follow(told: &Receiver<Option<Shown>>) {
@@ -143,7 +150,7 @@ fn follow(told: &Receiver<Option<Shown>>) {
             pipe = None;
             continue;
         };
-        if let Err(error) = show(&mut pipe, shown) {
+        if let Err(error) = show(&mut pipe, APP, &shown.command()) {
             log::debug!("Discord shows nothing: {error:#}");
             pipe = None;
         }
@@ -151,98 +158,9 @@ fn follow(told: &Receiver<Option<Shown>>) {
     }
 }
 
-fn show(pipe: &mut Option<Pipe>, shown: &Shown) -> Result<()> {
-    let pipe = match pipe {
-        Some(pipe) => pipe,
-        None => {
-            let mut new = connect().context("it is not open")?;
-            ask(&mut new, HANDSHAKE, &json!({ "v": 1, "client_id": APP }))?;
-            pipe.insert(new)
-        }
-    };
-    ask(pipe, FRAME, &shown.command())
-}
-
-#[cfg(unix)]
-type Pipe = std::os::unix::net::UnixStream;
-#[cfg(windows)]
-type Pipe = std::fs::File;
-
-#[cfg(unix)]
-fn connect() -> Option<Pipe> {
-    let named = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"].into_iter().find_map(std::env::var_os);
-    let base = std::path::PathBuf::from(named.unwrap_or("/tmp".into()));
-    for folder in ["", "app/com.discordapp.Discord", "snap.discord"] {
-        for number in 0..10 {
-            let place = base.join(folder).join(format!("discord-ipc-{number}"));
-            if let Ok(pipe) = Pipe::connect(place) {
-                return Some(pipe);
-            }
-        }
-    }
-    None
-}
-
-#[cfg(windows)]
-fn connect() -> Option<Pipe> {
-    let mut options = Pipe::options();
-    options.read(true).write(true);
-    (0..10).find_map(|number| options.open(format!(r"\\.\pipe\discord-ipc-{number}")).ok())
-}
-
-fn send(pipe: &mut impl Write, code: u32, body: &[u8]) -> Result<()> {
-    let length = body.len() as u32;
-    let frame = [code.to_le_bytes().as_slice(), &length.to_le_bytes(), body].concat();
-    Ok(pipe.write_all(&frame)?)
-}
-
-fn ask(pipe: &mut (impl Read + Write), code: u32, body: &Value) -> Result<()> {
-    send(pipe, code, body.to_string().as_bytes())?;
-    loop {
-        let (mut code, mut length) = ([0; 4], [0; 4]);
-        pipe.read_exact(&mut code)?;
-        pipe.read_exact(&mut length)?;
-        let (code, length) = (u32::from_le_bytes(code), u32::from_le_bytes(length));
-        ensure!(length <= LONGEST, "an answer of {length} bytes");
-        let mut body = vec![0; length as usize];
-        pipe.read_exact(&mut body)?;
-        if code == PING {
-            send(pipe, PONG, &body)?;
-            continue;
-        }
-        let answer: Value = serde_json::from_slice(&body)?;
-        if code != FRAME || answer["evt"] == "ERROR" {
-            bail!("{answer}");
-        }
-        return Ok(());
-    }
-}
-
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn discord_is_answered_and_its_refusals_are_heard() {
-        let (mut komado, mut discord) = Pipe::pair().unwrap();
-        let hello = json!({ "v": 1 });
-        send(&mut discord, PING, b"1").unwrap();
-        send(&mut discord, FRAME, br#"{"evt":"READY"}"#).unwrap();
-        ask(&mut komado, HANDSHAKE, &hello).unwrap();
-        send(&mut discord, FRAME, br#"{"evt":"ERROR"}"#).unwrap();
-        assert!(ask(&mut komado, FRAME, &hello).is_err());
-        send(&mut discord, 2, br#"{"code":4000}"#).unwrap();
-        assert!(ask(&mut komado, FRAME, &hello).is_err());
-        discord.write_all(&[1, 0, 0, 0, 255, 255, 255, 255]).unwrap();
-        assert!(ask(&mut komado, FRAME, &hello).is_err());
-
-        drop(komado);
-        let mut heard = Vec::new();
-        discord.read_to_end(&mut heard).unwrap();
-        let asked = [[0, 0, 0, 0, 7, 0, 0, 0].as_slice(), br#"{"v":1}"#].concat();
-        let answered = [4, 0, 0, 0, 1, 0, 0, 0, b'1'];
-        assert!(heard.starts_with(&[asked.as_slice(), &answered].concat()));
-    }
 
     #[test]
     fn a_hidden_title_is_nowhere_in_what_discord_gets() {

@@ -28,6 +28,10 @@ pub fn awake() -> bool {
     PRESENT.lock().unwrap().is_none_or(|(active, touched)| active && touched.elapsed() < REST)
 }
 
+pub fn seen() -> bool {
+    PRESENT.lock().unwrap().is_none_or(|(active, _)| active)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Motion {
     Moving,

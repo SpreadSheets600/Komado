@@ -15,7 +15,6 @@ use crate::pages::{
     tracking::accounts,
 };
 use crate::pixel::{STEP, block, stepped};
-#[cfg(not(target_os = "android"))]
 use crate::presence;
 use crate::release::{self, Step, can_renew};
 use crate::search;
@@ -929,12 +928,16 @@ fn downloading(cx: &mut Context<Settings>) -> Vec<Group> {
     vec![Group::new("Downloads", rules), Group::new("Kept pictures", place)]
 }
 
-#[cfg(not(target_os = "android"))]
 fn on_discord(cx: &App) -> Group {
     let mut rows = vec![toggle(
         presence::ON,
         "Show on Discord",
-        "Your profile there says what you are watching or reading. Not while you are incognito.",
+        if cfg!(target_os = "android") {
+            "Your profile there says what you are watching or reading, through the Discord app on this device. \
+             Not while you are incognito."
+        } else {
+            "Your profile there says what you are watching or reading. Not while you are incognito."
+        },
         false,
         cx,
     )];
@@ -966,7 +969,7 @@ fn privacy(cx: &App) -> Vec<Group> {
         ),
         toggle("adult", "18+ extensions", "Whether repositories list the ones marked as adult.", false, cx),
     ];
-    let groups = vec![
+    vec![
         Group::new(
             "Lock",
             vec![
@@ -987,10 +990,8 @@ fn privacy(cx: &App) -> Vec<Group> {
             ],
         ),
         Group::new("What is remembered and shown", shown),
-    ];
-    #[cfg(not(target_os = "android"))]
-    let groups = groups.into_iter().chain([on_discord(cx)]).collect();
-    groups
+        on_discord(cx),
+    ]
 }
 
 fn new_version(cx: &App) -> Row {

@@ -73,6 +73,7 @@ object Phone {
                 }
                 "reading" -> ReadingService.tell(context, message)
                 "downloading" -> DownloadService.tell(context, message)
+                "discord" -> Discord.tell(context, message)
             }
         }
     }
