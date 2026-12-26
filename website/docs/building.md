@@ -13,9 +13,8 @@ A full build needs Rust, Java, the Android tools and three operating systems. No
 | Desktop | Builds for Linux, Windows and macOS, packs each, and opens it |
 | Try | Uses the real app with real extensions, on a screen that does not exist |
 | Android | Builds and signs the APK |
-| Emulator | Opens it on an Android phone made of software |
 
-At the end you can download what was built, and dozens of screenshots.
+At the end you can download what was built. Nothing opens the APK: it is tried on a phone.
 
 ## Tests that use the app like a person
 
@@ -26,7 +25,6 @@ A test of a function can pass while the button that calls it is off the screen. 
 - **An update.** The app is offered a newer version and has to replace itself.
 - **An old library.** The last release fills a database. The new one opens it, and each row must be the same.
 - **Speed.** A library of 2,000 titles, a video and a novel, with the time of each frame measured.
-- **Pictures.** Every screen, at the size of a phone and of a desktop. A person looks at them.
 
 <details><summary>A screen that does not exist</summary>
 
@@ -54,7 +52,7 @@ A few environment variables take the app straight to a place:
 1. Fork the repository and make a branch.
 2. Read [AGENTS.md](REPO/blob/main/AGENTS.md). It is short and has the rules, and the traps others fell into.
 3. Format with `rustfmt`, which is the one thing that runs at home.
-4. Push and open a pull request. Look at the screenshots.
+4. Push and open a pull request. If it changes how something looks, open what was built and look at it.
 
 Want it quicker? Start the workflow by hand with `quick`, and it only formats, lints and tests:
 
