@@ -66,7 +66,7 @@ everything else are in the settings, which have a search.
 
 ## Build it
 
-GitHub does: push a branch, and [`ci.yml`](.github/workflows/ci.yml) builds and tests all four.
+GitHub does: push a branch, and [`ci.yml`](.github/workflows/ci.yml) builds all four, and tests those for computers.
 [`AGENTS.md`](AGENTS.md) says what is where.
 
 ## Thanks

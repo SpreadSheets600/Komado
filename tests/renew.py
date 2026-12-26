@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
-def server(port: int, archive: Path) -> ThreadingHTTPServer:
+def server(archive: Path) -> ThreadingHTTPServer:
     body = archive.read_bytes()
 
     class Releases(BaseHTTPRequestHandler):
@@ -33,7 +33,7 @@ def server(port: int, archive: Path) -> ThreadingHTTPServer:
         def log_message(self, *_):
             pass
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Releases)
+    return ThreadingHTTPServer(("127.0.0.1", 0), Releases)
 
 
 def wait(what: str, seconds: int, done):
@@ -44,7 +44,7 @@ def wait(what: str, seconds: int, done):
     sys.exit(f"::error::After {seconds} seconds: {what}")
 
 
-def renew(archive: Path, picture: list[str]):
+def renew(archive: Path):
     home = Path(tempfile.mkdtemp()).resolve()
     if sys.platform == "darwin":
         subprocess.run(["ditto", "-x", "-k", archive, home], check=True)
@@ -57,7 +57,7 @@ def renew(archive: Path, picture: list[str]):
         mark, kept = root / "runtime/before", root / "mine"
         kept.write_text("mine", encoding="utf-8")
     mark.touch()
-    releases = server(0, archive)
+    releases = server(archive)
     threading.Thread(target=releases.serve_forever, daemon=True).start()
     env = os.environ | {
         "KOMADO_RELEASES": f"http://127.0.0.1:{releases.server_port}/latest",
@@ -76,8 +76,6 @@ def renew(archive: Path, picture: list[str]):
             wait("the old version is still there", 180, lambda: before.poll() is not None and not mark.exists())
             wait("the new version did not open", 60, lambda: not (root / ".renew").exists())
             time.sleep(12)
-            if picture:
-                subprocess.run(picture, check=False)
             assert before.returncode == 0, before.returncode
             running = subprocess.run(find, check=False, capture_output=True, text=True).stdout
             assert ("komado.exe" in running) if windows else running, "the new version closed again"
@@ -90,7 +88,4 @@ def renew(archive: Path, picture: list[str]):
     print("Komado took the new version in, and opened again.")
 
 
-if sys.argv[1] == "serve":
-    server(int(sys.argv[2]), Path(sys.argv[3])).serve_forever()
-else:
-    renew(Path(sys.argv[1]).resolve(), sys.argv[2:])
+renew(Path(sys.argv[1]).resolve())

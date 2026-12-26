@@ -10,7 +10,6 @@ compiler locally. Push a branch and let `.github/workflows/ci.yml` do it:
 ```sh
 git push
 gh run watch --exit-status        # or: gh run view --log-failed
-gh run download -n screenshots    # what the UI looks like
 gh workflow run ci.yml --ref <branch> -f quick=true    # only format, lint and test: a minute
 gh workflow run ci.yml --ref <branch> -f files=true    # only the four files of a release, untested
 gh workflow run ci.yml --ref <branch> -f pictures=<run id>    # screenshots for the README, with that run's app
@@ -21,9 +20,9 @@ Only `rustfmt` runs locally (`rustfmt --check src/main.rs src/lib.rs`): it forma
 The website is the exception: `cd website && bun run check` takes a second, `bun run dev` shows it, and
 `bun run deploy` puts it online.
 
-CI builds every platform, runs the tests, and opens the real app under a virtual display to take the
-`screenshots` artifact, then does the same on an Android emulator for `android-screenshots`. Look at
-those images after any UI change.
+CI builds every platform, runs the tests, and uses the real app under a virtual display. When that fails, what it
+saw is in the artifact `seen`. Nothing opens the APK, so a change on Android is tried on a phone. After a change to the
+UI, open the app of that run and look at it.
 
 ## Layout
 
@@ -138,7 +137,7 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
   exceptions are notices of copyright, and `host/compat`, which stays as its authors left it.
 - Never name or credit a coding assistant, or any other tool a change was made with. That goes for code, commits,
   branches, pull requests, issues, releases and the README, unless the owner asks for it.
-- Tests are for what loses data, lets someone in, or reads a format others wrote. Looks are for the screenshots.
+- Tests are for what loses data, lets someone in, or reads a format others wrote. Looks are for a person.
 - GPL-3.0-or-later, because the host comes from SCANCORE.
 
 ## Traps

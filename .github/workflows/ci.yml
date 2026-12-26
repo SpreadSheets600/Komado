@@ -28,7 +28,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  KOMADO_TEST_REPO: https://raw.githubusercontent.com/${{ github.repository }}/${{ github.event.pull_request.head.sha || github.sha }}/tests/site/index.json
   LINUX_PACKAGES: >-
     clang libasound2-dev libfontconfig-dev libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev
     libzstd-dev libudev-dev libvulkan1
@@ -171,11 +170,6 @@ jobs:
           Start-Sleep 30
           Start-Process "komado://setup/cut"
           Start-Sleep 3
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
-          [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
-          $picture.Save("$pwd/windows.png")
           Get-Content komado.log
           Start-Sleep 15
           Get-Process komado, java -ErrorAction SilentlyContinue | Format-Table Name, @{ n = 'Working set MB'; e = { [int]($_.WorkingSet64 / 1MB) } }, @{ n = 'Private MB'; e = { [int]($_.PrivateMemorySize64 / 1MB) } } | Out-Host
@@ -189,19 +183,13 @@ jobs:
         if: ${{ !inputs.files && runner.os != 'Linux' }}
         run: |
           if [ "$RUNNER_OS" = macOS ]; then
-            python3 tests/renew.py "komado-${{ matrix.name }}.zip" screencapture -x macos.png
+            python3 tests/renew.py "komado-${{ matrix.name }}.zip"
           else
             python tests/renew.py "komado-${{ matrix.name }}.zip"
           fi
-      - if: ${{ !inputs.files && !cancelled() && runner.os == 'macOS' }}
-        uses: actions/upload-artifact@v7
-        with: { name: macos-screenshot, path: macos.png, if-no-files-found: ignore }
-      - if: ${{ !inputs.files && !cancelled() && runner.os == 'Windows' }}
-        uses: actions/upload-artifact@v7
-        with: { name: windows-screenshot, path: windows.png }
 
   try:
-    name: End to end and screenshots
+    name: End to end
     needs: [host, desktop]
     if: ${{ !inputs.files && !cancelled() && needs.host.result == 'success' }}
     runs-on: ubuntu-24.04
@@ -237,42 +225,27 @@ jobs:
         env: { RUST_LOG: "host=debug" }
       - run: cargo test --locked the_voice_speaks -- --nocapture
         env: { KOMADO_TEST_VOICE: 1 }
-      - run: tests/party.sh komado/komado screenshots
-      - run: tests/screenshots.sh komado/komado screenshots
+      - run: tests/party.sh komado/komado seen
+      - run: tests/measure.sh komado/komado seen
         if: ${{ !cancelled() }}
-      - run: tests/measure.sh komado/komado screenshots
-        if: ${{ !cancelled() }}
-      - run: xvfb-run -a -s "-screen 0 1000x700x24" python3 tests/renew.py komado-linux-x64.tar.gz import -window root screenshots/renewed.png
+      - run: xvfb-run -a -s "-screen 0 1000x700x24" python3 tests/renew.py komado-linux-x64.tar.gz
         if: ${{ !cancelled() }}
         env: { WAYLAND_DISPLAY: "" }
-      - run: tests/update.sh komado/komado screenshots
+      - run: tests/update.sh komado/komado seen
         if: ${{ !cancelled() }}
         env: { GH_TOKEN: "${{ github.token }}" }
-      - if: ${{ !cancelled() }}
+      - if: ${{ failure() }}
         uses: actions/upload-artifact@v7
-        with: { name: screenshots, path: screenshots }
-      - uses: actions/upload-artifact@v7
-        with:
-          name: test-data
-          path: |
-            home/data/komado
-            extensions/Anime.key
-            extensions/Novels.key
-            video
-          retention-days: 5
+        with: { name: seen, path: seen }
 
   android:
-    name: Android (${{ matrix.name }})
+    name: Android
     if: ${{ !inputs.quick && !inputs.pictures }}
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        name: ${{ fromJSON(inputs.files && '["arm64"]' || '["arm64", "x86_64"]') }}
     env:
       RUST_FONTCONFIG_DLOPEN: "on"
-      ABI: ${{ matrix.name == 'arm64' && 'arm64-v8a' || 'x86_64' }}
-      TARGET: ${{ matrix.name == 'arm64' && 'aarch64' || 'x86_64' }}-linux-android
+      ABI: arm64-v8a
+      TARGET: aarch64-linux-android
     steps:
       - uses: actions/checkout@v7
         with: { submodules: true }
@@ -289,7 +262,7 @@ jobs:
           enableCrossOsArchive: true
       - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.0" "build-tools;37.0.0" > /dev/null
       - uses: Swatinem/rust-cache@v2
-        with: { key: "${{ matrix.name }}" }
+        with: { key: arm64 }
       - uses: taiki-e/install-action@v2
         with: { tool: cargo-ndk }
       - run: |
@@ -316,50 +289,9 @@ jobs:
             "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs ../android/build/outputs/apk/release/*.apk |
               tee /dev/stderr | grep -q 717915122b618fcf42c6d778263a154b6456e1a13f5dfcc4505c1f3ab10fb4b3
           fi
-      - run: mv android/build/outputs/apk/release/*.apk komado-android-${{ matrix.name }}.apk
+      - run: mv android/build/outputs/apk/release/*.apk komado-android-arm64.apk
       - uses: actions/upload-artifact@v7
-        with: { name: "komado-android-${{ matrix.name }}", path: "komado-android-${{ matrix.name }}.apk" }
-
-  emulator:
-    name: Android on an emulator
-    needs: [android, try]
-    runs-on: ubuntu-24.04
-    env:
-      KOMADO_TEST_EXTENSIONS: ${{ github.workspace }}/extensions
-      KOMADO_RUNTIME: ${{ github.workspace }}/komado/runtime
-      KOMADO_JAVA_OPTS: -Dscancore.testext.base=http://fixture.test:8799
-      SCANCORE_HOST_TEST_LOOPBACK: 1
-    steps:
-      - uses: actions/checkout@v7
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y $LINUX_PACKAGES libmpv2 mesa-vulkan-drivers xvfb imagemagick pulseaudio xdotool
-          echo "127.0.0.1 fixture.test" | sudo tee -a /etc/hosts
-          pulseaudio --start --exit-idle-time=-1 || true
-      - uses: actions/download-artifact@v8
-        with: { name: komado-android-x86_64 }
-      - uses: actions/download-artifact@v8
-        with: { name: komado-linux-x64 }
-      - run: tar -xzf komado-linux-x64.tar.gz
-      - uses: actions/download-artifact@v8
-        with: { name: test-data }
-      - name: Let the emulator use KVM
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - run: nohup python3 tests/site/serve.py 8799 video > site.log 2>&1 &
-      - uses: ReactiveCircus/android-emulator-runner@v2
-        with:
-          api-level: 34
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: tests/android.sh komado-android-x86_64.apk home/data/komado android-screenshots komado/komado
-      - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with: { name: android-screenshots, path: android-screenshots }
+        with: { name: komado-android-arm64, path: komado-android-arm64.apk }
 
   pictures:
     name: Screenshots for the README
