@@ -11,7 +11,12 @@ use std::io::{Read, Write};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
-const APP: &str = "";
+const APP: &str = "1586227995738112113";
+pub const ON: &str = "discord";
+pub const TITLE: &str = "discord.title";
+pub const PART: &str = "discord.part";
+pub const COVER: &str = "discord.cover";
+pub const TIME: &str = "discord.time";
 const COVERS: &str = "https://s4.anilist.co/";
 const PLAYING: u8 = 0;
 const WATCHING: u8 = 3;
@@ -42,18 +47,22 @@ struct Presence {
 impl Global for Presence {}
 
 impl Shown {
-    fn new(work: &Work, entry: &Entry, span: Option<(i64, i64)>) -> Self {
+    fn new(work: &Work, entry: &Entry, span: Option<(i64, i64)>, shows: impl Fn(&str) -> bool) -> Self {
+        let named = shows(TITLE);
+        let title = fit(if named { work.title.as_str() } else { work.kind.shelf() });
         let (doing, headline) = if work.kind == Kind::Anime { (WATCHING, DETAILS) } else { (PLAYING, NAME) };
         let mut activity = json!({
             "type": doing,
             "status_display_type": headline,
-            "details": fit(&work.title),
-            "state": fit(&entry.label(work.kind)),
+            "details": title,
         });
-        if let Some(cover) = work.cover.as_ref().filter(|cover| cover.starts_with(COVERS)) {
-            activity["assets"] = json!({ "large_image": cover, "large_text": fit(&work.title) });
+        if shows(PART) && (named || entry.number >= 0.) {
+            activity["state"] = fit(&entry.label(work.kind)).into();
         }
-        Self { activity, span }
+        if let Some(cover) = work.cover.as_ref().filter(|cover| named && shows(COVER) && cover.starts_with(COVERS)) {
+            activity["assets"] = json!({ "large_image": cover, "large_text": title });
+        }
+        Self { activity, span: span.filter(|_| shows(TIME)) }
     }
 
     fn goes_on(&self, before: &Self) -> bool {
@@ -84,7 +93,7 @@ fn fit(text: &str) -> String {
 
 pub fn tell(cx: &mut App) {
     let core = Core::get(cx);
-    let now = if core.flag("discord") && !core.flag("incognito") { opened(cx) } else { None };
+    let now = if core.flag(ON) && !core.flag("incognito") { opened(&core, cx) } else { None };
     let presence = cx.default_global::<Presence>();
     let goes_on = match (&now, &presence.shown) {
         (Some(now), Some(before)) => now.goes_on(before),
@@ -103,7 +112,8 @@ pub fn tell(cx: &mut App) {
     discord.send(now).ok();
 }
 
-fn opened(cx: &App) -> Option<Shown> {
+fn opened(core: &Core, cx: &App) -> Option<Shown> {
+    let shows = |what: &str| core.store.setting(what).as_deref() != Some("0");
     if let Some(player) = playing::player(cx) {
         let player = player.read(cx);
         let now = player.now(cx)?;
@@ -111,13 +121,13 @@ fn opened(cx: &App) -> Option<Shown> {
             let start = store::now() * 1000 - (now.at * 1000.) as i64;
             (start, start + length.as_millis() as i64)
         });
-        return Some(Shown::new(&player.work, player.entry(), span));
+        return Some(Shown::new(&player.work, player.entry(), span, shows));
     }
     if let Some((work, entry)) = app::reading(cx) {
-        return Some(Shown::new(&work, &entry, None));
+        return Some(Shown::new(&work, &entry, None, shows));
     }
     let now = aloud::now().filter(|now| !now.paused)?;
-    Some(Shown::new(&now.work, &now.entries[now.ix], None))
+    Some(Shown::new(&now.work, &now.entries[now.ix], None, shows))
 }
 
 fn follow(told: &Receiver<Option<Shown>>) {
@@ -232,6 +242,29 @@ mod tests {
         let asked = [[0, 0, 0, 0, 7, 0, 0, 0].as_slice(), br#"{"v":1}"#].concat();
         let answered = [4, 0, 0, 0, 1, 0, 0, 0, b'1'];
         assert!(heard.starts_with(&[asked.as_slice(), &answered].concat()));
+    }
+
+    #[test]
+    fn a_hidden_title_is_nowhere_in_what_discord_gets() {
+        let mut work = Work::unknown("al:1".into(), 1);
+        work.title = "Mushishi".into();
+        work.cover = Some(format!("{COVERS}mushishi.jpg"));
+        let mut entry = Entry::numbered(2.);
+        entry.name = "Mushishi special".into();
+        let command = |entry: &Entry, hidden: &str| {
+            Shown::new(&work, entry, Some((1, 2)), |what| what != hidden).command()["args"]["activity"].clone()
+        };
+
+        let all = command(&entry, "");
+        assert_eq!((&all["details"], &all["state"]), (&json!("Mushishi"), &json!("Episode 2")));
+        assert!(all["assets"]["large_image"].is_string() && all["timestamps"]["end"] == 2);
+        assert!(command(&entry, PART)["state"].is_null());
+        assert!(command(&entry, COVER)["assets"].is_null());
+        assert!(command(&entry, TIME)["timestamps"].is_null());
+        assert_eq!(command(&entry, TITLE)["state"], "Episode 2");
+        entry.number = -1.;
+        assert_eq!(command(&entry, "")["state"], "Mushishi special");
+        assert!(!command(&entry, TITLE).to_string().to_lowercase().contains("mushishi"));
     }
 
     #[test]

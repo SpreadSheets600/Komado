@@ -15,6 +15,8 @@ use crate::pages::{
     tracking::accounts,
 };
 use crate::pixel::{STEP, block, stepped};
+#[cfg(not(target_os = "android"))]
+use crate::presence;
 use crate::release::{self, Step, can_renew};
 use crate::search;
 use crate::theme::{ACCENTS, Base, DISPLAY, Theme, palette, palette_in};
@@ -927,8 +929,34 @@ fn downloading(cx: &mut Context<Settings>) -> Vec<Group> {
     vec![Group::new("Downloads", rules), Group::new("Kept pictures", place)]
 }
 
+#[cfg(not(target_os = "android"))]
+fn on_discord(cx: &App) -> Group {
+    let mut rows = vec![toggle(
+        presence::ON,
+        "Show on Discord",
+        "Your profile there says what you are watching or reading. Not while you are incognito.",
+        false,
+        cx,
+    )];
+    if kept(presence::ON, "0", cx) == "1" {
+        rows.extend([
+            toggle(presence::TITLE, "Title", "Without it, only that it is anime, manga or a novel.", true, cx),
+            toggle(presence::PART, "Episode or chapter", "Which one you have open.", true, cx),
+            toggle(
+                presence::COVER,
+                "Cover",
+                "Only together with the title, because it gives the title away.",
+                true,
+                cx,
+            ),
+            toggle(presence::TIME, "How far you are", "A bar that fills while a video plays.", true, cx),
+        ]);
+    }
+    Group::new("Discord", rows)
+}
+
 fn privacy(cx: &App) -> Vec<Group> {
-    let mut shown = vec![
+    let shown = vec![
         toggle(
             "incognito",
             "Incognito",
@@ -938,16 +966,7 @@ fn privacy(cx: &App) -> Vec<Group> {
         ),
         toggle("adult", "18+ extensions", "Whether repositories list the ones marked as adult.", false, cx),
     ];
-    if !cfg!(target_os = "android") {
-        shown.push(toggle(
-            "discord",
-            "Show on Discord",
-            "Your profile there says which title and episode or chapter you have open. Not while you are incognito.",
-            false,
-            cx,
-        ));
-    }
-    vec![
+    let groups = vec![
         Group::new(
             "Lock",
             vec![
@@ -968,7 +987,10 @@ fn privacy(cx: &App) -> Vec<Group> {
             ],
         ),
         Group::new("What is remembered and shown", shown),
-    ]
+    ];
+    #[cfg(not(target_os = "android"))]
+    let groups = groups.into_iter().chain([on_discord(cx)]).collect();
+    groups
 }
 
 fn new_version(cx: &App) -> Row {
