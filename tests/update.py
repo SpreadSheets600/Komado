@@ -18,6 +18,7 @@ TABLES = {
     "settings": 3,
 }
 WHERE_KOMADO_IS = "local.links"
+RETIRED = {"komado.archive"}
 
 
 def fill(db, folder):
@@ -69,7 +70,11 @@ def compare(before, after):
     for table, least in TABLES.items():
         if len(before[table]) < least:
             lost.append(f"{table} had only {len(before[table])} rows before the update")
-        for row in before[table]:
+        rows = before[table]
+        if table == "extensions":
+            rows = [row for row in rows if row["pkg"] not in RETIRED]
+            lost.extend(f"extensions: {row['pkg']} stayed after the update" for row in after[table] if row["pkg"] in RETIRED)
+        for row in rows:
             if not any(row.items() <= other.items() for other in after[table]):
                 lost.append(f"{table}: {row}")
     for line in lost:

@@ -6,9 +6,11 @@ A **source** is a place where titles can be opened. AniList tells Komado that a 
 | --- | --- | --- |
 | MangaDex | Manga | The interface it offers to apps |
 | Project Gutenberg | Books whose copyright has ended | The same |
-| Internet Archive | Free cartoons and films | The same |
+| VidRift | Anime | Its player, with Kitsu for the list |
 
 These three are part of the program. Komado names no others, and recommends none.
+
+If a source moves to a new address, open its settings from **Extensions** or **Browse** and update **Site address**. Leave it empty to go back to the default. For VidRift, **Embed address** and **Catalog address** can be changed the same way.
 
 ## Adding more
 

@@ -382,13 +382,13 @@ const OWN: [Own; 3] = [
         script: include_bytes!("../assets/sources/gutenberg.js"),
     },
     Own {
-        pkg: "komado.archive",
-        name: "Internet Archive",
+        pkg: "komado.vidrift",
+        name: "VidRift",
         kind: Kind::Anime,
-        site: "https://archive.org",
-        gone: "own.removed.archive",
-        code: 1,
-        script: include_bytes!("../assets/sources/archive.js"),
+        site: "https://vidrift.net",
+        gone: "own.removed.vidrift",
+        code: 2,
+        script: include_bytes!("../assets/sources/vidrift.js"),
     },
 ];
 
@@ -430,6 +430,9 @@ pub fn own(lang: &str) -> Vec<Package> {
 }
 
 pub async fn keep_own(core: Core) -> Result<()> {
+    if let Ok(old) = core.store.extension("komado.archive") {
+        uninstall(core.clone(), old).await?;
+    }
     let known = core.store.extensions()?;
     for package in own(&core.language()) {
         let gone = own_of(&package.pkg).is_some_and(|own| core.flag(own.gone));
@@ -833,5 +836,17 @@ mod tests {
         let from = Url::parse("https://example.org/").unwrap();
         assert_eq!(link(&from, "http://example.org/a.apk"), None);
         assert_eq!(link(&from, "file:///etc/passwd"), None);
+    }
+
+    #[test]
+    fn ships_vidrift_for_anime() {
+        let packages = own("en");
+        assert_eq!(
+            packages.iter().map(|package| package.pkg.as_str()).collect::<Vec<_>>(),
+            ["komado.mangadex", "komado.gutenberg", "komado.vidrift"]
+        );
+        let anime = packages.iter().find(|package| package.kind == Kind::Anime).unwrap();
+        assert_eq!((anime.name.as_str(), anime.lang.as_str()), ("VidRift", "all"));
+        assert_eq!(anime.script.as_ref().unwrap()["baseUrl"], "https://vidrift.net");
     }
 }
