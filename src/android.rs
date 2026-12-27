@@ -58,6 +58,7 @@ unsafe extern "C" {
 enum Event {
     At { position: f64, duration: f64 },
     Failed(String),
+    Stuck,
     Next,
     Previous,
     Server(usize),
@@ -78,6 +79,7 @@ static WATCHED: Mutex<Option<(Work, Entry)>> = Mutex::new(None);
 
 const STEER: Duration = Duration::from_millis(20);
 const AWAY: Duration = Duration::from_secs(3);
+const MOVES: u8 = 2;
 
 pub fn play(core: Core, work: Work, entries: Arc<Vec<Entry>>, ix: usize) {
     let (tx, rx) = mpsc::unbounded();
@@ -340,6 +342,7 @@ fn hex(color: gpui::Rgba) -> String {
     format!("#{:02x}{:02x}{:02x}", byte(color.r), byte(color.g), byte(color.b))
 }
 
+#[derive(Clone)]
 struct Opened {
     stream: Stream,
     server: usize,
@@ -380,7 +383,7 @@ async fn follow(
             Some(_) => None,
             None => Some(Box::pin(open(core.clone(), work.clone(), entry.clone()))),
         };
-        let (mut done, mut prepared) = (false, false);
+        let (mut done, mut prepared, mut moves) = (false, false, MOVES);
         let other = loop {
             let event = match opening.take() {
                 Some(task) => match futures::future::select(task, events.next()).await {
@@ -434,20 +437,38 @@ async fn follow(
                     Some(now) if now.at + 1 < now.videos.len() => {
                         opening = Some(Box::pin(pick(now.stream, now.server, now.videos, now.at + 1)));
                     }
+                    Some(now) if moves > 0 => {
+                        moves -= 1;
+                        opened = Some(now.clone());
+                        opening = Some(Box::pin(async move { another(now).await.map_err(|_| anyhow!(error)) }));
+                    }
                     now => {
                         opened = now;
                         tell(PLAYER, "fail", &error).ok();
                     }
                 },
+                Some(Event::Stuck) => {
+                    if let Some(now) = opened.clone().filter(|_| moves > 0) {
+                        moves -= 1;
+                        opening = Some(Box::pin(async move {
+                            match another(now).await {
+                                Ok(found) if is_waiting() => Ok(found),
+                                _ => std::future::pending().await,
+                            }
+                        }));
+                    }
+                }
                 Some(Event::Server(server)) => {
                     if let Some(now) = &opened {
                         tell(PLAYER, "wait", "").ok();
+                        moves = 0;
                         opening = Some(Box::pin(change(now.stream.clone(), server)));
                     }
                 }
                 Some(Event::Video(at)) => {
                     if let Some(now) = &opened {
                         tell(PLAYER, "wait", "").ok();
+                        moves = 0;
                         opening = Some(Box::pin(pick(now.stream.clone(), now.server, now.videos.clone(), at)));
                     }
                 }
@@ -523,6 +544,16 @@ async fn change(stream: Stream, server: usize) -> Result<Opened> {
     let videos = stream.videos(hoster).await?;
     let at = preferred(&stream.core, &videos);
     pick(stream, server, videos, at).await
+}
+
+async fn another(now: Opened) -> Result<Opened> {
+    let found = now.stream.other(now.server, &now.videos, now.at).await;
+    let (server, videos, at) = found.context("There is no other server.")?;
+    pick(now.stream, server, videos, at).await
+}
+
+fn is_waiting() -> bool {
+    PULSE.lock().unwrap().is_some_and(|(shown, _)| shown.busy && !shown.paused)
 }
 
 async fn pick(stream: Stream, server: usize, videos: Vec<Video>, at: usize) -> Result<Opened> {
@@ -733,6 +764,7 @@ pub extern "system" fn Java_io_github_spreadsheets600_komado_PlayerActivity_even
         }
         "at" => Event::At { position, duration },
         "failed" => Event::Failed(text.to_string()),
+        "stuck" => Event::Stuck,
         "server" => Event::Server(position as usize),
         "video" => Event::Video(position as usize),
         "choice" => match text.to_string().split_once('=') {

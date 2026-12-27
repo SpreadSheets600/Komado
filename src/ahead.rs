@@ -22,6 +22,11 @@ impl<T> Ahead<T> {
         *self.0.lock().unwrap() = Some((name(work, entry), Instant::now(), found));
     }
 
+    pub fn has(&self, work: &Work, entry: &Entry) -> bool {
+        let name = name(work, entry);
+        self.0.lock().unwrap().as_ref().is_some_and(|(kept, at, _)| *kept == name && at.elapsed() < LASTS)
+    }
+
     pub fn take(&self, work: &Work, entry: &Entry) -> Option<T> {
         let name = name(work, entry);
         let (_, at, found) = self.0.lock().unwrap().take_if(|(kept, ..)| *kept == name)?;

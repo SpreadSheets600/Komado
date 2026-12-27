@@ -4,7 +4,7 @@ Between "play episode 4" and a moving picture lie three questions. Who has it? W
 
 ```sketch
 size 760 330
-says An episode has several servers. Komado asks the best one first, and the next one if it has nothing. From its videos it picks the quality you want, and gives the address to mpv, which hands finished pictures to the window.
+says An episode has several servers. Komado asks the best one first, and the next one if it has nothing or is slow. From its videos it picks the quality you want, and gives the address to mpv, which hands finished pictures to the window.
 box episode 10 125 116 80 Episode 4
 box first 216 10 150 64 Server 1 | your language
 box second 216 133 150 64 Server 2
@@ -13,14 +13,20 @@ box* pick 434 10 146 64 1080p | what you want
 box mpv 434 190 146 80 mpv | decodes
 box window 642 190 110 80 Window | draws
 episode > first : first
-first > second : nothing?
-second > third : nothing?
+first > second : slow?
+second > third : slow?
 first > pick
 pick > mpv : its address
 mpv > window
 ```
 
-A source rarely gives you a video. It gives a list of **servers**, and each server has the video in several sizes. Komado sorts the servers by the language and the kind you like and asks the first one. If that has nothing, it asks the next. From the videos it gets, it picks the quality you want.
+A source rarely gives you a video. It gives a list of **servers**, and each server has the video in several sizes. Komado sorts the servers by the language and the kind you like and asks the first one. If that has nothing, or says nothing for a second and a half, it asks the next of the same kind as well, and the first good answer wins. A slow server with subtitles never turns into a dubbed one that way. From the videos it gets, it picks the quality you want.
+
+Only addresses are raced, which are a few kilobytes. The video itself comes from one server at a time, so being quick does not cost you data.
+
+## When a video gets stuck
+
+If a video cannot load, or stands still for six seconds, Komado looks for another server that has it in the same language and goes on there from the same place. If there is none, it takes the next video of this server. If the first one moves again in the meantime, it stays. It does this at most twice per episode, not in a party, and not once you have picked a server or a quality yourself.
 
 Only addresses with `http` or `https` are accepted from a source. An extension cannot make the player open a file on your disk.
 
@@ -62,7 +68,7 @@ Subtitles may be part of the video or a file of their own. They can have any of 
 
 ## Ready before you are
 
-In the last two minutes, Komado asks for the next episode's servers. If you let it run on, it starts at once. Such an answer is kept for ten minutes, because the addresses that sources give often expire.
+When you open a title, Komado asks for the servers of the episode you would go on with. In the last two minutes of an episode, it asks for those of the next one. If you wait a moment before you press play, or let it run on, the address is already there. Such an answer is kept for ten minutes, because the addresses that sources give often expire.
 
 ## Remembering
 

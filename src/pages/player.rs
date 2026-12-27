@@ -38,6 +38,8 @@ const COUNTDOWN: u8 = 5;
 const ALONE: u8 = 4;
 const UNDO: Duration = Duration::from_secs(8);
 const STEER: Duration = Duration::from_millis(15);
+const STUCK: u8 = 20;
+const MOVES: u8 = 2;
 
 fn playlist(video: &Video, title: &str) -> String {
     let line = |text: &str| text.replace(['\r', '\n'], " ");
@@ -92,6 +94,9 @@ pub struct Player {
     panel: bool,
     hiding: Task<()>,
     open_task: Task<()>,
+    other_task: Task<()>,
+    stuck: u8,
+    moves: u8,
     ahead: Option<Task<()>>,
     saved: Instant,
     _updates: Task<()>,
@@ -226,6 +231,9 @@ impl Player {
             panel: false,
             hiding: Task::ready(()),
             open_task: Task::ready(()),
+            other_task: Task::ready(()),
+            stuck: 0,
+            moves: MOVES,
             ahead: None,
             saved: Instant::now(),
             _updates: updates,
@@ -263,8 +271,9 @@ impl Player {
                 self.set("speed", &self.speed.to_string());
                 cx.notify();
             }
-            return;
+            return self.keep_flowing(cx);
         };
+        self.stuck = 0;
         let lively = chat::lively(&party);
         if std::mem::replace(&mut self.lively, lively) != lively {
             cx.notify();
@@ -327,6 +336,55 @@ impl Player {
                     }
                 }
             }
+        }
+    }
+
+    fn is_stuck(&self) -> bool {
+        self.opening || (!self.state.paused && (self.state.waiting || self.state.seeking))
+    }
+
+    fn keep_flowing(&mut self, cx: &mut Context<Self>) {
+        self.stuck = if self.is_stuck() { self.stuck.saturating_add(1) } else { 0 };
+        if self.stuck == STUCK {
+            self.move_on(None, cx);
+        }
+    }
+
+    fn move_on(&mut self, error: Option<String>, cx: &mut Context<Self>) {
+        let Some(stream) = self.stream.clone().filter(|_| self.moves > 0) else {
+            if let Some(error) = error {
+                self.fail(error, cx);
+            }
+            return;
+        };
+        self.moves -= 1;
+        self.stuck = STUCK;
+        let (hoster, videos, video) = (self.hoster, self.videos.clone(), self.video);
+        self.other_task = cx.spawn(async move |this, cx| {
+            let other = stream.other(hoster, &videos, video).await;
+            this.update(cx, |player, cx| match (other, error) {
+                (Some((hoster, videos, video)), error) if error.is_some() || player.is_stuck() => {
+                    log::info!("server {hoster} instead of {}", player.hoster);
+                    player.keep_place();
+                    player.hoster = hoster;
+                    player.videos = videos;
+                    player.play(video, cx);
+                }
+                (None, Some(error)) => player.fail(error, cx),
+                _ => {}
+            })
+            .ok();
+        });
+    }
+
+    fn settle(&mut self) {
+        self.stuck = 0;
+        self.other_task = Task::ready(());
+    }
+
+    fn keep_place(&mut self) {
+        if !self.opening {
+            self.start = self.state.position;
         }
     }
 
@@ -398,7 +456,9 @@ impl Player {
         let (core, work, entry) = (Core::get(cx), self.work.clone(), self.entry().clone());
         let progress = core.store.progress(&work.key).unwrap_or_default();
         self.start = progress.get(&entry.key()).filter(|p| !p.done).map_or(0., |p| p.position);
+        self.moves = MOVES;
         if let Some(video) = downloads::video(&core, &work, &entry) {
+            self.open_task = Task::ready(());
             self.opening = true;
             self.error = None;
             return self.load(video, cx);
@@ -426,7 +486,8 @@ impl Player {
 
     fn change_hoster(&mut self, hoster: usize, cx: &mut Context<Self>) {
         let Some(stream) = self.stream.clone() else { return };
-        self.start = self.state.position;
+        self.keep_place();
+        self.moves = 0;
         self.fetch(cx, async move {
             let videos = stream.videos(&stream.hosters[hoster]).await?;
             Ok((stream, hoster, videos))
@@ -434,6 +495,7 @@ impl Player {
     }
 
     fn fetch(&mut self, cx: &mut Context<Self>, videos: impl Future<Output = Result<Found>> + 'static) {
+        self.settle();
         self.opening = true;
         self.error = None;
         cx.notify();
@@ -465,6 +527,7 @@ impl Player {
         };
         self.video = ix;
         self.opening = true;
+        self.settle();
         self.error = None;
         cx.notify();
         self.open_task = cx.spawn(async move |this, cx| {
@@ -482,7 +545,7 @@ impl Player {
             log::warn!("video {} failed: {error}", self.video);
             self.play(self.video + 1, cx);
         } else {
-            self.fail(error, cx);
+            self.move_on(Some(error), cx);
         }
     }
 
@@ -511,6 +574,7 @@ impl Player {
         mpv.set("hwdec", if store.setting("player.decoder").as_deref() == Some("cpu") { "no" } else { "auto-copy" });
         mpv.set("pause", if party.is_some() { "yes" } else { "no" });
         mpv.open(&video.url);
+        self.settle();
         self.picked = [false; 2];
         self.looked = 0;
     }
@@ -576,11 +640,12 @@ impl Player {
                 }
             }
         }
-        if self.opening
-            && let Some(error) = self.state.error.clone()
+        if let Some(error) = self.state.error.clone()
             && self.playing.is_some()
         {
+            self.keep_place();
             self.playing = None;
+            self.opening = true;
             return self.next_video(error, cx);
         }
         if !self.guest
@@ -1191,7 +1256,8 @@ impl Player {
         let videos = self.videos.iter().enumerate().map(|(ix, video)| {
             chip(("video", ix), named(&video.title, ix), ix == self.video, cx).on_click(cx.listener(
                 move |player, _, _, cx| {
-                    player.start = player.state.position;
+                    player.keep_place();
+                    player.moves = 0;
                     player.play(ix, cx);
                 },
             ))
