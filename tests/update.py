@@ -58,6 +58,9 @@ def rows(db):
     db.row_factory = sqlite3.Row
     found = {table: [dict(row) for row in db.execute(f"SELECT * FROM {table}")] for table in TABLES}
     found["settings"] = [row for row in found["settings"] if row["key"] != WHERE_KOMADO_IS]
+    own = [row for row in found["extensions"] if row["pkg"].startswith("komado.")]
+    for row in own:
+        del row["body"]
     return found
 
 

@@ -358,6 +358,7 @@ struct Own {
     kind: Kind,
     site: &'static str,
     gone: &'static str,
+    code: i64,
     script: &'static [u8],
 }
 
@@ -368,6 +369,7 @@ const OWN: [Own; 3] = [
         kind: Kind::Manga,
         site: "https://mangadex.org",
         gone: "own.removed",
+        code: 2,
         script: include_bytes!("../assets/sources/mangadex.js"),
     },
     Own {
@@ -376,6 +378,7 @@ const OWN: [Own; 3] = [
         kind: Kind::Novel,
         site: "https://www.gutenberg.org",
         gone: "own.removed.gutenberg",
+        code: 1,
         script: include_bytes!("../assets/sources/gutenberg.js"),
     },
     Own {
@@ -384,6 +387,7 @@ const OWN: [Own; 3] = [
         kind: Kind::Anime,
         site: "https://archive.org",
         gone: "own.removed.archive",
+        code: 1,
         script: include_bytes!("../assets/sources/archive.js"),
     },
 ];
@@ -411,8 +415,8 @@ pub fn own(lang: &str) -> Vec<Package> {
         Package {
             pkg: own.pkg.into(),
             name: own.name.into(),
-            version: "1".into(),
-            code: 1,
+            version: own.code.to_string(),
+            code: own.code,
             lang: lang.into(),
             adult: false,
             apk: String::new(),
