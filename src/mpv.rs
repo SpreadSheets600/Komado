@@ -14,7 +14,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::JoinHandle,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 const NAMES: &[&str] = if cfg!(windows) {
@@ -26,6 +26,8 @@ const NAMES: &[&str] = if cfg!(windows) {
 };
 
 const MAX_HEIGHT: u32 = 1440;
+const SOUND_TRIES: u8 = 3;
+const SOUND_PAUSE: Duration = Duration::from_secs(1);
 
 const EVENT_NONE: c_int = 0;
 const EVENT_SHUTDOWN: c_int = 1;
@@ -183,10 +185,48 @@ impl State {
     }
 }
 
+#[derive(Default)]
+struct Sound {
+    lost: bool,
+    tries: u8,
+    next: Option<Instant>,
+}
+
+impl Sound {
+    fn goes_to(&mut self, output: Option<&[u8]>) {
+        match output {
+            Some(b"null") if !self.lost => {
+                self.lost = true;
+                self.next = Some(Instant::now() + SOUND_PAUSE);
+            }
+            Some(b"null") | None => {}
+            Some(_) => *self = Self { lost: false, tries: SOUND_TRIES, next: None },
+        }
+    }
+
+    fn devices_changed(&mut self) {
+        if self.lost {
+            self.tries = SOUND_TRIES;
+            self.next = Some(Instant::now() + SOUND_PAUSE);
+        }
+    }
+
+    fn wait(&self) -> Option<Duration> {
+        let next = self.next.filter(|_| self.lost && self.tries > 0)?;
+        Some(next.saturating_duration_since(Instant::now()))
+    }
+
+    fn tried(&mut self) {
+        self.tries -= 1;
+        self.next = Some(Instant::now() + SOUND_PAUSE);
+    }
+}
+
 struct Shared {
     api: Api,
     handle: Handle,
     state: Mutex<State>,
+    sound: Mutex<Sound>,
     frame: Mutex<Option<Arc<RenderImage>>>,
     size: AtomicU64,
     stop: AtomicBool,
@@ -231,6 +271,7 @@ impl Mpv {
                 ("zimg-scaler", "bilinear"),
                 ("zimg-dither", "no"),
                 ("audio-client-name", "Komado"),
+                ("audio-fallback-to-null", "yes"),
                 ("demuxer-max-bytes", "48MiB"),
                 ("demuxer-max-back-bytes", "8MiB"),
                 ("demuxer-lavf-o", "allowed_extensions=ALL,extension_picky=0"),
@@ -252,6 +293,8 @@ impl Mpv {
                 (c"eof-reached", FORMAT_FLAG),
                 (c"track-list", FORMAT_STRING),
                 (c"height", FORMAT_DOUBLE),
+                (c"current-ao", FORMAT_STRING),
+                (c"audio-device-list", FORMAT_STRING),
             ] {
                 (api.observe)(handle, 0, name.as_ptr(), format);
             }
@@ -261,6 +304,7 @@ impl Mpv {
             api,
             handle,
             state: Mutex::default(),
+            sound: Mutex::default(),
             frame: Mutex::default(),
             size: AtomicU64::new(pack(1280, 720)),
             stop: AtomicBool::new(false),
@@ -436,7 +480,13 @@ impl Shared {
 
     fn events(&self) {
         while !self.stop.load(Ordering::Relaxed) {
-            let event = unsafe { &*(self.api.wait_event)(self.handle, -1.) };
+            let wait = self.sound.lock().unwrap().wait();
+            if wait.is_some_and(|wait| wait.is_zero()) {
+                self.find_sound();
+                continue;
+            }
+            let wait = wait.map_or(-1., |wait| wait.as_secs_f64());
+            let event = unsafe { &*(self.api.wait_event)(self.handle, wait) };
             match event.id {
                 EVENT_NONE => continue,
                 EVENT_SHUTDOWN => break,
@@ -465,6 +515,15 @@ impl Shared {
         }
     }
 
+    fn find_sound(&self) {
+        self.sound.lock().unwrap().tried();
+        let args = [c"ao-reload".as_ptr(), ptr::null()];
+        let sent = unsafe { (self.api.command_async)(self.handle, 0, args.as_ptr()) };
+        if let Err(error) = self.api.check(sent) {
+            log::warn!("mpv could not look for a speaker: {error}");
+        }
+    }
+
     fn property(&self, property: &Property) {
         let (name, number, flag, text) = unsafe {
             let name = CStr::from_ptr(property.name).to_bytes();
@@ -478,6 +537,11 @@ impl Shared {
                 _ => return,
             }
         };
+        match name {
+            b"current-ao" => return self.sound.lock().unwrap().goes_to(text),
+            b"audio-device-list" => return self.sound.lock().unwrap().devices_changed(),
+            _ => {}
+        }
         let mut state = self.state.lock().unwrap();
         match name {
             b"time-pos" if property.format != FORMAT_NONE => {
@@ -493,5 +557,41 @@ impl Shared {
             b"track-list" => state.tracks = text.and_then(|t| serde_json::from_slice(t).ok()).unwrap_or_default(),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+        let since = Instant::now();
+        while !done() {
+            assert!(since.elapsed() < Duration::from_secs(15), "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn sound_comes_back_after_its_device_went() {
+        if std::env::var_os("KOMADO_TEST_MPV").is_none() {
+            return;
+        }
+        let mpv = Mpv::start(Path::new("."), || {}).unwrap();
+        let plays = || !mpv.shared.sound.lock().unwrap().lost && mpv.shared.sound.lock().unwrap().tries > 0;
+        let selected = || mpv.state().tracks.iter().any(|track| track.kind == "audio" && track.selected);
+        mpv.set("ao", "pcm");
+        mpv.set("ao-pcm-file", "/dev/null");
+        mpv.open("av://lavfi:sine");
+        wait_for("nothing plays", || plays() && selected());
+
+        mpv.set("ao-pcm-file", "/nowhere/sound");
+        mpv.command(&["ao-reload"]);
+        wait_for("the lost device went unnoticed", || mpv.shared.sound.lock().unwrap().lost);
+        assert!(selected());
+
+        mpv.set("ao-pcm-file", "/dev/null");
+        wait_for("the sound stayed away", plays);
+        assert!(selected());
     }
 }
