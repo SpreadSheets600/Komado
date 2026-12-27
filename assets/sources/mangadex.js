@@ -2,6 +2,7 @@ const API = "https://api.mangadex.org";
 const PER_PAGE = 24;
 const CHAPTERS = 500;
 const SHOWN = "contentRating[]=safe&contentRating[]=suggestive";
+const COMPLETE = "&hasUnavailableChapters=0";
 
 class DefaultExtension extends MProvider {
     constructor() {
@@ -26,23 +27,27 @@ class DefaultExtension extends MProvider {
     async ask(path) {
         const answer = await this.client.get(API + path, this.getHeaders());
         if (answer.statusCode === 429) throw new Error("MangaDex is busy. Try again in a minute.");
+        if (answer.statusCode === 404) throw new Error("MangaDex does not have this any more.");
         if (answer.statusCode !== 200) throw new Error("MangaDex answered with error " + answer.statusCode + ".");
         return JSON.parse(answer.body);
     }
 
-    async titles(page, order, more = "") {
+    async titles(page, order, more = "", wanted = "") {
         const languages = this.languages.replaceAll("translatedLanguage", "availableTranslatedLanguage");
         const found = await this.ask(
             `/manga?limit=${PER_PAGE}&offset=${(page - 1) * PER_PAGE}&order[${order}]=desc&includes[]=cover_art` +
             `&hasAvailableChapters=true&${SHOWN}${languages}${more}`,
         );
-        const list = found.data.map((manga) => ({ name: this.name(manga), link: manga.id, imageUrl: this.cover(manga) }));
+        const list = found.data.map((manga) => ({ name: this.name(manga, wanted), link: manga.id, imageUrl: this.cover(manga) }));
         return { list, hasNextPage: found.offset + found.data.length < found.total };
     }
 
-    name({ attributes }) {
+    name({ attributes }, wanted = "") {
+        const plain = (text) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+        const names = [attributes.title, ...attributes.altTitles].flatMap((title) => Object.values(title));
+        const asked = plain(wanted) && names.find((name) => plain(name) === plain(wanted));
         const english = attributes.altTitles.find((title) => title.en)?.en;
-        return attributes.title.en ?? english ?? Object.values(attributes.title)[0];
+        return asked || (attributes.title.en ?? english ?? names[0]);
     }
 
     cover(manga) {
@@ -51,15 +56,15 @@ class DefaultExtension extends MProvider {
     }
 
     async getPopular(page) {
-        return this.titles(page, "followedCount");
+        return this.titles(page, "followedCount", COMPLETE);
     }
 
     async getLatestUpdates(page) {
-        return this.titles(page, "latestUploadedChapter");
+        return this.titles(page, "latestUploadedChapter", COMPLETE);
     }
 
     async search(query, page) {
-        return query ? this.titles(page, "relevance", "&title=" + encodeURIComponent(query)) : this.getPopular(page);
+        return query ? this.titles(page, "relevance", "&title=" + encodeURIComponent(query), query) : this.getPopular(page);
     }
 
     async getDetail(id) {
