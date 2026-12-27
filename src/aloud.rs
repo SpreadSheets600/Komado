@@ -286,7 +286,7 @@ impl Chapter<'_> {
         let mut parts = parts(self.blocks, two);
         loop {
             if speaker.broken.load(Ordering::Relaxed) {
-                *speaker = Speaker::open(from_session)?;
+                *speaker = reopened()?;
                 again();
             }
             if !voice.is_wanted(self.core) {
@@ -442,6 +442,17 @@ impl Speaker {
         })?;
         Ok(Self { _stream: stream, rate, broken })
     }
+}
+
+fn reopened() -> Result<Speaker> {
+    for _ in 0..3 {
+        match Speaker::open(from_session) {
+            Ok(speaker) => return Ok(speaker),
+            Err(error) => log::info!("no speaker yet: {error:#}"),
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Speaker::open(from_session)
 }
 
 fn from_session(block: &mut [f32]) -> usize {
