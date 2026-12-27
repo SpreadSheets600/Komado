@@ -688,7 +688,7 @@ pub async fn from_any<T>(
     }
 }
 
-const PATIENCE: Duration = Duration::from_secs(10);
+const PATIENCE: Duration = Duration::from_secs(4);
 
 pub async fn from_fastest<T>(
     core: &Core,

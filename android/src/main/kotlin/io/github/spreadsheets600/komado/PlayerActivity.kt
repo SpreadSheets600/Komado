@@ -137,6 +137,7 @@ class PlayerActivity : Activity() {
 
     private val clock = Handler(Looper.getMainLooper())
     private var ticks = 0
+    private var stuck = 0
     private val tick = object : Runnable {
         override fun run() {
             if (counting > 0 && --counting == 0) event("next", "", 0.0, 0.0)
@@ -144,6 +145,12 @@ class PlayerActivity : Activity() {
             showTime()
             beat()
             if (ticks++ % 10 == 0 && player.isPlaying) report("at")
+            val waits = player.playbackState == Player.STATE_BUFFERING && player.playWhenReady && !party && !away
+            stuck = if (waits) stuck + 1 else 0
+            if (stuck == 12) {
+                start = player.currentPosition
+                event("stuck", "", 0.0, 0.0)
+            }
             clock.postDelayed(this, 500)
         }
     }
@@ -451,8 +458,9 @@ class PlayerActivity : Activity() {
         player.setMediaSource(if (audio.isEmpty()) main else MergingMediaSource(main, *audio.toTypedArray()), start)
         readParts(video)
         message.visibility = View.GONE
+        stuck = 0
         player.prepare()
-        if (party) player.pause() else player.play()
+        if (party || away) player.pause() else player.play()
     }
 
     private fun beat() {

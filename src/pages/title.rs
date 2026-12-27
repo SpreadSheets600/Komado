@@ -27,7 +27,7 @@ use crate::theme::{DISPLAY, palette};
 use crate::trackers;
 use crate::ui::*;
 use crate::undo;
-use crate::video::skips_filler;
+use crate::video::{prepare, skips_filler};
 use anyhow::Result;
 use futures::{
     FutureExt,
@@ -100,6 +100,7 @@ pub struct TitlePage {
     swapped: Option<String>,
     search: Task<()>,
     work_task: Task<()>,
+    ahead: Task<()>,
     window: AnyWindowHandle,
     _typed: Subscription,
 }
@@ -156,6 +157,7 @@ impl TitlePage {
             swapped: None,
             search: Task::ready(()),
             work_task: Task::ready(()),
+            ahead: Task::ready(()),
             window: window.window_handle(),
             _typed: typed,
         };
@@ -543,6 +545,13 @@ impl TitlePage {
             self.chosen = None;
         }
         self.entries = Arc::new(entries);
+        if self.work.kind == Kind::Anime
+            && !self.resume
+            && let Some(entry) = self.entries.get(self.next_up())
+        {
+            let next = prepare(Core::get(cx), self.work.clone(), entry.clone());
+            self.ahead = cx.spawn(async move |_, _| next.await);
+        }
         self.show_entries(cx);
     }
 

@@ -3,10 +3,19 @@ use crate::core::Core;
 use crate::downloads;
 use crate::extensions::{Installed, from_fastest};
 use crate::model::{Entry, Work, following, neighbour};
-use anyhow::{Context as _, Result, ensure};
+use anyhow::{Context as _, Result, anyhow, ensure};
+use futures::{
+    StreamExt,
+    future::{Either, pending, select},
+    stream::FuturesUnordered,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::pin::pin;
+use std::time::Duration;
+
+const SILENCE: Duration = Duration::from_millis(1500);
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Hoster {
@@ -89,15 +98,43 @@ impl Stream {
     }
 
     pub async fn first(&self) -> Result<(usize, Vec<Video>)> {
-        let mut failure = None;
-        for (ix, hoster) in self.hosters.iter().enumerate() {
-            match self.videos(hoster).await {
-                Ok(videos) if !videos.is_empty() => return Ok((ix, videos)),
-                Ok(_) => {}
-                Err(error) => failure = Some(error),
+        let (voice, words) = (Voice::wanted(&self.core), Words::wanted(&self.core));
+        let kind = |ix: usize| {
+            let name = &self.hosters[ix].name;
+            (voice.fits(name), words.rank(name), is_dubbed(name))
+        };
+        let mut left: Vec<usize> = (0..self.hosters.len()).collect();
+        loop {
+            let best = kind(*left.first().context("The source has no video for this episode.")?);
+            let (alike, others) = left.into_iter().partition(|ix| kind(*ix) == best);
+            match quickest(alike, async |ix| self.videos(&self.hosters[ix]).await).await {
+                Err(error) if others.is_empty() => return Err(error),
+                Err(_) => left = others,
+                found => return found,
             }
         }
-        Err(failure.unwrap_or_else(|| anyhow::anyhow!("The source has no video for this episode.")))
+    }
+
+    pub async fn other(&self, server: usize, videos: &[Video], at: usize) -> Option<(usize, Vec<Video>, usize)> {
+        let words = Words::wanted(&self.core);
+        let fits = |now: &str, other: &str| is_dubbed(now) == is_dubbed(other) && words.rank(other) != usize::MAX;
+        let (name, title) = (&self.hosters.get(server)?.name, &videos.get(at)?.title);
+        let others = (server + 1..self.hosters.len()).chain(0..server);
+        let others = others.filter(|ix| fits(name, &self.hosters[*ix].name)).collect();
+        let ask = async |ix: usize| {
+            let mut found = self.videos(&self.hosters[ix]).await?;
+            let best = preferred(&self.core, &found);
+            if found.get(best).is_some_and(|video| !fits(title, &video.title)) {
+                found.clear();
+            }
+            Ok(found)
+        };
+        if let Ok((server, found)) = quickest(others, ask).await {
+            let best = preferred(&self.core, &found);
+            return Some((server, found, best));
+        }
+        let next = (at + 1..videos.len()).find(|ix| fits(title, &videos[*ix].title))?;
+        Some((server, videos.to_vec(), next))
     }
 
     pub async fn resolve(&self, video: &Video) -> Result<Video> {
@@ -107,6 +144,32 @@ impl Stream {
         ready.subtitles.retain(|side| is_web(&side.url));
         ready.audio.retain(|side| is_web(&side.url));
         Ok(ready)
+    }
+}
+
+async fn quickest<T>(servers: Vec<usize>, ask: impl AsyncFn(usize) -> Result<Vec<T>>) -> Result<(usize, Vec<T>)> {
+    let ask = &ask;
+    let mut left = servers.into_iter();
+    let mut asked = FuturesUnordered::new();
+    let mut failure = anyhow!("The source has no video for this episode.");
+    loop {
+        match left.next() {
+            Some(server) => asked.push(async move { (server, ask(server).await) }),
+            None if asked.is_empty() => return Err(failure),
+            None => {}
+        }
+        let last = left.as_slice().is_empty();
+        let silence = pin!(async move {
+            if last {
+                pending::<()>().await;
+            }
+            blocking::unblock(|| std::thread::sleep(SILENCE)).await;
+        });
+        match select(asked.next(), silence).await {
+            Either::Left((Some((server, Ok(found))), _)) if !found.is_empty() => return Ok((server, found)),
+            Either::Left((Some((_, Err(error))), _)) => failure = error,
+            _ => {}
+        }
     }
 }
 
@@ -137,7 +200,7 @@ pub fn near_end(position: f64, duration: f64) -> bool {
 }
 
 pub async fn prepare(core: Core, work: Work, entry: Entry) {
-    if downloads::video(&core, &work, &entry).is_some() {
+    if core.videos.has(&work, &entry) || downloads::video(&core, &work, &entry).is_some() {
         return;
     }
     match find(&core, &work, &entry).await {
@@ -194,9 +257,12 @@ impl Voice {
     }
 
     fn fits(self, name: &str) -> bool {
-        let dubbed = name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|word| word.starts_with("dub"));
-        self == Self::Any || dubbed == (self == Self::Dubbed)
+        self == Self::Any || is_dubbed(name) == (self == Self::Dubbed)
     }
+}
+
+fn is_dubbed(name: &str) -> bool {
+    name.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|word| word.starts_with("dub"))
 }
 
 #[derive(Default)]
@@ -326,5 +392,20 @@ mod tests {
         for bad in ["file:///etc/passwd", "/etc/passwd", "av://v4l2:/dev/video0", "edl://x", ""] {
             assert!(!is_web(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_silent_server_holds_nobody_up() {
+        let ask = async |server: usize| match server {
+            0 => pending().await,
+            1 => Err(anyhow!("gone")),
+            2 => Ok(Vec::new()),
+            _ => Ok(vec![server]),
+        };
+        let first = |servers: &[usize]| futures::executor::block_on(quickest(servers.to_vec(), &ask));
+        assert_eq!(first(&[0, 1, 2, 3]).unwrap(), (3, vec![3]));
+        assert_eq!(first(&[4, 3]).unwrap(), (4, vec![4]));
+        assert_eq!(first(&[2, 1]).unwrap_err().to_string(), "gone");
+        assert!(first(&[]).is_err());
     }
 }

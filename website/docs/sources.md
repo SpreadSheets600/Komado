@@ -43,7 +43,7 @@ AniList and a source rarely spell a title the same way. Komado searches the sour
 
 Both titles are cut into pairs of letters: *naruto* becomes `na ar ru ut to`. Twice the number of shared pairs, divided by the number of all pairs, is a value between 0 and 1. It is called the Dice coefficient. Above 0.9, Komado stops looking. From 0.6 on, the best answer is accepted.
 
-With no source chosen, the built-in one that fits has ten seconds for itself. After that, the others race, and the first good answer wins.
+With no source chosen, the built-in one that fits has four seconds for itself. After that, the others race, and the first good answer wins.
 
 </details>
 
