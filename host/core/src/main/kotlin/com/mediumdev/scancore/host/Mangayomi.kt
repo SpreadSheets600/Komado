@@ -40,6 +40,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.Headers.Companion.toHeaders
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -56,6 +57,8 @@ import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+
+private const val SITE_KEY = "komado.baseUrl"
 
 internal object Mangayomi {
     fun load(
@@ -78,12 +81,22 @@ private class MangayomiScript(
     val id = entry.string("id").toLong()
     val name = entry.string("name")
     val lang = entry.string("lang")
-    val baseUrl = entry.string("baseUrl")
+    private val defaultBaseUrl = entry.string("baseUrl")
+    val baseUrl: String get() = overrideBaseUrl() ?: defaultBaseUrl
     val anime = entry.text("itemType") == "1" || entry.text("isManga") == "false"
 
-    val headers: Map<String, String> by lazy {
-        runCatching { runBlocking { call("getHeaders", baseUrl) }.strings() }.getOrDefault(emptyMap())
-    }
+    @Volatile
+    private var cachedHeaders: Pair<String, Map<String, String>>? = null
+
+    val headers: Map<String, String>
+        get() {
+            val current = baseUrl
+            val cached = cachedHeaders
+            if (cached != null && cached.first == current) return cached.second
+            val loaded = runCatching { runBlocking { call("getHeaders", current) }.strings() }.getOrDefault(emptyMap())
+            cachedHeaders = current to loaded
+            return loaded
+        }
 
     private val saved by lazy { sourcePreferences("source_$id") }
 
@@ -91,12 +104,66 @@ private class MangayomiScript(
 
     suspend fun filters() = call("__sheet") as JsonArray
 
-    suspend fun preferences() = call("__settings") as JsonArray
+    suspend fun preferences(): JsonArray {
+        val own = call("__settings") as JsonArray
+        if (defaultBaseUrl.isEmpty() || own.any { it.text("key") == SITE_KEY }) return own
+        return buildJsonArray {
+            own.forEach(::add)
+            add(
+                buildJsonObject {
+                    put("key", SITE_KEY)
+                    put("type", "text")
+                    put("title", "Site address")
+                    put("summary", "Default: $defaultBaseUrl. Leave empty to reset.")
+                    put("entries", JsonArray(emptyList()))
+                    put("values", JsonArray(emptyList()))
+                    put("value", overrideBaseUrl() ?: "")
+                },
+            )
+        }
+    }
 
     fun save(
         key: String,
         value: JsonElement,
-    ) = saved.edit().putString("setting.$key", value.toString()).apply()
+    ) {
+        if (key == SITE_KEY) {
+            val text = (value as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (text.isEmpty()) {
+                saved.edit().remove("setting.$key").apply()
+            } else {
+                val valid = normalizedBaseUrl(text) ?: throw HostError("Site address must start with https:// or http://.", 400)
+                saved.edit().putString("setting.$key", JsonPrimitive(valid).toString()).apply()
+            }
+            cachedHeaders = null
+            return
+        }
+        saved.edit().putString("setting.$key", value.toString()).apply()
+    }
+
+    private fun normalizedBaseUrl(raw: String): String? {
+        val trimmed = raw.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return null
+        val parsed = trimmed.toHttpUrlOrNull() ?: return null
+        return trimmed.takeIf { parsed.scheme == "http" || parsed.scheme == "https" }
+    }
+
+    private fun overrideBaseUrl(): String? {
+        val raw = saved.getString("setting.$SITE_KEY", null) ?: return null
+        val text = runCatching { (Json.parseToJsonElement(raw) as? JsonPrimitive)?.contentOrNull }.getOrNull() ?: raw
+        return normalizedBaseUrl(text)
+    }
+
+    private fun effectiveEntry(): JsonObject {
+        val current = baseUrl
+        return if (defaultBaseUrl.isEmpty() || current == defaultBaseUrl) {
+            entry
+        } else {
+            buildJsonObject {
+                entry.forEach { (key, value) -> put(key, if (key == "baseUrl") JsonPrimitive(current) else value) }
+            }
+        }
+    }
 
     suspend fun call(
         method: String,
@@ -126,7 +193,7 @@ private class MangayomiScript(
             val answer =
                 engine.evaluate<String>(
                     """
-                    globalThis.__source = $entry;
+                    globalThis.__source = ${effectiveEntry()};
                     $MANGAYOMI_RUNTIME
                     $code
                     ;globalThis.__extension = new DefaultExtension();
@@ -305,7 +372,7 @@ private class MangayomiManga(
     override val id = script.id
     override val name = script.name
     override val lang = script.lang
-    override val baseUrl = script.baseUrl
+    override val baseUrl get() = script.baseUrl
     override val supportsLatest get() = script.latest
 
     override fun headersBuilder() = super.headersBuilder().apply { script.headers.forEach { (name, value) -> set(name, value) } }
@@ -400,7 +467,7 @@ private class MangayomiAnime(
     override val id = script.id
     override val name = script.name
     override val lang = script.lang
-    override val baseUrl = script.baseUrl
+    override val baseUrl get() = script.baseUrl
     override val supportsLatest get() = script.latest
 
     override fun headersBuilder() = super.headersBuilder().apply { script.headers.forEach { (name, value) -> set(name, value) } }

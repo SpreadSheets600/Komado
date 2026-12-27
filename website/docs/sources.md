@@ -10,6 +10,8 @@ A **source** is a place where titles can be opened. AniList tells Komado that a 
 
 These three are part of the program. Komado names no others, and recommends none.
 
+If a source moves to a new address, open its settings from **Extensions** or **Browse** and update **Site address**. Leave it empty to go back to the default. For VidRift, **Embed address** and **Catalog address** can be changed the same way.
+
 ## Adding more
 
 Extensions come from **repositories**: an address with a list of what is in it. Open **Extensions**, add the address of a repository you trust, and choose from its list. Komado runs the kinds made for four other apps:

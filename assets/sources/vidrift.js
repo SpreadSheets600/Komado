@@ -17,8 +17,25 @@ class DefaultExtension extends MProvider {
         return { "User-Agent": AGENT, "Accept": "application/vnd.api+json" };
     }
 
+    address(key, fallback) {
+        try {
+            const raw = String(new SharedPreferences().get(key) ?? "").trim().replace(/\/+$/, "");
+            return raw.startsWith("https://") || raw.startsWith("http://") ? raw : fallback;
+        } catch {
+            return fallback;
+        }
+    }
+
+    get kitsu() {
+        return this.address("kitsuUrl", KITSU);
+    }
+
+    get embed() {
+        return this.address("embedUrl", EMBED);
+    }
+
     async ask(path) {
-        const answer = await this.client.get(KITSU + path, this.getHeaders());
+        const answer = await this.client.get(this.kitsu + path, this.getHeaders());
         if (answer.statusCode === 429) throw new Error("Kitsu is busy. Try again in a minute.");
         if (answer.statusCode !== 200) throw new Error("Kitsu answered with error " + answer.statusCode + ".");
         return JSON.parse(answer.body);
@@ -100,7 +117,7 @@ class DefaultExtension extends MProvider {
         if (!url) return "";
         if (url.startsWith("http://") || url.startsWith("https://")) return url;
         if (url.startsWith("//")) return "https:" + url;
-        if (url.startsWith("/")) return EMBED + url;
+        if (url.startsWith("/")) return this.embed + url;
         return url;
     }
 
@@ -108,7 +125,8 @@ class DefaultExtension extends MProvider {
         const at = url.indexOf("/");
         const id = url.slice(0, at);
         const episode = url.slice(at + 1);
-        const page = `${EMBED}/embed/anilist/${encodeURIComponent(id)}/${encodeURIComponent(episode)}`;
+        const embed = this.embed;
+        const page = `${embed}/embed/anilist/${encodeURIComponent(id)}/${encodeURIComponent(episode)}`;
         const answer = await this.client.get(page, { "User-Agent": AGENT });
         if (answer.statusCode === 429) throw new Error("VidRift is busy. Try again in a minute.");
         if (answer.statusCode === 404) throw new Error("VidRift does not have this episode yet.");
@@ -125,12 +143,33 @@ class DefaultExtension extends MProvider {
             url: source,
             originalUrl: source,
             quality: "Auto",
-            headers: { "User-Agent": AGENT, "Referer": EMBED + "/" },
+            headers: { "User-Agent": AGENT, "Referer": embed + "/" },
             subtitles,
         }];
     }
 
     getFilterList() {
         return [];
+    }
+
+    getSourcePreferences() {
+        return [
+            {
+                key: "embedUrl",
+                editTextPreference: {
+                    title: "Embed address",
+                    summary: "Default: " + EMBED + ". Leave empty to reset.",
+                    value: "",
+                },
+            },
+            {
+                key: "kitsuUrl",
+                editTextPreference: {
+                    title: "Catalog address",
+                    summary: "Default: " + KITSU + ". Leave empty to reset.",
+                    value: "",
+                },
+            },
+        ];
     }
 }

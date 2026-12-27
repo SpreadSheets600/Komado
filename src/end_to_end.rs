@@ -294,11 +294,21 @@ fn extensions_give_pages_and_video() {
         core.store.save_link(&saved, &link).unwrap();
 
         let (extension, work, episode) = through_script(&core, Kind::Anime, "Fixture Anime").await;
+        let source = work.link.as_ref().unwrap().source.clone();
+        let ask = |method: &'static str, params: Value| core.host.source::<Value>(&extension, &source, method, params);
+        let prefs = ask("preferences", json!({})).await.unwrap();
+        assert!(prefs.as_array().unwrap().iter().any(|row| row["key"] == "komado.baseUrl"));
+        assert!(ask("setPreference", json!({ "key": "komado.baseUrl", "value": "file:///etc/passwd" })).await.is_err());
+        ask("setPreference", json!({ "key": "komado.baseUrl", "value": "http://fixture.test:8799/" })).await.unwrap();
+        let prefs = ask("preferences", json!({})).await.unwrap();
+        let site = prefs.as_array().unwrap().iter().find(|row| row["key"] == "komado.baseUrl").unwrap();
+        assert_eq!(site["value"], "http://fixture.test:8799");
         let stream = Stream::open(core.clone(), &work, &episode).await.unwrap();
         let (_, videos) = stream.first().await.unwrap();
         assert_eq!(videos[0].title, "720p", "a setting's own default is used");
         let video = stream.resolve(&videos[0]).await.unwrap();
         assert!(video.url.ends_with("/video/index.m3u8"), "{}", video.url);
+        ask("setPreference", json!({ "key": "komado.baseUrl", "value": "" })).await.unwrap();
         uninstall(core.clone(), extension).await.unwrap();
 
         let work = core.store.work(&saved).unwrap().unwrap();

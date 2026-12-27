@@ -387,7 +387,7 @@ const OWN: [Own; 3] = [
         kind: Kind::Anime,
         site: "https://vidrift.net",
         gone: "own.removed.vidrift",
-        code: 1,
+        code: 2,
         script: include_bytes!("../assets/sources/vidrift.js"),
     },
 ];
