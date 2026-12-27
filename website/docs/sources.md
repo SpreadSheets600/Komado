@@ -6,7 +6,7 @@ A **source** is a place where titles can be opened. AniList tells Komado that a 
 | --- | --- | --- |
 | MangaDex | Manga | The interface it offers to apps |
 | Project Gutenberg | Books whose copyright has ended | The same |
-| Internet Archive | Free cartoons and films | The same |
+| VidRift | Anime | Its player, with Kitsu for the list |
 
 These three are part of the program. Komado names no others, and recommends none.
 

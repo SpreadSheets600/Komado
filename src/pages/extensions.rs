@@ -659,7 +659,7 @@ impl Extensions {
                 page.arrange(cx);
             }),
         );
-        let about = "MangaDex, Project Gutenberg and the Internet Archive are here from the start. For more, paste the link of a repository for Mihon, Aniyomi, Mangayomi or LNReader, or a setup that someone shared. Extensions are programs: add only those you trust.";
+        let about = "MangaDex, Project Gutenberg and VidRift are here from the start. For more, paste the link of a repository for Mihon, Aniyomi, Mangayomi or LNReader, or a setup that someone shared. Extensions are programs: add only those you trust.";
         div()
             .flex()
             .flex_col()
