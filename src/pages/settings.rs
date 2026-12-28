@@ -1020,7 +1020,10 @@ fn new_version(cx: &App) -> Row {
         Step::Getting(new, percent) => {
             let size = new.size / 1_000_000;
             let done = size * u64::from(*percent) / 100;
-            let text = format!("{done} of {size} MB. You can go on in the meantime.");
+            let text = match percent {
+                100 => "It is here, and being made ready.".into(),
+                _ => format!("{done} of {size} MB. You can go on in the meantime."),
+            };
             Row::new(format!("Getting Komado {}", new.version), text)
                 .below(bar(f32::from(*percent) / 100., &palette(cx)))
         }

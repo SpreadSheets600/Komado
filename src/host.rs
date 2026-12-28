@@ -69,8 +69,10 @@ impl Host {
     }
 
     #[cfg(not(target_os = "android"))]
-    pub fn stop(&self) {
-        self.0.link.lock().unwrap().take();
+    pub fn stopped_during<T>(&self, act: impl FnOnce() -> T) -> T {
+        let mut link = self.0.link.lock().unwrap();
+        self.0.stopped(&mut link);
+        act()
     }
 
     pub fn rest(&self) {
@@ -79,7 +81,7 @@ impl Host {
         if cfg!(target_os = "android") || !idle || Arc::strong_count(&inner.held) > 1 {
             return;
         }
-        let mut link = inner.link.lock().unwrap();
+        let Ok(mut link) = inner.link.try_lock() else { return };
         if inner.waiting.lock().unwrap().is_empty()
             && let Some(link) = link.take()
         {
