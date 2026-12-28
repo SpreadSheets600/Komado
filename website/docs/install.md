@@ -45,7 +45,7 @@ Open the APK on the phone. Android asks whether the app you opened it with may i
 
 ## Later versions
 
-Komado asks GitHub for a newer version shortly after it starts, and says so when there is one. A press puts it in. You can turn the question off in the settings. How a program can replace itself while it runs is [a story of its own](/docs/updates).
+Komado asks GitHub for a newer version shortly after it starts, and says so when there is one. **Update** opens the settings, where you see how far it is, and Komado opens again as the new version. You can turn the question off in the settings. How a program can replace itself while it runs is [a story of its own](/docs/updates).
 
 ## Taking it away again
 

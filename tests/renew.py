@@ -25,6 +25,7 @@ def server(archive: Path) -> ThreadingHTTPServer:
             }
             latest = json.dumps({"tag_name": "v99.0.0", "assets": [asset]}).encode()
             answer = latest if self.path == "/latest" else body
+            self.server.asked.append(self.path)
             self.send_response(200)
             self.send_header("Content-Length", str(len(answer)))
             self.end_headers()
@@ -33,7 +34,9 @@ def server(archive: Path) -> ThreadingHTTPServer:
         def log_message(self, *_):
             pass
 
-    return ThreadingHTTPServer(("127.0.0.1", 0), Releases)
+    releases = ThreadingHTTPServer(("127.0.0.1", 0), Releases)
+    releases.asked = []
+    return releases
 
 
 def wait(what: str, seconds: int, done):
@@ -61,7 +64,7 @@ def renew(archive: Path):
     threading.Thread(target=releases.serve_forever, daemon=True).start()
     env = os.environ | {
         "KOMADO_RELEASES": f"http://127.0.0.1:{releases.server_port}/latest",
-        "KOMADO_OPEN": "settings:update",
+        "KOMADO_OPEN": "home" if sys.platform == "linux" else "settings:update",
         "KOMADO_SIZE": "1000x700",
         "XDG_DATA_HOME": str(home / "data"),
         "XDG_CACHE_HOME": str(home / "cache"),
@@ -73,6 +76,11 @@ def renew(archive: Path):
     with open("renew.log", "w", encoding="utf-8") as log:
         before = subprocess.Popen([program], env=env, stdout=log, stderr=log)
         try:
+            if sys.platform == "linux":
+                wait("nobody asked for a new version", 60, lambda: "/latest" in releases.asked)
+                time.sleep(3)
+                subprocess.run(["xdotool", "mousemove", "587", "562", "click", "1"], check=True)
+                wait("Update was pressed and nothing was fetched", 20, lambda: len(releases.asked) > 1)
             wait("the old version is still there", 180, lambda: before.poll() is not None and not mark.exists())
             wait("the new version did not open", 60, lambda: not (root / ".renew").exists())
             time.sleep(12)

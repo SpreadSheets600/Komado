@@ -8,7 +8,7 @@ use anyhow::Result;
 #[cfg(not(target_os = "android"))]
 use anyhow::{Context as _, bail};
 use futures::{StreamExt, channel::mpsc};
-use gpui::{App, Global};
+use gpui::{App, Global, Window};
 use serde::Deserialize;
 use std::{fs, path::PathBuf, time::Duration};
 
@@ -113,7 +113,7 @@ pub fn look_by_itself(cx: &mut App) {
                 look(
                     |release, cx| {
                         let text = format!("Komado {} is here.", release.version);
-                        propose(text, "Update", renew, cx);
+                        propose(text, "Update", renew_in_sight, cx);
                     },
                     false,
                     cx,
@@ -161,6 +161,11 @@ pub fn renew(cx: &mut App) {
     }
 }
 
+fn renew_in_sight(window: &mut Window, cx: &mut App) {
+    app::open_settings("about", window, cx);
+    renew(cx);
+}
+
 fn get(release: Release, cx: &mut App) {
     let core = Core::get(cx);
     step(Step::Getting(release.clone(), 0), cx);
@@ -185,7 +190,7 @@ fn get(release: Release, cx: &mut App) {
             Ok(()) => {
                 step(Step::Ready(release.clone()), cx);
                 if app::is_in_use(cx) {
-                    propose(format!("Komado {} is ready.", release.version), ACT, renew, cx);
+                    propose(format!("Komado {} is ready.", release.version), ACT, |_, cx| renew(cx), cx);
                 } else {
                     put_in(release, cx);
                 }
@@ -199,7 +204,9 @@ fn get(release: Release, cx: &mut App) {
 fn failed(release: Release, error: anyhow::Error, cx: &mut App) {
     log::warn!("getting Komado {}: {error:#}", release.version);
     step(Step::Known(release), cx);
-    say(format!("Komado is as it was. {error}"), cx);
+    let why = error.to_string();
+    let text = format!("Komado is as it was. {}", why.lines().next().unwrap_or_default());
+    propose(text, "Try again", renew_in_sight, cx);
 }
 
 #[cfg(target_os = "android")]
@@ -273,7 +280,8 @@ fn bring(core: &Core, release: &Release, told: impl Fn(f32)) -> Result<()> {
         fs::remove_dir_all(&new)?;
     }
     fs::create_dir_all(&new).context("It may not change its own folder. Move it to a folder of yours.")?;
-    downloads::fetch_files(core, &folder, &release.from, &[(FILE, release.size, &release.sum)], told)?;
+    downloads::fetch_files(core, &folder, &release.from, &[(FILE, release.size, &release.sum)], &told)?;
+    told(1.);
     let (archive, to) = (folder.join(FILE), new.to_string_lossy().into_owned());
     let archive = archive.to_string_lossy();
     if cfg!(target_os = "macos") {
@@ -286,13 +294,13 @@ fn bring(core: &Core, release: &Release, told: impl Fn(f32)) -> Result<()> {
 
 #[cfg(not(target_os = "android"))]
 fn put_in(release: Release, cx: &mut App) {
+    step(Step::Getting(release.clone(), 100), cx);
     let core = Core::get(cx);
     let version = release.version.clone();
     let swapping = blocking::unblock(move || {
         let root = root().context("Komado is no longer where it was.")?;
         let folder = folder(&core)?.join(version);
-        core.host.stop();
-        swap(&root, &folder.join("new").join(TOP), &folder.join("old"))?;
+        core.host.stopped_during(|| swap(&root, &folder.join("new").join(TOP), &folder.join("old")))?;
         let mut new = std::process::Command::new(root.join(PROGRAM));
         new.arg(RENEWED).env_remove("KOMADO_OPEN").spawn().context("Open it again by hand.")?;
         anyhow::Ok(())

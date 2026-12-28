@@ -15,7 +15,7 @@ type Items = Rc<dyn Fn(&App) -> Vec<Item>>;
 type Submit = Rc<dyn Fn(Vec<String>, &mut Window, &mut App)>;
 type Back = Box<dyn FnOnce(&Core) -> Result<()>>;
 type After = Box<dyn FnOnce(&Core) + Send>;
-type Proposal = (&'static str, Box<dyn FnOnce(&mut App)>);
+type Proposal = (&'static str, Box<dyn FnOnce(&mut Window, &mut App)>);
 
 const SAID: Duration = Duration::from_millis(3600);
 const OFFERED: Duration = Duration::from_secs(8);
@@ -172,7 +172,12 @@ pub fn say(text: impl Into<SharedString>, cx: &mut App) {
     });
 }
 
-pub fn propose(text: impl Into<SharedString>, label: &'static str, act: impl FnOnce(&mut App) + 'static, cx: &mut App) {
+pub fn propose(
+    text: impl Into<SharedString>,
+    label: &'static str,
+    act: impl FnOnce(&mut Window, &mut App) + 'static,
+    cx: &mut App,
+) {
     let said = Said { text: text.into(), back: None, after: None, proposal: Some((label, Box::new(act))) };
     app::with_overlay_later(cx, move |overlay, cx| overlay.tell(said, PROPOSED, cx));
 }
@@ -227,9 +232,9 @@ impl Overlay {
         cx.notify();
     }
 
-    fn accept(&mut self, cx: &mut Context<Self>) {
+    fn accept(&mut self, window: &Window, cx: &mut Context<Self>) {
         if let Some((_, act)) = self.said.take().and_then(|said| said.proposal) {
-            cx.defer(act);
+            window.defer(cx, act);
         }
         cx.notify();
     }
@@ -433,7 +438,7 @@ impl Render for Overlay {
             });
             let accept = said.proposal.as_ref().map(|(label, _)| {
                 button("accept", *label, None, Tone::Primary, cx)
-                    .on_click(cx.listener(|overlay, _, _, cx| overlay.accept(cx)))
+                    .on_click(cx.listener(|overlay, _, window, cx| overlay.accept(window, cx)))
             });
             div()
                 .absolute()

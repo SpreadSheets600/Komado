@@ -301,6 +301,13 @@ pub fn go(route: Route, window: &Window, cx: &mut App) {
     with_root(window, cx, move |root, window, cx| root.go(route, window, cx));
 }
 
+pub fn open_settings(part: &'static str, window: &Window, cx: &mut App) {
+    with_root(window, cx, move |root, window, cx| {
+        root.go(Route::Tab(Tab::Settings), window, cx);
+        root.settings.update(cx, |page, cx| page.show_named(part, window, cx));
+    });
+}
+
 pub fn back(window: &Window, cx: &mut App) {
     with_root(window, cx, |root, window, cx| {
         root.pop(window, cx);
@@ -1188,10 +1195,7 @@ impl Render for Root {
                     pages::surprise::open(window, cx);
                 }
             }))
-            .on_action(cx.listener(|root, _: &ShowKeys, window, cx| {
-                root.go(Route::Tab(Tab::Settings), window, cx);
-                root.settings.update(cx, |page, cx| page.show_named("about", window, cx));
-            }))
+            .on_action(|_: &ShowKeys, window, cx| open_settings("about", window, cx))
             .on_action(|_: &NextControl, window, _| steer::go(Way::Next, window))
             .on_action(|_: &PreviousControl, window, _| steer::go(Way::Previous, window))
             .on_key_down(steer::key)
