@@ -112,6 +112,8 @@ The site has the same code in [TypeScript](REPO/blob/main/website/src/pace.ts), 
 
 The host does. A guest who presses pause asks for it, the host does it, and tells everybody. So all see the same order of events, even if two people press at once. A guest's own player reacts immediately and does not wait for the answer.
 
+Reading works the same way: whoever turns the page turns it for everybody who follows. To check who said something without taking the others along, hold **Peek** in the bar, or `R` on a keyboard. You go back a page, and letting go brings you to where the others are by then. While you hold it you can go further back: with the arrows or the wheel, or by sliding the finger down.
+
 <details><summary>What a message looks like</summary>
 
 Four bytes say how long it is, then follows JSON, at most 256 KB. A guest can say:
