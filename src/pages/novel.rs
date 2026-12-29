@@ -9,7 +9,7 @@ use crate::marks::{Mark, texts};
 use crate::mascot::Pose;
 use crate::model::{Block, BlockKind, Entry, Progress, Work, neighbour};
 use crate::overlay::{Ask, Item, form, menu, say};
-use crate::pages::company::{self, Company, Shared};
+use crate::pages::company::{self, Company, Held, Shared};
 use crate::pages::find::{self, Here};
 use crate::pages::reader::{PAST_END, bottom_bar, chapter_end, chapters_menu, top_bar};
 use crate::pages::stay_awake;
@@ -190,7 +190,7 @@ impl Novel {
         }
         let place = |now: &Now| now.place.as_ref().map(|(block, _)| *block);
         let Some(block) = place(now).filter(|block| *block < self.blocks.len()) else { return };
-        if before.as_ref().and_then(place) != Some(block) {
+        if before.as_ref().and_then(place) != Some(block) && !self.company.is_peeking() {
             self.at = block;
             self.list.scroll_to_reveal_item(block + 1);
             company::moved(self, cx);
@@ -491,6 +491,9 @@ impl Novel {
     }
 
     fn open_beside(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.company.is_peeking() {
+            return;
+        }
         if forward && self.list.is_scrolled_to_end() == Some(true) {
             self.reached(self.at, true, cx);
         }
@@ -549,7 +552,7 @@ impl Novel {
         cx.on_next_frame(window, |novel, window, cx| {
             let Some(before) = novel.auto else { return };
             novel.auto = Some(Instant::now());
-            if !novel.blocks.is_empty() && !novel.settings {
+            if !novel.blocks.is_empty() && !novel.settings && !novel.company.is_peeking() {
                 let pace = [14., 26., 42., 70.][novel.look.pace.min(3) as usize];
                 novel.scroll(px(pace * before.elapsed().as_secs_f32().min(0.1)), cx);
                 if novel.list.is_scrolled_to_end() == Some(true) {
@@ -602,6 +605,7 @@ impl Novel {
             "c" if self.company.is_shared() => {
                 company::toggle_chat(self, window, cx);
             }
+            "r" if self.company.is_shared() => company::peek(self, Held::Key, window, cx),
             "s" => {
                 self.settings = !self.settings;
                 self.show_controls(true, cx);
@@ -1009,6 +1013,10 @@ impl Shared for Novel {
         self.passed(cx);
     }
 
+    fn turn(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.step(forward, window, cx);
+    }
+
     fn flows(&self) -> bool {
         true
     }
@@ -1043,7 +1051,7 @@ impl Render for Novel {
         };
         let controls = self.controls || self.blocks.is_empty();
         let bars = controls.then(|| self.controls(window, cx));
-        let company = controls.then(|| company::bar(self, window, cx)).flatten();
+        let company = (controls || self.company.is_peeking()).then(|| company::bar(self, window, cx)).flatten();
         let said = company::said(self, controls, window, cx);
         let settings = (controls && self.settings).then(|| self.settings(window, cx));
         let over = |color: Hsla, percent: u8| div().absolute().inset_0().bg(color.opacity(percent as f32 / 100.));
@@ -1052,6 +1060,7 @@ impl Render for Novel {
             .id("novel")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .on_key_up(cx.listener(company::key_up))
             .capture_action(cx.listener(|novel, _: &NextControl, _, cx| novel.show_controls(true, cx)))
             .capture_action(cx.listener(|novel, _: &PreviousControl, _, cx| novel.show_controls(true, cx)))
             .capture_key_down(cx.listener(|novel, _, window, cx| {

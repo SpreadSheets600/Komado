@@ -7,7 +7,7 @@ use crate::local::{self, LOCAL};
 use crate::mascot::Pose;
 use crate::model::{Entry, Progress, Work, neighbour, story_order};
 use crate::overlay::{Ask, Item, form, menu, say};
-use crate::pages::company::{self, Company, Shared};
+use crate::pages::company::{self, Company, Held, Shared, View};
 use crate::pages::stay_awake;
 use crate::party::{Book, Contents};
 use crate::steer::{self, Way};
@@ -404,6 +404,11 @@ impl Reader {
     fn passed(&mut self, cx: &mut Context<Self>) {
         let top = self.list.logical_scroll_top().item_ix;
         let part = self.parts.iter().rposition(|part| part.base <= top).unwrap_or(0);
+        if part != self.part && self.company.is_peeking() {
+            let edge = if part < self.part { 0. } else { self.pages.len() as f32 };
+            company::scroll_to_spot(&self.list, self.parts[self.part].base, edge);
+            return self.passed(cx);
+        }
         if part != self.part {
             if part > self.part {
                 self.reached(self.pages.len() - 1, true, cx);
@@ -518,6 +523,9 @@ impl Reader {
     }
 
     fn open_beside(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.company.is_peeking() {
+            return;
+        }
         match neighbour(&self.entries, self.ix, forward) {
             Some(_) if self.is_guest() => company::ask(self, forward, cx),
             Some(ix) => self.open(ix, (!forward).then_some(usize::MAX), cx),
@@ -696,7 +704,7 @@ impl Reader {
                 };
                 cx.background_executor().timer(wait).await;
                 let moved = this.update_in(cx, |reader, window, cx| {
-                    if reader.pages.is_empty() || reader.settings {
+                    if reader.pages.is_empty() || reader.settings || reader.company.is_peeking() {
                         return;
                     }
                     if !reader.strip() {
@@ -765,6 +773,7 @@ impl Reader {
             "c" if self.company.is_shared() => {
                 company::toggle_chat(self, window, cx);
             }
+            "r" if self.company.is_shared() => company::peek(self, Held::Key, window, cx),
             "s" => {
                 self.settings = !self.settings;
                 self.show_controls(true, cx);
@@ -1550,6 +1559,18 @@ impl Shared for Reader {
         }
     }
 
+    fn turn(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.step(forward, window, cx);
+    }
+
+    fn view(&self) -> View {
+        (self.zoom, self.second, self.pan)
+    }
+
+    fn set_view(&mut self, view: View) {
+        (self.zoom, self.second, self.pan) = view;
+    }
+
     fn flows(&self) -> bool {
         self.strip()
     }
@@ -1593,7 +1614,7 @@ impl Render for Reader {
         };
         let controls = self.controls || self.pages.is_empty();
         let bars = controls.then(|| self.controls(window, cx));
-        let company = controls.then(|| company::bar(self, window, cx)).flatten();
+        let company = (controls || self.company.is_peeking()).then(|| company::bar(self, window, cx)).flatten();
         let said = company::said(self, controls, window, cx);
         let settings = (controls && self.settings).then(|| self.settings(window, cx));
         let fraction = (self.at + 1) as f32 / self.pages.len().max(1) as f32;
@@ -1604,6 +1625,7 @@ impl Render for Reader {
             .id("reader")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
+            .on_key_up(cx.listener(company::key_up))
             .capture_action(cx.listener(|reader, _: &NextControl, _, cx| reader.show_controls(true, cx)))
             .capture_action(cx.listener(|reader, _: &PreviousControl, _, cx| reader.show_controls(true, cx)))
             .capture_key_down(cx.listener(|reader, _, window, cx| {

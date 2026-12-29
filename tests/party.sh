@@ -58,6 +58,14 @@ both party-reading
 DISPLAY=:82 xdotool mousemove 500 300 key End
 sleep 6
 both party-turned
+DISPLAY=:82 xdotool keydown r
+sleep 4
+both party-peeking
+DISPLAY=:81 xdotool mousemove 500 300 key Home
+sleep 5
+DISPLAY=:82 xdotool keyup r
+sleep 6
+both party-rejoined
 failed=0
 for app in $host $guest; do
     kill -0 "$app" 2>/dev/null || { echo "::error::Komado closed on its own at the party"; failed=1; }
@@ -67,7 +75,7 @@ sleep 4
 both party-over
 kill $guest
 grep -hE "party|panick|trying|shared" "$out"/party-*.log | tail -40
-for name in paused moved turned; do
+for name in paused moved turned rejoined; do
     for side in host guest; do
         convert "$out/party-$name-$side.png" -crop 900x380+100+110 +repage "$friend/$side.png"
     done
@@ -75,5 +83,13 @@ for name in paused moved turned; do
     echo "$name: the two pictures differ by $apart"
     python3 -c "import sys; sys.exit(float('$apart') > 0.05)" || { echo "::error::Not the same picture when $name"; failed=1; }
 done
+stayed() {
+    for name in turned peeking; do
+        convert "$out/party-$name-$1.png" -crop 900x300+100+350 +repage "$friend/$name.png"
+    done
+    compare -metric RMSE "$friend/turned.png" "$friend/peeking.png" null: 2>&1 | sed 's/.*(\(.*\)).*/\1/'
+}
+echo "peeking: the host's picture changed by $(stayed host), the guest's by $(stayed guest)"
+python3 -c "import sys; sys.exit(not $(stayed host) < 0.05 < $(stayed guest))" || { echo "::error::A peek did not stay with who peeked"; failed=1; }
 kill $screens
 exit $failed
