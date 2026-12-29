@@ -14,7 +14,7 @@ Each person is an animal: Cat, Fox, Owl, Bear, Frog, Duck, Rabbit or Crab.
 
 ## What happens in it
 
-- **Videos** play at the same moment. Anybody can pause or seek, and it counts for all. If somebody's connection stalls, the others wait for them.
+- **Videos** play at the same moment. Anybody can pause or seek, and it counts for all. If somebody's connection stalls, the others wait for them, for up to 15 seconds, and the screen says who it is. Nobody waits for someone who has left the video: they catch up on their own when they are back.
 - **Manga and novels** open at the same page. You can follow whoever leads, or read at your own pace and see where the others are.
 - **Voices** go from device to device. Headphones help, but are not required: Komado removes the echo.
 - **Messages** are up to 600 characters. They are kept in memory only, and are gone when the party is.

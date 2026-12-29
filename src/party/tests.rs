@@ -175,22 +175,82 @@ fn a_party_reads_the_same_page() {
     std::fs::remove_dir_all(folder).ok();
 }
 
-#[test]
-fn a_party_sees_the_same_picture() {
-    let (folder, core) = core("same");
-    let film: Vec<u8> = (0..3_000_000_u32).map(|n| (n.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
-    let path = folder.join("film.mkv");
-    std::fs::write(&path, &film).unwrap();
-    let video = Video {
+fn video(url: String) -> Video {
+    Video {
         id: String::new(),
-        url: path.to_string_lossy().into_owned(),
+        url,
         title: String::new(),
         preferred: false,
         headers: Default::default(),
         subtitles: Vec::new(),
         audio: Vec::new(),
         timestamps: Vec::new(),
+    }
+}
+
+#[test]
+fn nobody_waits_long_for_who_is_not_there() {
+    let (folder, core) = core("away");
+    let host = Party::new(&core, "7KQ2-M9X0".into(), true);
+    host.watch(true);
+    let (down, _heard) = unbounded_channel();
+    let mut state = host.state.lock().unwrap();
+    for (id, watching) in [(1, true), (2, false)] {
+        state.members.push(Member { id, muted: false, watching, far: false, late: false });
+        let guest = Guest { down: down.clone(), heard: 0, ready: (0, false), since: 0., counts: true };
+        state.guests.insert(id, guest);
+    }
+    let video = video(String::new());
+    let (title, label) = (String::new(), String::new());
+    state.show = Some(Box::new(Show { number: 1, title, label, previous: false, next: false, video }));
+    (state.scene, state.held_since, state.counts) = (Scene::open(1, 40.), 0., true);
+    let late =
+        |state: &State| state.members.iter().filter(|member| member.late).map(|member| member.id).collect::<Vec<_>>();
+    let shows = |state: &mut State, id: u8, ready: bool, since: f64| {
+        let guest = state.guests.get_mut(&id).unwrap();
+        (guest.ready, guest.since) = ((state.scene.place, ready), since);
     };
+
+    state.ready = (1, true);
+    host.settle(&mut state, 1.);
+    assert_eq!(late(&state), [1, 2]);
+    host.settle(&mut state, ARRIVES + 1.);
+    assert!(state.scene.held && late(&state) == [1], "the second is not on the screen");
+    shows(&mut state, 1, true, 7.);
+    assert!(host.settle(&mut state, 7.) && !state.scene.held && late(&state).is_empty());
+
+    state.members[2].watching = true;
+    shows(&mut state, 2, true, 10.);
+    host.settle(&mut state, 11.);
+    shows(&mut state, 2, false, 11.);
+    host.settle(&mut state, 14.);
+    assert!(!state.scene.held, "who comes back catches up alone");
+    shows(&mut state, 2, true, 14.);
+    host.settle(&mut state, 14. + STEADY + 1.);
+    shows(&mut state, 2, false, 20.);
+    host.settle(&mut state, 21.);
+    assert!(!state.scene.held, "a hiccup");
+    host.settle(&mut state, 22.);
+    assert!(state.scene.held && late(&state) == [2]);
+
+    state.ready = (state.scene.place, false);
+    shows(&mut state, 1, true, 22.);
+    shows(&mut state, 2, true, 22.);
+    host.settle(&mut state, 23.);
+    assert_eq!(late(&state), [0]);
+    host.settle(&mut state, 22. + WAITS + 1.);
+    assert!(!state.scene.held, "not even for the host");
+    drop(state);
+    std::fs::remove_dir_all(folder).ok();
+}
+
+#[test]
+fn a_party_sees_the_same_picture() {
+    let (folder, core) = core("same");
+    let film: Vec<u8> = (0..3_000_000_u32).map(|n| (n.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+    let path = folder.join("film.mkv");
+    std::fs::write(&path, &film).unwrap();
+    let video = video(path.to_string_lossy().into_owned());
 
     let host = Party::new(&core, "7KQ2-M9X0".into(), true);
     let table = Table::new(&core, &host);

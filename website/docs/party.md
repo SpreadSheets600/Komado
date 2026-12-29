@@ -106,7 +106,7 @@ The site has the same code in [TypeScript](REPO/blob/main/website/src/pace.ts), 
 
 </details>
 
-**And if someone stalls?** The host hears it, and holds the scene for all until they are back.
+**And if someone stalls?** The host hears it. After 1.5 seconds it holds the scene for all until they are back, but never longer than 15 seconds. Who is not on the video does not count, and who comes back counts again once their player has run well for 3 seconds. So their catching up disturbs nobody.
 
 ## Who decides
 

@@ -159,7 +159,7 @@ impl Track {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
     pub position: f64,
     pub duration: f64,
@@ -176,6 +176,12 @@ pub struct State {
 }
 
 impl State {
+    pub fn looks_like(&self, other: &Self) -> bool {
+        let second = |state: &Self| (state.position as i64, state.cached as i64);
+        let (position, cached, shown) = (self.position, self.cached, self.shown);
+        second(self) == second(other) && *self == Self { position, cached, shown, ..other.clone() }
+    }
+
     pub fn place(&self, speed: f64) -> f64 {
         if self.paused || self.waiting || self.seeking {
             return self.position;

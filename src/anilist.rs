@@ -6,6 +6,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, VecDeque},
+    fmt,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -350,7 +351,7 @@ impl Budget {
         self.spent.iter().map(|(_, cost)| cost).sum()
     }
 
-    fn spend(&mut self, now: Instant, cost: u32, spare: u32) -> Duration {
+    fn wait(&mut self, now: Instant, cost: u32, spare: u32) -> Duration {
         const MINUTE: Duration = Duration::from_secs(62);
         if let Some(until) = self.closed.filter(|until| *until > now) {
             return until - now;
@@ -360,11 +361,16 @@ impl Budget {
         }
         match self.spent.front() {
             Some((oldest, _)) if self.used() + cost + spare > self.limit => *oldest + MINUTE - now,
-            _ => {
-                self.spent.push_back((now, cost));
-                Duration::ZERO
-            }
+            _ => Duration::ZERO,
         }
+    }
+
+    fn spend(&mut self, now: Instant, cost: u32, spare: u32) -> Duration {
+        let wait = self.wait(now, cost, spare);
+        if wait.is_zero() {
+            self.spent.push_back((now, cost));
+        }
+        wait
     }
 
     fn learn(&mut self, now: Instant, limit: u32, left: u32) {
@@ -375,6 +381,17 @@ impl Budget {
         }
     }
 }
+
+#[derive(Debug)]
+pub struct Busy(pub Duration);
+
+impl fmt::Display for Busy {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("AniList is busy. Try again in a minute.")
+    }
+}
+
+impl std::error::Error for Busy {}
 
 pub fn ask(core: &Core, token: Option<&str>, cost: u32, spare: u32, body: &Value) -> Result<(u16, Value)> {
     for _ in 0..3 {
@@ -512,7 +529,7 @@ pub fn discover(core: &Core, mut known: Discover) -> Result<Discover> {
 }
 
 pub fn browse(core: &Core, listing: &Listing, page: usize) -> Result<(Vec<Work>, bool)> {
-    results(core, "$page: Int", &listing.filter(), json!({ "page": page }))
+    results(core, "$page: Int", &listing.filter(), json!({ "page": page }), true)
 }
 
 pub const GENRES: [&str; 13] = [
@@ -579,13 +596,17 @@ pub fn search(core: &Core, kind: Option<Kind>, text: &str, page: usize) -> Resul
         Some(Kind::Novel) => "type: MANGA, format: NOVEL, ",
     };
     let filter = format!("{only}search: $search, sort: SEARCH_MATCH");
-    results(core, "$page: Int, $search: String", &filter, json!({ "page": page, "search": text }))
+    results(core, "$page: Int, $search: String", &filter, json!({ "page": page, "search": text }), false)
 }
 
-fn results(core: &Core, declared: &str, filter: &str, variables: Value) -> Result<(Vec<Work>, bool)> {
+fn results(core: &Core, declared: &str, filter: &str, variables: Value, waits: bool) -> Result<(Vec<Work>, bool)> {
     let key = format!("list:{filter}:{variables}");
     if let Some((found, _)) = core.store.cached(&key).filter(|(_, age)| *age < 6 * HOUR) {
         return Ok(found);
+    }
+    let wait = BUDGET.lock().unwrap().wait(Instant::now(), 1, 1);
+    if !waits && !wait.is_zero() {
+        return Err(Busy(wait).into());
     }
     let data = query(
         core,
@@ -725,6 +746,7 @@ mod tests {
         assert_eq!(budget.spend(start, 12, 1), Duration::ZERO);
         assert_eq!(budget.spend(after(10), 6, SPARE), Duration::ZERO);
         assert_eq!(budget.spend(after(10), 1, SPARE), Duration::from_secs(52), "the rest is for the screens");
+        assert_eq!(budget.wait(after(10), 11, 1), Duration::ZERO, "looking costs nothing");
         assert_eq!(budget.spend(after(10), 11, 1), Duration::ZERO);
         assert_eq!(budget.spend(after(20), 1, 1), Duration::from_secs(42), "all of it is spent");
         assert_eq!(budget.spend(after(62), 11, 1), Duration::ZERO, "the first is a minute ago");

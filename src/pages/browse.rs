@@ -1,4 +1,4 @@
-use crate::anilist::{self, Listing, listings};
+use crate::anilist::{self, Busy, Listing, listings};
 use crate::app::{Route, Tab, go, refresh};
 use crate::core::Core;
 use crate::extensions::{HIDDEN, Installed, Items, Source, all_sources, mark, marked, put_first, sources};
@@ -87,6 +87,9 @@ impl Browse {
         let typed = cx.subscribe_in(&field, window, |browse, _, event, _, cx| match event {
             FieldEvent::Changed => {
                 browse.look_at_yours(cx);
+                if browse.everywhere || browse.source.is_some() {
+                    Core::get(cx).host.wake();
+                }
                 browse.start(Duration::from_millis(350), cx);
             }
             FieldEvent::Submitted => browse.start(Duration::ZERO, cx),
@@ -373,12 +376,20 @@ impl Browse {
         if let Some((found, _)) = key.as_ref().and_then(|key| core.store.cached::<Vec<Work>>(key)) {
             self.found = found;
         }
-        let request = find(core.clone(), self.kind, self.listing, self.source.clone(), self.show.clone(), text, page);
+        let (asks, kind, listing) = (core.clone(), self.kind, self.listing);
+        let (source, show) = (self.source.clone(), self.show.clone());
+        let ask = move || find(asks.clone(), kind, listing, source.clone(), show.clone(), text.clone(), page);
         self.loading = true;
         self.error = None;
         cx.notify();
         self.search = cx.spawn(async move |this, cx| {
-            let found = request.await;
+            let found = loop {
+                let found = ask().await;
+                match found.as_ref().err().and_then(|error| error.downcast_ref::<Busy>()) {
+                    Some(Busy(wait)) => cx.background_executor().timer(*wait).await,
+                    None => break found,
+                }
+            };
             if let (Some(key), Ok((works, _))) = (key, &found)
                 && let Err(error) = core.store.cache(&key, works)
             {
