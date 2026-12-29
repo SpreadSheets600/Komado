@@ -39,8 +39,9 @@ struct Peek {
     held: Held,
     at: f32,
     seen: u32,
-    view: View,
+    view: Option<View>,
     slid: i32,
+    _left: Subscription,
 }
 
 #[derive(Default)]
@@ -301,8 +302,13 @@ fn toggle_alone<P: Shared>(page: &mut P, cx: &mut Context<P>) {
     if !company.alone
         && let Some(party) = company.party()
     {
-        company.easing = None;
-        apply(page, party.turn().at, cx);
+        let at = party.turn().at;
+        if let Some(peek) = &mut company.peek {
+            (peek.at, peek.view) = (at, None);
+        } else {
+            company.easing = None;
+            apply(page, at, cx);
+        }
     }
     cx.notify();
 }
@@ -312,7 +318,12 @@ pub fn peek<P: Shared>(page: &mut P, held: Held, window: &mut Window, cx: &mut C
     if page.company().peek.is_some() || page.chapter().is_none() {
         return;
     }
-    let (spot, view) = (page.spot(), page.view());
+    let (spot, view) = (page.spot(), Some(page.view()));
+    let left = cx.observe_window_activation(window, move |page, window, cx| {
+        if !window.is_window_active() {
+            let_go(page, held, cx);
+        }
+    });
     let company = page.company_mut();
     let at = company.easing.take().map_or(spot, |easing| easing.0);
     company.telling = None;
@@ -320,7 +331,7 @@ pub fn peek<P: Shared>(page: &mut P, held: Held, window: &mut Window, cx: &mut C
         company.overruled = false;
         party.read_at(book, at, true);
     }
-    company.peek = Some(Peek { held, at, seen: company.seen, view, slid: 0 });
+    company.peek = Some(Peek { held, at, seen: company.seen, view, slid: 0, _left: left });
     page.turn(false, window, cx);
     cx.notify();
 }
@@ -338,15 +349,17 @@ fn let_go<P: Shared>(page: &mut P, held: Held, cx: &mut Context<P>) {
     let Some(peek) = page.company_mut().peek.take_if(|peek| peek.held == held) else { return };
     cx.notify();
     let Some(party) = page.company().party().filter(|_| page.chapter().is_some()) else { return };
-    if let Some(at) = led_on(&peek, party.turn(), party.me(), page.company().alone) {
+    if let Some(at) = led_on(peek.seen, party.turn(), party.me(), page.company().alone) {
         return apply(page, at, cx);
     }
     apply(page, peek.at, cx);
-    page.set_view(peek.view);
+    if let Some(view) = peek.view {
+        page.set_view(view);
+    }
 }
 
-fn led_on(peek: &Peek, turn: Turn, me: u8, alone: bool) -> Option<f32> {
-    (!alone && turn.count != peek.seen && turn.who != me).then_some(turn.at)
+fn led_on(seen: u32, turn: Turn, me: u8, alone: bool) -> Option<f32> {
+    (!alone && turn.count != seen && turn.who != me).then_some(turn.at)
 }
 
 fn peek_button<P: Shared>(page: &P, cx: &mut Context<P>) -> Stateful<Div> {
@@ -538,15 +551,14 @@ pub fn scroll_to_spot(list: &ListState, base: usize, spot: f32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Held, Peek, Turn, View, led_on};
+    use super::{Turn, led_on};
 
     #[test]
     fn a_peek_ends_where_the_others_are() {
-        let peek = Peek { held: Held::Key, at: 8., seen: 3, view: View::default(), slid: 0 };
         let turn = |count, who| Turn { book: 1, count, who, at: 9. };
-        assert_eq!(led_on(&peek, turn(4, 2), 1, false), Some(9.), "a friend read on");
-        assert_eq!(led_on(&peek, turn(3, 2), 1, false), None, "nobody read on");
-        assert_eq!(led_on(&peek, turn(4, 1), 1, false), None, "the last turn was one's own");
-        assert_eq!(led_on(&peek, turn(4, 2), 1, true), None, "who reads alone stays alone");
+        assert_eq!(led_on(3, turn(4, 2), 1, false), Some(9.), "a friend read on");
+        assert_eq!(led_on(3, turn(3, 2), 1, false), None, "nobody read on");
+        assert_eq!(led_on(3, turn(4, 1), 1, false), None, "the last turn was one's own");
+        assert_eq!(led_on(3, turn(4, 2), 1, true), None, "who reads alone stays alone");
     }
 }
