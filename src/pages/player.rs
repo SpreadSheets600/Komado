@@ -1600,61 +1600,60 @@ impl Render for Player {
                 )
                 .child(div().flex_1().min_h_0().child(self.chat.clone()))
         });
-        let stage = div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .child(
-                div()
-                    .id("picture")
-                    .size_full()
-                    .children(self.frame.clone().map(|frame| img(frame).size_full().object_fit(ObjectFit::Contain)))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|player, _, _, cx| player.hold(cx)))
-                    .on_mouse_up(MouseButton::Left, cx.listener(|player, _, _, cx| player.let_go(cx)))
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(|player, _, _, cx| player.let_go(cx)))
-                    .on_scroll(cx.listener(|player, event: &ScrollEvent, _, cx| {
-                        let by = event.delta.pixel_delta(px(24.)).y / px(500.);
-                        player.set_volume(player.volume + by.clamp(-0.1, 0.1), cx);
-                    }))
-                    .on_click(cx.listener(|player, event: &ClickEvent, window, cx| {
-                        if std::mem::take(&mut player.was_held) {
-                            return;
-                        }
-                        if player.small {
-                            return player.toggle_pause(cx);
-                        }
-                        if event.click_count() == 2 {
-                            window.toggle_fullscreen();
-                        }
-                        if std::mem::take(&mut player.panel) {
-                            return cx.notify();
-                        }
-                        player.toggle_pause(cx);
-                    })),
-            )
-            .children(middle)
-            .when(controls && small, |el| {
-                let bar = self.small_controls(cx);
-                el.child(bar.on_mouse_move(cx.listener(Self::touched)))
-            })
-            .when(self.held, |el| {
-                let fast = fact("2× while you hold", cx);
-                el.child(div().absolute().top(px(28.)).left_0().right_0().flex().justify_center().child(fast))
-            })
-            .when(controls && !small, |el| {
-                let (top, bottom) = (self.top(window, cx), self.bottom(window, cx));
-                let stay = |bar: Div| bar.occlude().on_mouse_move(cx.listener(Self::touched));
-                el.child(stay(top)).when(self.playing.is_some(), |el| el.child(stay(bottom)))
-            })
-            .children(
-                skip.filter(|_| !small).map(|button| {
+        let stage =
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(
+                    div()
+                        .id("picture")
+                        .size_full()
+                        .children(self.frame.clone().map(|frame| img(frame).size_full().object_fit(ObjectFit::Contain)))
+                        .on_mouse_down(MouseButton::Left, cx.listener(|player, _, _, cx| player.hold(cx)))
+                        .on_mouse_up(MouseButton::Left, cx.listener(|player, _, _, cx| player.let_go(cx)))
+                        .on_mouse_up_out(MouseButton::Left, cx.listener(|player, _, _, cx| player.let_go(cx)))
+                        .on_scroll(cx.listener(|player, event: &ScrollEvent, _, cx| {
+                            let by = event.delta.pixel_delta(px(24.)).y / px(500.);
+                            player.set_volume(player.volume + by.clamp(-0.1, 0.1), cx);
+                        }))
+                        .on_click(cx.listener(|player, event: &ClickEvent, window, cx| {
+                            if std::mem::take(&mut player.was_held) {
+                                return;
+                            }
+                            if player.small {
+                                return player.toggle_pause(cx);
+                            }
+                            if event.click_count() == 2 {
+                                window.toggle_fullscreen();
+                            }
+                            if std::mem::take(&mut player.panel) {
+                                return cx.notify();
+                            }
+                            player.toggle_pause(cx);
+                        })),
+                )
+                .children(middle)
+                .when(controls && small, |el| {
+                    let bar = self.small_controls(cx);
+                    el.child(bar.on_mouse_move(cx.listener(Self::touched)))
+                })
+                .when(self.held, |el| {
+                    let fast = fact("2× while you hold", cx);
+                    el.child(div().absolute().top(px(28.)).left_0().right_0().flex().justify_center().child(fast))
+                })
+                .when(controls && !small, |el| {
+                    let (top, bottom) = (self.top(window, cx), self.bottom(window, cx));
+                    let stay = |bar: Div| bar.occlude().on_mouse_move(cx.listener(Self::touched));
+                    el.child(stay(top)).when(self.playing.is_some(), |el| el.child(stay(bottom)))
+                })
+                .children(skip.filter(|_| !small).map(|button| {
                     button.occlude().absolute().right(px(30.)).bottom(px(if controls { 156. } else { 40. }))
-                }),
-            )
-            .children(bubbles)
-            .children(signs)
-            .when(self.panel && controls, |el| el.child(self.options(window, cx)));
+                }))
+                .children(bubbles)
+                .children(signs)
+                .when(self.panel && controls, |el| el.child(self.options(window, cx)));
         div()
             .id("player")
             .track_focus(&self.focus)
