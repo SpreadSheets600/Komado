@@ -571,7 +571,7 @@ pub fn lucky(core: &Core, kind: Kind, genre: Option<&'static str>) -> Result<Vec
     };
     loop {
         let page = 1 + roll(last);
-        let (mut found, _) = results(core, "$page: Int", &filter, json!({ "page": page }))?;
+        let (mut found, _) = results(core, "$page: Int", &filter, json!({ "page": page }), true)?;
         found.retain(|work| !core.store.in_library(&work.key).unwrap_or_default());
         if !found.is_empty() {
             shuffle(&mut found);
