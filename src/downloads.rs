@@ -25,6 +25,8 @@ use url::Url;
 const AT_ONCE: usize = 4;
 const CHUNK: u64 = 8 << 20;
 const TRIES: usize = 3;
+const PART_LASTS: Duration = Duration::from_secs(600);
+const WHOLE_LASTS: Duration = Duration::from_secs(3 * 3600);
 
 pub type File<'a> = (&'a str, u64, &'a str);
 
@@ -253,8 +255,14 @@ fn move_on(core: &Core, work: &Work, entries: &[Entry], ix: usize) -> Result<()>
 pub fn pages(core: &Core, work: &Work, entry: &Entry) -> Option<Vec<PathBuf>> {
     let folder = ready(core, work, entry)?;
     let mut pages: Vec<_> = fs::read_dir(folder).ok()?.flatten().map(|file| file.path()).collect();
+    pages.retain(|path| is_page(path));
     pages.sort();
     (!pages.is_empty()).then_some(pages)
+}
+
+fn is_page(path: &Path) -> bool {
+    let hidden = path.file_name().is_none_or(|name| name.to_string_lossy().starts_with('.'));
+    !hidden && image::ImageFormat::from_path(path).is_ok()
 }
 
 pub fn text(core: &Core, work: &Work, entry: &Entry) -> Option<Vec<Block>> {
@@ -319,7 +327,7 @@ pub fn start(core: &Core) {
             let still = core.store.download(&work, &key).ok().flatten().is_some();
             let saved = match result {
                 Ok(()) => core.store.set_download(&work, &key, State::Done, None),
-                Err(_) if !still || paused(&core) => Ok(()),
+                Err(error) if !still || paused(&core) || error.is::<Stopped>() => Ok(()),
                 Err(error) => {
                     log::warn!("downloading {} of {}: {error:#}", next.entry.label(next.work.kind), next.work.title);
                     core.store.set_download(&work, &key, State::Failed, Some(&error.to_string()))
@@ -355,6 +363,17 @@ fn tell_system(core: &Core, now: Option<&Download>) {
     let _ = (core, now);
 }
 
+#[derive(Debug)]
+pub struct Stopped;
+
+impl std::fmt::Display for Stopped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Stopped.")
+    }
+}
+
+impl std::error::Error for Stopped {}
+
 struct Meter<'a> {
     core: &'a Core,
     work: &'a str,
@@ -362,12 +381,15 @@ struct Meter<'a> {
     total: AtomicU64,
     done: AtomicU64,
     bytes: AtomicU64,
+    stopped: AtomicBool,
 }
 
 impl Meter<'_> {
     fn check(&self) -> Result<()> {
-        ensure!(self.core.store.download(self.work, &self.key)?.is_some() && !paused(self.core), "Stopped.");
-        Ok(())
+        if self.core.store.download(self.work, &self.key)?.is_none() || paused(self.core) {
+            self.stopped.store(true, Ordering::Relaxed);
+        }
+        if self.stopped.load(Ordering::Relaxed) { Err(Stopped.into()) } else { Ok(()) }
     }
 
     fn add(&self, pieces: u64, bytes: u64) -> Result<()> {
@@ -395,6 +417,7 @@ async fn fetch(core: &Core, download: &Download) -> Result<()> {
         total: AtomicU64::new(0),
         done: AtomicU64::new(0),
         bytes: AtomicU64::new(0),
+        stopped: AtomicBool::new(false),
     };
     let work = Work { link: Some(download.link.clone()), ..download.work.clone() };
     match work.kind {
@@ -572,6 +595,7 @@ fn save_video(core: &Core, video: Video, folder: &Path, meter: &Meter) -> Result
         headers: HashMap::new(),
         ..video
     };
+    meter.check()?;
     Ok(fs::write(folder.join(ABOUT), serde_json::to_vec(&about)?)?)
 }
 
@@ -593,7 +617,7 @@ pub fn answers(core: &Core, video: &Video) -> Result<()> {
 impl Web<'_> {
     fn ask(&self, url: &str, range: Option<(u64, u64)>) -> Result<ureq::http::Response<ureq::Body>> {
         let range = range.map(|(from, to)| format!("bytes={from}-{to}"));
-        self.request(url, range, Some(Duration::from_secs(600)))
+        self.request(url, range, Some(PART_LASTS))
     }
 
     pub fn request(
@@ -647,19 +671,19 @@ impl Web<'_> {
             let mut found = self.ask(url, Some((0, 15)))?;
             let mut start = Vec::new();
             found.body_mut().as_reader().take(16).read_to_end(&mut start)?;
-            (!start.starts_with(b"#EXTM3U")).then_some(start)
+            (!start.starts_with(b"#EXTM3U")).then_some((start, found.status() == 206))
         };
-        let Some(start) = start else {
+        let Some((start, in_parts)) = start else {
             return self.playlist(url, folder, name, meter);
         };
         ensure!(!start.starts_with(b"<"), "This server answered with a page instead of a video.");
         let kind = kind.filter(|kind| ["mp4", "mkv", "webm", "m4a", "mp3", "ts"].contains(&kind.as_str()));
         let name = format!("{name}.{}", kind.unwrap_or("mp4".into()));
-        self.file(url, &folder.join(&name), meter)?;
+        self.file(url, &folder.join(&name), if in_parts { PART_LASTS } else { WHOLE_LASTS }, meter)?;
         Ok(name)
     }
 
-    fn file(&self, url: &str, path: &Path, meter: &Meter) -> Result<()> {
+    fn file(&self, url: &str, path: &Path, patience: Duration, meter: &Meter) -> Result<()> {
         if path.exists() {
             return Ok(());
         }
@@ -669,7 +693,7 @@ impl Web<'_> {
         meter.restart(0);
         let mut tries = 0;
         loop {
-            let chunk = self.ask(url, Some((at, at + CHUNK - 1)));
+            let chunk = self.request(url, Some(format!("bytes={at}-{}", at + CHUNK - 1)), Some(patience));
             let mut found = match chunk {
                 Ok(found) => found,
                 Err(error) if matches!(error.downcast_ref(), Some(ureq::Error::StatusCode(416))) && at > 0 => break,
@@ -885,5 +909,12 @@ mod tests {
         assert_eq!(file_name("../..\\x"), "x");
         assert_eq!(file_name("???"), "Untitled");
         assert_eq!(file_name(&"あ".repeat(200)).chars().count(), 80);
+    }
+
+    #[test]
+    fn only_pictures_are_pages() {
+        let pages = |name: &str| is_page(&Path::new("chapter").join(name));
+        assert!(["0001.jpg", "0002.webp", "0003.png", "0004.gif"].into_iter().all(pages));
+        assert!(![".DS_Store", "._0001.jpg", "Thumbs.db", "from.txt", "0001.part"].into_iter().any(pages));
     }
 }
