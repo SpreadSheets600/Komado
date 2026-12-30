@@ -1,5 +1,6 @@
 mod book;
 mod pace;
+mod pieces;
 mod share;
 mod talk;
 mod wire;
@@ -13,7 +14,7 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use argon2::{Algorithm, Argon2, Params, Version};
 use bytes::Bytes;
 use iroh::{
-    Endpoint, EndpointAddr, RelayMode, SecretKey,
+    Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey,
     endpoint::{
         ConnectError, ConnectingError, Connection, ConnectionError, Incoming, QuicTransportConfig, SendStream, VarInt,
         presets,
@@ -164,6 +165,7 @@ pub enum Stage {
 }
 
 struct Guest {
+    who: EndpointId,
     down: UnboundedSender<Down>,
     heard: u32,
     ready: (u64, bool),
@@ -181,6 +183,7 @@ struct State {
     between: bool,
     clock: Clock,
     acts: u32,
+    unsent: Vec<Up>,
     guests: BTreeMap<u8, Guest>,
     ready: (u64, bool),
     ready_since: f64,
@@ -392,6 +395,7 @@ impl Party {
                 between: false,
                 clock: Clock::default(),
                 acts: 0,
+                unsent: Vec::new(),
                 guests: BTreeMap::new(),
                 ready: (0, false),
                 ready_since: 0.,
@@ -580,8 +584,13 @@ impl Party {
     }
 
     fn ask(&self, up: Up) {
-        if let Some(line) = self.up.lock().unwrap().as_ref() {
-            line.send(up).ok();
+        let line = self.up.lock().unwrap();
+        let unsent = match line.as_ref() {
+            Some(line) => line.send(up).err().map(|unsent| unsent.0),
+            None => Some(up),
+        };
+        if let Some(up @ (Up::Did { .. } | Up::Say(_) | Up::Beside { .. })) = unsent {
+            self.state.lock().unwrap().unsent.push(up);
         }
     }
 
@@ -630,8 +639,18 @@ impl Party {
     pub fn present(&self, title: &str, label: &str, beside: [bool; 2], video: &Video, at: f64) -> Result<u64> {
         ensure!(self.hosts, "Only who started the party chooses what plays.");
         self.library.clear();
-        let video = self.library.lend(video)?;
+        let lent = self.library.lend(video);
         let mut state = self.state.lock().unwrap();
+        let video = match lent {
+            Ok(video) => video,
+            Err(error) => {
+                (state.show, state.between) = (None, false);
+                self.tell_guests(&state, |_| Down::Show(None));
+                drop(state);
+                self.changed();
+                return Err(error);
+            }
+        };
         self.drop_book(&mut state);
         state.shows += 1;
         state.between = false;
@@ -897,17 +916,21 @@ impl Party {
             bail!("They did not know the code.");
         }
         let (down, said) = unbounded_channel();
-        let id = {
+        let who = line.remote_id();
+        let (id, is_back) = {
             let mut state = self.state.lock().unwrap();
+            let back = state.guests.iter().find(|(_, guest)| guest.who == who).map(|(id, _)| *id);
+            state.members.retain(|member| Some(member.id) != back);
             let taken = |id: u8| state.members.iter().any(|member| member.id == id);
-            let id = was.filter(|id| !taken(*id) && usize::from(*id) < MOST);
+            let id = back.or(was).filter(|id| !taken(*id) && usize::from(*id) < MOST);
             let id = id.or_else(|| (1..MOST as u8).find(|id| !taken(*id)));
             if let Some(id) = id {
                 let far = is_far(&line);
                 state.members.push(Member { id, muted: false, watching: false, far, late: false });
                 state.members.sort_by_key(|member| member.id);
                 let ready = (0, false);
-                state.guests.insert(id, Guest { down: down.clone(), heard: 0, ready, since: 0., counts: false });
+                let guest = Guest { who, down: down.clone(), heard: 0, ready, since: 0., counts: false };
+                state.guests.insert(id, guest);
                 for message in
                     [Down::Welcome(id), Down::Show(state.show.clone()), Down::Scene { scene: state.scene, heard: 0 }]
                 {
@@ -920,7 +943,7 @@ impl Party {
                 }
                 self.tell_guests(&state, |_| Down::Members(state.members.clone()));
             }
-            id
+            (id, back.is_some())
         };
         let Some(id) = id else {
             wire::write(&mut send, &Down::No("This party is full.".into())).await?;
@@ -928,9 +951,19 @@ impl Party {
             timeout(PATIENCE, line.closed()).await.ok();
             return Ok(());
         };
-        self.lines.write().unwrap().push((id, line.clone()));
+        {
+            let mut lines = self.lines.write().unwrap();
+            for (_, old) in lines.extract_if(.., |(other, _)| *other == id) {
+                old.close(VarInt::from_u32(0), b"back on another line");
+            }
+            lines.push((id, line.clone()));
+        }
         self.talk();
-        self.announce(id, "is here");
+        if is_back {
+            self.changed();
+        } else {
+            self.announce(id, "is here");
+        }
         let telling = tokio::spawn(tell_all(send, said));
         let hears = async {
             loop {
@@ -1002,10 +1035,13 @@ impl Party {
             () = far => Ok(()),
         };
         telling.abort();
-        self.lines.write().unwrap().retain(|(other, _)| *other != id);
+        self.lines.write().unwrap().retain(|(_, other)| other.stable_id() != line.stable_id());
         line.close(VarInt::from_u32(OVER), b"over");
         let members: Vec<u8> = {
             let mut state = self.state.lock().unwrap();
+            if state.guests.get(&id).is_none_or(|guest| !guest.down.same_channel(&down)) {
+                return ended;
+            }
             state.guests.remove(&id);
             state.members.retain(|member| member.id != id);
             state.places.remove(&id);
@@ -1103,15 +1139,23 @@ impl Party {
         };
         let (up, said) = unbounded_channel();
         {
+            let mut line = self.up.lock().unwrap();
             let mut state = self.state.lock().unwrap();
             state.stage = Stage::On;
             state.me = me;
             state.clock = Clock::default();
             state.ready = (0, false);
             state.acts = 0;
+            for mut unsent in std::mem::take(&mut state.unsent) {
+                if let Up::Did { number, .. } = &mut unsent {
+                    state.acts += 1;
+                    *number = state.acts;
+                }
+                up.send(unsent).ok();
+            }
+            *line = Some(up.clone());
         }
         *was = Some(me);
-        *self.up.lock().unwrap() = Some(up.clone());
         *self.lines.write().unwrap() = vec![(HOST, line.clone())];
         self.talk();
         self.tell_about_me();

@@ -135,7 +135,7 @@ A ping goes out every 1.5 seconds, and after 12 seconds of silence the other sid
 
 ## The video goes along
 
-Guests do not need the source. The host **lends** what is open: the video, the pages or the text. A guest's player opens an address on its own device, and what it asks for there is fetched from the host.
+Guests do not need the source. The host **lends** what is open: the video, the pages or the text. A guest's player opens an address on its own device, and what it asks for there is fetched from the host. A piece of a stream that several guests ask for is fetched from the source once, and then passed to each of them.
 
 <details><summary>What a guest can ask for, and what not</summary>
 

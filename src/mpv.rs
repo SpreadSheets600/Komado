@@ -283,7 +283,11 @@ impl Mpv {
                 ("audio-fallback-to-null", "yes"),
                 ("demuxer-max-bytes", "48MiB"),
                 ("demuxer-max-back-bytes", "8MiB"),
-                ("demuxer-lavf-o", "allowed_extensions=ALL,extension_picky=0"),
+                ("demuxer-lavf-o", "allowed_extensions=ALL,extension_picky=0,seg_max_retry=5"),
+                (
+                    "stream-lavf-o",
+                    "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=4",
+                ),
             ] {
                 let (name, value) = (CString::new(name)?, CString::new(value)?);
                 (api.set_option)(handle, name.as_ptr(), value.as_ptr());

@@ -274,10 +274,12 @@ impl Link {
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 let Some(inner) = weak.upgrade() else { return };
-                if let Some(answer) = inner.receive(&line)
-                    && let Some(link) = inner.link.lock().unwrap().as_mut()
-                {
-                    link.write(&answer).ok();
+                if let Some(answer) = inner.receive(&line) {
+                    std::thread::spawn(move || {
+                        if let Some(link) = inner.link.lock().unwrap().as_mut() {
+                            link.write(&answer).ok();
+                        }
+                    });
                 }
             }
             let Some(inner) = weak.upgrade() else { return };

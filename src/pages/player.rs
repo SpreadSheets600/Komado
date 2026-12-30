@@ -99,6 +99,7 @@ pub struct Player {
     open_task: Task<()>,
     other_task: Task<()>,
     stuck: u8,
+    flows: bool,
     moves: u8,
     ahead: Option<Task<()>>,
     saved: Instant,
@@ -241,6 +242,7 @@ impl Player {
             open_task: Task::ready(()),
             other_task: Task::ready(()),
             stuck: 0,
+            flows: false,
             moves: MOVES,
             ahead: None,
             saved: Instant::now(),
@@ -297,12 +299,16 @@ impl Player {
             (self.tried, self.chatting) = (false, false);
             if self.shared.take().is_some() {
                 self.follower = Follower::default();
+                if self.flows {
+                    self.set("pause", "no");
+                }
                 self.set("speed", &self.speed.to_string());
                 cx.notify();
             }
             return self.keep_flowing(cx);
         };
         self.stuck = 0;
+        self.flows = party.scene().playing;
         let lively = chat::lively(&party);
         if std::mem::replace(&mut self.lively, lively) != lively {
             cx.notify();
