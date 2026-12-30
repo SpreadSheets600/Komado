@@ -49,7 +49,7 @@ fun sqliteNative(): String {
     }
 }
 
-val hostVersion = "19"
+val hostVersion = "21"
 
 val runtimeImage by tasks.registering {
     dependsOn("installDist")
