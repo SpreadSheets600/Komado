@@ -1,317 +1,4 @@
-use crate::app::refresh;
-use crate::core::Core;
-use crate::input::field::{FieldEvent, TextField};
-use crate::library::downloads;
-use crate::library::updates::{EVERY, ONLY};
-use crate::lists::anilist_sync;
-use crate::look::art;
-use crate::look::mascot::Pose;
-use crate::look::overlay::{Item, menu, say};
-use crate::look::pixel::{STEP, block, stepped};
-use crate::look::theme::{ACCENTS, Base, DISPLAY, Theme, palette, palette_in};
-use crate::look::ui::*;
-use crate::pages::{
-    browse::field,
-    keeping::{backups, locking, own_files, pictures, words},
-    listen, subtitles,
-    tracking::accounts,
-};
-use crate::read::aloud;
-use crate::read::search;
-use crate::read::voice::{self, Model};
-use crate::sources::extensions;
-use crate::system::presence;
-use crate::system::release::{self, Step, can_renew};
-use gpui::{prelude::*, *};
-use serde_json::{Map, Value};
-use std::rc::Rc;
-
-const LANGUAGES: &[(&str, &str)] = &[
-    ("en", "English"),
-    ("ja", "日本語"),
-    ("es", "Español"),
-    ("pt-BR", "Português (Brasil)"),
-    ("fr", "Français"),
-    ("de", "Deutsch"),
-    ("it", "Italiano"),
-    ("id", "Indonesia"),
-    ("tr", "Türkçe"),
-    ("ru", "Русский"),
-    ("ar", "العربية"),
-    ("hi", "हिन्दी"),
-    ("ko", "한국어"),
-    ("zh", "中文"),
-];
-
-#[derive(Clone, Copy, PartialEq)]
-enum Part {
-    Look,
-    Reading,
-    Watching,
-    Library,
-    Downloads,
-    Sync,
-    Privacy,
-    About,
-}
-
-const PARTS: [(Part, &str, &str, &str); 8] = [
-    (Part::Look, "Look", "palette", "look"),
-    (Part::Reading, "Reading", "book-open", "reading"),
-    (Part::Watching, "Watching", "tv", "watching"),
-    (Part::Library, "Library", "library", "library"),
-    (Part::Downloads, "Downloads", "download", "downloads"),
-    (Part::Sync, "Sync", "refresh-cw", "sync"),
-    (Part::Privacy, "Privacy", "shield-check", "privacy"),
-    (Part::About, "About", "info", "about"),
-];
-
-pub struct Settings {
-    part: Part,
-    scroll: ScrollHandle,
-    wanted: Entity<TextField>,
-    all_events: bool,
-    _typed: Subscription,
-}
-
-impl Settings {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        let wanted = cx.new(|cx| TextField::new("Find a setting", cx));
-        let typed = cx.subscribe(&wanted, |page, _, event, cx| {
-            if matches!(event, FieldEvent::Changed) {
-                page.scroll.set_offset(Point::default());
-                cx.notify();
-            }
-        });
-        Self { part: Part::Look, scroll: ScrollHandle::new(), wanted, all_events: false, _typed: typed }
-    }
-
-    fn show(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
-        self.part = part;
-        self.scroll.set_offset(Point::default());
-        if !self.wanted.read(cx).text().is_empty() {
-            self.wanted.update(cx, |field, cx| field.set_text("", window, cx));
-        }
-        cx.notify();
-    }
-
-    pub fn show_named(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((part, ..)) = PARTS.into_iter().find(|(.., own)| *own == name) {
-            self.show(part, window, cx);
-        }
-    }
-
-    pub fn show_all_events(&mut self, cx: &mut Context<Self>) {
-        self.all_events = !self.all_events;
-        cx.notify();
-    }
-}
-
-pub struct Row {
-    title: SharedString,
-    text: SharedString,
-    control: Option<AnyElement>,
-    wide: bool,
-    below: Option<AnyElement>,
-}
-
-impl Row {
-    pub fn new(title: impl Into<SharedString>, text: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), text: text.into(), control: None, wide: false, below: None }
-    }
-
-    pub fn bare(what: impl IntoElement) -> Self {
-        Self::new("", "").below(what)
-    }
-
-    pub fn control(self, control: impl IntoElement) -> Self {
-        Self { control: Some(control.into_any_element()), ..self }
-    }
-
-    pub fn wide(self, control: impl IntoElement) -> Self {
-        Self { wide: true, ..self.control(control) }
-    }
-
-    pub fn below(self, what: impl IntoElement) -> Self {
-        Self { below: Some(what.into_any_element()), ..self }
-    }
-
-    fn says(&self, wanted: &str) -> bool {
-        let text = format!("{} {}", self.title, self.text).to_lowercase();
-        !self.title.is_empty() && wanted.split_whitespace().all(|word| text.contains(word))
-    }
-
-    fn draw(self, first: bool, narrow: bool, cx: &App) -> Div {
-        let colors = palette(cx);
-        let under = narrow && self.wide;
-        let words = (!self.title.is_empty()).then(|| {
-            let title = div().text_size(px(15.)).line_height(px(21.)).font_weight(FontWeight::SEMIBOLD);
-            div().min_w_0().when(!under, |el| el.flex_1()).child(title.child(self.title)).when(
-                !self.text.is_empty(),
-                |el| {
-                    el.child(
-                        div()
-                            .max_w(px(560.))
-                            .text_size(px(13.5))
-                            .line_height(px(20.))
-                            .text_color(colors.muted)
-                            .child(self.text),
-                    )
-                },
-            )
-        });
-        let head = words.map(|words| {
-            div()
-                .flex()
-                .gap(px(if under { 10. } else { 20. }))
-                .map(|el| if under { el.flex_col().items_start() } else { el.items_center() })
-                .child(words)
-                .children(self.control.map(|control| div().flex_none().max_w_full().child(control)))
-        });
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .py(px(14.))
-            .when(!first, |el| el.border_t_1().border_color(colors.line))
-            .children(head)
-            .children(self.below)
-    }
-}
-
-pub struct Group {
-    title: &'static str,
-    about: Option<&'static str>,
-    rows: Vec<Row>,
-}
-
-impl Group {
-    pub fn new(title: &'static str, rows: Vec<Row>) -> Self {
-        Self { title, about: None, rows }
-    }
-
-    pub fn about(self, text: &'static str) -> Self {
-        Self { about: Some(text), ..self }
-    }
-
-    fn draw(self, narrow: bool, cx: &App) -> Div {
-        let about = self
-            .about
-            .map(|text| div().text_size(px(14.)).line_height(px(21.)).text_color(palette(cx).muted).child(text));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(heading(self.title, cx))
-            .children(about)
-            .child(div().pt(px(8.)).child(listed(self.rows, narrow, cx)))
-    }
-}
-
-pub fn listed(rows: Vec<Row>, narrow: bool, cx: &App) -> Div {
-    let rows = rows.into_iter().enumerate().map(|(ix, row)| row.draw(ix == 0, narrow, cx));
-    panel(cx).py(px(4.)).children(rows)
-}
-
-type Choice = (&'static str, &'static str);
-
-fn save(key: &str, value: &str, cx: &mut App) {
-    let core = Core::get(cx);
-    if let Err(error) = core.store.set_setting(key, value) {
-        return say(format!("That was not kept. {error}"), cx);
-    }
-    cx.global_mut::<Theme>().read(&core.store);
-    match key {
-        "language" => keep_own(cx),
-        "look.calm" => cx.set_reduce_motion(value == "1"),
-        key if key.starts_with("voice.") => aloud::again(),
-        "art.space" => art::keep_within(&core),
-        anilist_sync::LIBRARY | anilist_sync::REMOVE => anilist_sync::shortly(),
-        _ => {}
-    }
-    cx.refresh_windows();
-}
-
-fn picker(
-    id: &'static str,
-    title: &'static str,
-    choices: &'static [Choice],
-    now: String,
-    cx: &App,
-    on_pick: impl Fn(&'static str, &mut App) + 'static,
-) -> AnyElement {
-    let longest = choices.iter().map(|(_, label)| label.chars().count()).max().unwrap_or(0);
-    if choices.len() as f32 * (longest as f32 * 7.8 + 36.) < 310. {
-        let chosen = choices.iter().find(|(value, _)| *value == now).map_or("", |(value, _)| *value);
-        return segmented(id, choices, chosen, cx, move |value, _, cx| on_pick(value, cx)).into_any_element();
-    }
-    let label = choices.iter().find(|(value, _)| *value == now).map_or(now.clone(), |(_, label)| label.to_string());
-    let on_pick = Rc::new(on_pick);
-    let colors = palette(cx);
-    stepped(pressable(div().id(id), format!("{title}: {label}"), cx), colors.raised, colors.text.opacity(0.08))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .h(px(40.))
-        .pl(px(14.))
-        .pr(px(6.))
-        .text_size(px(14.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .whitespace_nowrap()
-        .child(label)
-        .child(icon("arrow-up-down", 24., colors.accent))
-        .on_click(move |event, window, cx| {
-            let (now, on_pick) = (now.clone(), on_pick.clone());
-            menu(title, event.position(), window, cx, move |_| {
-                let items = choices.iter().map(|(value, label)| {
-                    let on_pick = on_pick.clone();
-                    Item::choice(*label, *value == now, move |_, cx| on_pick(value, cx))
-                });
-                items.collect()
-            });
-        })
-        .into_any_element()
-}
-
-fn kept(key: &str, fallback: &str, cx: &App) -> String {
-    Core::get(cx).store.setting(key).unwrap_or_else(|| fallback.to_owned())
-}
-
-pub fn pick(
-    key: &'static str,
-    title: &'static str,
-    text: &'static str,
-    choices: &'static [Choice],
-    fallback: &str,
-    cx: &App,
-) -> Row {
-    Row::new(title, text).wide(picker(key, title, choices, kept(key, fallback, cx), cx, move |v, cx| save(key, v, cx)))
-}
-
-fn toggle(key: &'static str, title: &'static str, text: &'static str, usual: bool, cx: &App) -> Row {
-    let on = kept(key, if usual { "1" } else { "0" }, cx) == "1";
-    let switch = switch(key, title, on, cx).on_click(move |_, _, cx| save(key, if on { "0" } else { "1" }, cx));
-    Row::new(title, text).control(switch)
-}
-
-const PAPER: &str = "reader.look";
-
-fn paper(cx: &App) -> Map<String, Value> {
-    serde_json::from_str(&kept(PAPER, "{}", cx)).unwrap_or_default()
-}
-
-fn change_paper(name: &str, value: Value, cx: &mut App) {
-    let mut all = paper(cx);
-    all.insert(name.into(), value);
-    save(PAPER, &Value::Object(all).to_string(), cx);
-}
-
-fn paper_toggle(name: &'static str, title: &'static str, text: &'static str, cx: &App) -> Row {
-    let on = paper(cx).get(name).and_then(Value::as_bool).unwrap_or(false);
-    let switch = switch(name, title, on, cx).on_click(move |_, _, cx| change_paper(name, Value::Bool(!on), cx));
-    Row::new(title, text).control(switch)
-}
+use super::*;
 
 pub fn keep_own(cx: &mut App) {
     let core = Core::get(cx);
@@ -560,7 +247,7 @@ fn folder(cx: &mut Context<Settings>) -> Row {
         .wide(button("folder", "Choose", Some("folder-open"), Tone::Quiet, cx).on_click(choose))
 }
 
-fn looks(cx: &App) -> Vec<Group> {
+pub(super) fn looks(cx: &App) -> Vec<Group> {
     vec![
         Group::new("Theme", look(cx)),
         Group::new(
@@ -614,7 +301,7 @@ fn looks(cx: &App) -> Vec<Group> {
     ]
 }
 
-fn reading(cx: &App) -> Vec<Group> {
+pub(super) fn reading(cx: &App) -> Vec<Group> {
     let backdrop = paper(cx).get("backdrop").and_then(Value::as_str).unwrap_or("App").to_owned();
     let backdrops = &[("App", "As the app"), ("Black", "Black"), ("Grey", "Grey"), ("White", "White")];
     let backdrop = picker("backdrop", "Behind the pages", backdrops, backdrop, cx, |value, cx| {
@@ -737,7 +424,7 @@ fn engine(ix: usize, model: Model, chosen: Model, cx: &App) -> Row {
     row.control(div().flex().items_center().gap(px(6.)).child(using).child(remove))
 }
 
-fn watching(cx: &App) -> Vec<Group> {
+pub(super) fn watching(cx: &App) -> Vec<Group> {
     let style = button("subtitle-style", "Change", Some("pencil"), Tone::Quiet, cx)
         .on_click(|_, window, cx| subtitles::edit(window, cx));
     vec![
@@ -852,7 +539,7 @@ fn watching(cx: &App) -> Vec<Group> {
     ]
 }
 
-fn library(cx: &App) -> Vec<Group> {
+pub(super) fn library(cx: &App) -> Vec<Group> {
     vec![
         Group::new(
             "New episodes and chapters",
@@ -882,7 +569,7 @@ fn library(cx: &App) -> Vec<Group> {
     ]
 }
 
-fn downloading(cx: &mut Context<Settings>) -> Vec<Group> {
+pub(super) fn downloading(cx: &mut Context<Settings>) -> Vec<Group> {
     let mut place = vec![pick(
         "art.space",
         "Room for pictures",
@@ -960,7 +647,7 @@ fn on_discord(cx: &App) -> Group {
     Group::new("Discord", rows)
 }
 
-fn privacy(cx: &App) -> Vec<Group> {
+pub(super) fn privacy(cx: &App) -> Vec<Group> {
     let shown = vec![
         toggle(
             "incognito",
@@ -1034,7 +721,7 @@ fn new_version(cx: &App) -> Row {
     }
 }
 
-fn about(cx: &App) -> Vec<Group> {
+pub(super) fn about(cx: &App) -> Vec<Group> {
     let code = button("source-code", "Source code", Some("external-link"), Tone::Quiet, cx)
         .on_click(|_, _, cx| cx.open_url(env!("CARGO_PKG_REPOSITORY")));
     let komado = Row::new(
@@ -1053,144 +740,4 @@ fn about(cx: &App) -> Vec<Group> {
         groups.push(Group::new("Keyboard", vec![Row::bare(keys(cx))]));
     }
     groups
-}
-
-impl Settings {
-    fn groups(&self, part: Part, window: &Window, cx: &mut Context<Self>) -> Vec<Group> {
-        match part {
-            Part::Look => looks(cx),
-            Part::Reading => reading(cx),
-            Part::Watching => watching(cx),
-            Part::Library => library(cx),
-            Part::Downloads => downloading(cx),
-            Part::Sync => accounts(self.all_events, window, cx),
-            Part::Privacy => privacy(cx),
-            Part::About => about(cx),
-        }
-    }
-
-    fn shown(&self, narrow: bool, window: &Window, cx: &mut Context<Self>) -> Div {
-        let wanted = self.wanted.read(cx).text().trim().to_lowercase();
-        let page = div().flex().flex_col().gap(px(30.));
-        if wanted.is_empty() {
-            let groups = self.groups(self.part, window, cx);
-            return page.children(groups.into_iter().map(|group| group.draw(narrow, cx)).collect::<Vec<_>>());
-        }
-        let mut found = Vec::new();
-        for (part, ..) in PARTS {
-            for mut group in self.groups(part, window, cx) {
-                let whole = group.title.to_lowercase().contains(&wanted);
-                group.rows.retain(|row| whole || row.says(&wanted));
-                if !group.rows.is_empty() {
-                    found.push(group.draw(narrow, cx));
-                }
-            }
-        }
-        if found.is_empty() {
-            return page.child(notice(Pose::Worry, "No setting like that", "Try a shorter word.", cx));
-        }
-        page.children(found)
-    }
-
-    fn part(
-        &self,
-        (part, label, name, _): (Part, &'static str, &'static str, &str),
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let colors = palette(cx);
-        let on = part == self.part && self.wanted.read(cx).text().is_empty();
-        let ground = if on { colors.accent.opacity(0.16) } else { transparent_black() };
-        let over = if on { transparent_black() } else { colors.text.opacity(0.06) };
-        stepped(pressable(div().id(label), label, cx), ground, over)
-            .aria_selected(on)
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(12.))
-            .h(px(44.))
-            .px(px(12.))
-            .text_size(px(15.))
-            .whitespace_nowrap()
-            .font_weight(if on { FontWeight::BOLD } else { FontWeight::MEDIUM })
-            .text_color(if on { colors.text } else { colors.muted })
-            .hover(|s| s.text_color(colors.text))
-            .active(|s| s.opacity(0.7))
-            .child(icon(name, 24., if on { colors.accent } else { colors.muted }))
-            .child(label)
-            .on_click(cx.listener(move |page, _, window, cx| page.show(part, window, cx)))
-    }
-
-    fn tile(
-        &self,
-        (part, label, name, _): (Part, &'static str, &'static str, &str),
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let colors = palette(cx);
-        let on = part == self.part && self.wanted.read(cx).text().is_empty();
-        let ground = if on { colors.accent } else { colors.raised };
-        let over = if on { transparent_black() } else { colors.text.opacity(0.08) };
-        let ink = if on { colors.on_accent } else { colors.text };
-        stepped(pressable(div().id(label), label, cx), ground, over)
-            .aria_selected(on)
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(4.))
-            .min_w_0()
-            .h(px(64.))
-            .text_size(px(13.))
-            .line_height(px(17.))
-            .whitespace_nowrap()
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(ink)
-            .child(icon(name, 24., if on { ink } else { colors.muted }))
-            .child(label)
-            .on_click(cx.listener(move |page, _, window, cx| page.show(part, window, cx)))
-    }
-}
-
-impl Render for Settings {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (left, right) = column(window);
-        let narrow = !two_abreast(window);
-        let shown = self.shown(compact(window), window, cx);
-        let search = field("search", &self.wanted, cx);
-        if narrow {
-            let across = if page_width(window) < px(640.) { 4 } else { 8 };
-            let parts = PARTS.map(|part| self.tile(part, cx));
-            let parts = div().grid().grid_cols(across).gap(px(8.)).pl(left).pr(right).py(px(16.)).children(parts);
-            return div()
-                .id("settings")
-                .size_full()
-                .overflow_y_scroll()
-                .restrict_scroll_to_axis()
-                .track_scroll(&self.scroll)
-                .pb(safe_bottom(window))
-                .child(page_title("Settings", None::<&str>, None, window, cx).px(left))
-                .child(div().pl(left).pr(right).pt(px(12.)).child(search))
-                .child(parts)
-                .child(div().pl(left).pr(right).pt(px(8.)).child(shown));
-        }
-        let top = safe_top(window) + px(32.);
-        let name = div().font_family(DISPLAY).text_size(px(58.)).line_height(CONTROL).pb(px(20.)).child("Settings");
-        let parts = PARTS.map(|part| self.part(part, cx));
-        let parts = div().flex().flex_col().gap(px(4.)).pt(px(14.)).children(parts);
-        let side = div().flex_none().w(px(236.)).pt(top).child(name).child(search).child(parts);
-        div().id("settings").size_full().flex().pl(left).child(side).child(
-            div()
-                .id("shown")
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .overflow_y_scroll()
-                .restrict_scroll_to_axis()
-                .track_scroll(&self.scroll)
-                .pl(px(36.))
-                .pr(right)
-                .pt(top + px(6.))
-                .pb(safe_bottom(window))
-                .child(shown),
-        )
-    }
 }

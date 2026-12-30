@@ -28,11 +28,11 @@ UI, open the app of that run and look at it.
 
 | Path | What |
 | --- | --- |
-| `src/app.rs` | Window, navigation, the colour the current title gives the app |
+| `src/app/` | Window, navigation, the colour the current title gives the app. `chrome.rs` is the sidebar and the bars, `small.rs` the small window |
 | `src/look/theme.rs` | Every colour, derived from one accent and how light the app is. No other file names a colour |
 | `src/look/ui.rs` | Shared components (buttons, segmented controls, cards, shelves) |
 | `src/look/pixel.rs` | What makes it look like Komado: stepped corners, blocks, dissolves |
-| `src/pages/` | One file per screen. `home.rs` is Home, Manga, Novels and Anime; `surprise.rs` is a title at random; `welcome.rs` is what someone new sees |
+| `src/pages/` | One file per screen. `home.rs` is Home, Manga, Novels and Anime; `surprise.rs` is a title at random; `welcome.rs` is what someone new sees. The largest are folders: `mod.rs` holds the page and what it knows, the others what it draws and what hands do to it |
 | `src/look/waves.rs` | The dithered waves behind every page, and the rule that nothing moves when nobody is there |
 | `src/look/opening.rs` | What Komado opens with |
 | `assets/readme/` | `shoot.sh` takes screenshots of a filled Komado (the job `pictures`), `draw.py` makes the README's pictures of them, and the one Komado has on a television |
@@ -46,7 +46,7 @@ UI, open the app of that run and look at it.
 | `src/sources/setup.rs` | Someone's repositories and extensions as a link, and what is in one. `backup.rs` puts them back with it too |
 | `src/system/links.rs` | `komado://` links on a computer: telling the system, and passing one to the Komado that is open. `LinkActivity` on Android |
 | `src/sources/trial.rs` | Trying a source out, from the search to a page or a video, also without installing it |
-| `src/library/store.rs` | SQLite: library, progress, settings |
+| `src/library/store/` | SQLite: `mod.rs` has the tables, and each other file what is asked of some of them |
 | `src/read/voice.rs` | The voices novels are read with: two models and their files, who reads, and a chapter in sentences |
 | `src/pages/chat.rs` | What people in a party write to each other. It is kept in memory, and gone with the party |
 | `src/read/marks.rs` | Sentences someone marked in a novel, found again when the chapter changed |
@@ -57,7 +57,7 @@ UI, open the app of that run and look at it.
 | `src/library/undo.rs` | What can be taken back: a change to titles, a mark, downloads that went |
 | `src/pages/entry.rs`, `src/pages/looks.rs` | The dialog of a title: its place on someone's list, and the name, cover, colour and note they give it |
 | `src/read/aloud.rs` | Reading a novel aloud, from chapter to chapter, whichever page is open |
-| `src/party/` | Being together: `mod.rs` who is there and what they are told, `pace.rs` how players stay in step, `book.rs` a chapter everybody reads and who is where, `share.rs` videos, pages and text from the host to the guests, `pieces.rs` pieces of a stream fetched once for all of them, `talk.rs` the voices |
+| `src/party/` | Being together: `mod.rs` who is there, `host.rs` and `guest.rs` the two ends of the line, `code.rs` the code people join with, `show.rs` the video that is on, `chat.rs` what is written, `pace.rs` how players stay in step, `book.rs` a chapter everybody reads and who is where, `share.rs` videos, pages and text from the host to the guests, `pieces.rs` pieces of a stream fetched once for all of them, `talk.rs` the voices |
 | `src/pages/company.rs` | Reading with a party, for both readers: who leads, who follows, and the bar with everybody in it |
 | `src/library/updates.rs` | Looking for new episodes and chapters |
 | `src/system/release.rs` | Komado renewing itself from its newest release: looking, getting, putting in, and what is left after |
