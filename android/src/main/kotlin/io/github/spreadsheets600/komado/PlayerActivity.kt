@@ -126,7 +126,12 @@ class PlayerActivity : Activity() {
     private var servers = Choice()
     private var videos = Choice()
 
-    private class Part(val start: Long, val end: Long, val label: String, var skipped: Boolean = false)
+    private class Part(val start: Long, val end: Long, val label: String, val length: Long) {
+        var skipped = false
+
+        fun isAt(at: Long, duration: Long) =
+            at >= start && at < end - 1000 && (length <= 0 || duration <= 0 || abs(length - duration) < 15_000)
+    }
 
     private class Choice(val names: List<String> = emptyList(), val on: Int = 0)
 
@@ -568,12 +573,15 @@ class PlayerActivity : Activity() {
 
     private fun beside(which: String) = if (guest) did(which, 0) else event(which, "", 0.0, 0.0)
 
-    private fun go(to: Long) = if (party) did("seek", to) else player.seekTo(to)
+    private fun go(to: Long) {
+        counting = 0
+        if (party) did("seek", to) else player.seekTo(to)
+    }
 
     private fun readParts(from: JSONObject) {
         val found = from.list("timestamps") {
             val label = skipLabel(it.optString("type"))
-            Part((it.getDouble("start") * 1000).toLong(), (it.getDouble("end") * 1000).toLong(), label)
+            Part((it.getDouble("start") * 1000).toLong(), (it.getDouble("end") * 1000).toLong(), label, (it.optDouble("length", 0.0) * 1000).toLong())
         }
         if (found.isNotEmpty()) parts = found.filter { it.label.isNotEmpty() }
     }
@@ -606,7 +614,7 @@ class PlayerActivity : Activity() {
         target.animate().cancel()
         if (on) target.visibility = View.VISIBLE
         target.animate().alpha(if (on) 1f else 0f).setDuration(180).withEndAction {
-            if (!shown) target.visibility = View.GONE
+            if (!on) target.visibility = View.GONE
         }
         if (!on) hideSystemBars() else hideSoon()
     }
@@ -636,7 +644,6 @@ class PlayerActivity : Activity() {
     }
 
     private fun jump(seconds: Int) {
-        counting = 0
         val end = if (player.duration == C.TIME_UNSET) Long.MAX_VALUE else player.duration
         go((player.currentPosition + seconds * 1000L).coerceIn(0, end))
         showTime()
@@ -677,7 +684,7 @@ class PlayerActivity : Activity() {
 
     private fun showSkip() {
         val at = player.currentPosition
-        val part = parts.firstOrNull { at >= it.start && at < it.end - 1000 }
+        val part = parts.firstOrNull { it.isAt(at, player.duration) }
         val left = player.duration - at
         when {
             counting > 0 -> offer("Next episode in ${(counting + 1) / 2}") { event("next", "", 0.0, 0.0) }
@@ -696,7 +703,10 @@ class PlayerActivity : Activity() {
 
     private fun offer(label: String, act: () -> Unit) {
         skip.text = label
-        skip.setOnClickListener { act() }
+        skip.setOnClickListener {
+            skip.visibility = View.GONE
+            act()
+        }
         skip.visibility = View.VISIBLE
     }
 

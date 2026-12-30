@@ -56,7 +56,7 @@ A video is stored as a few complete pictures, called keyframes, and between them
 
 ## Skipping the opening
 
-AniSkip is a public collection where people note when openings and endings begin and end. Komado sends the number of the anime and of the episode, and gets the times. They are kept for seven days. If nothing is known, the button does not appear.
+AniSkip is a public collection where people note when openings and endings begin and end. Komado sends the number of the anime and of the episode, and gets the times. They are kept for seven days. Times noted for a cut that is more than fifteen seconds longer or shorter are left out, because they would land somewhere else. If nothing is known, the button does not appear.
 
 ## The picture over the seek bar
 

@@ -585,7 +585,10 @@ impl Novel {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.focus.is_focused(window) || event.keystroke.modifiers.modified() || self.blocks.is_empty() {
+        if !self.focus.is_focused(window) || event.keystroke.modifiers.modified() {
+            return;
+        }
+        if self.blocks.is_empty() && !matches!(event.keystroke.key.as_str(), "n" | "p" | "f") {
             return;
         }
         match event.keystroke.key.as_str() {
@@ -1069,7 +1072,7 @@ impl Render for Novel {
                 }
             }))
             .on_action(cx.listener(|novel, _: &Search, window, cx| novel.find(window, cx)))
-            .on_action(cx.listener(|novel, _: &Back, window, cx| company::close_chat(novel, window, cx)))
+            .on_action(cx.listener(|novel, _: &Back, window, cx| company::step_back(novel, window, cx)))
             .relative()
             .size_full()
             .bg(if self.blocks.is_empty() { colors.bg } else { self.look.paper.colors(&colors).0 })
