@@ -51,8 +51,10 @@ const REACHES: Duration = Duration::from_secs(45);
 const LOOK: Duration = Duration::from_millis(40);
 const PINGS: Duration = Duration::from_millis(1500);
 const WINDOW: u32 = 16 << 20;
-const STALLED: f64 = 0.7;
+const STALLED: f64 = 1.5;
 const WAITS: f64 = 15.;
+const ARRIVES: f64 = 5.;
+const STEADY: f64 = 3.;
 const OVER: u32 = 1;
 const REFUSED: u32 = 2;
 const OTHER_VERSION: u64 = 0x100 + 120;
@@ -113,6 +115,8 @@ pub struct Member {
     pub muted: bool,
     pub watching: bool,
     pub far: bool,
+    #[serde(default)]
+    pub late: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -180,6 +184,7 @@ struct State {
     guests: BTreeMap<u8, Guest>,
     ready: (u64, bool),
     ready_since: f64,
+    counts: bool,
     held_since: f64,
     wishes: Vec<Act>,
     news: VecDeque<String>,
@@ -371,7 +376,7 @@ async fn tell_all<T: Serialize>(mut stream: SendStream, mut said: tokio::sync::m
 
 impl Party {
     fn new(core: &Core, code: String, hosts: bool) -> Arc<Self> {
-        let me = Member { id: HOST, muted: false, watching: false, far: false };
+        let me = Member { id: HOST, muted: false, watching: false, far: false, late: false };
         Arc::new(Self {
             code,
             hosts,
@@ -390,6 +395,7 @@ impl Party {
                 guests: BTreeMap::new(),
                 ready: (0, false),
                 ready_since: 0.,
+                counts: false,
                 held_since: 0.,
                 wishes: Vec::new(),
                 news: VecDeque::new(),
@@ -522,9 +528,20 @@ impl Party {
         self.state.lock().unwrap().show.as_ref().map(|show| show.number)
     }
 
-    pub fn waits_for(&self) -> Option<&'static str> {
+    pub fn waits_for(&self) -> Option<String> {
         let state = self.state.lock().unwrap();
-        (state.scene.playing && state.scene.held).then_some("Waiting until everybody has the picture")
+        if !state.scene.playing || !state.scene.held {
+            return None;
+        }
+        let late = state.members.iter().filter(|member| member.late);
+        let (mine, others): (Vec<_>, Vec<_>) = late.map(|member| member.id).partition(|id| *id == state.me);
+        let others: Vec<_> = others.into_iter().map(name).collect();
+        Some(match others.split_last() {
+            None if mine.is_empty() => "Waiting until everybody has the picture".into(),
+            None => "The others wait until you have the picture".into(),
+            Some((one, [])) => format!("Waiting until {one} has the picture"),
+            Some((last, rest)) => format!("Waiting until {} and {last} have the picture", rest.join(", ")),
+        })
     }
 
     pub fn speaks(&self, id: u8) -> bool {
@@ -624,6 +641,7 @@ impl Party {
         let speed = if state.scene.speed > 0. { state.scene.speed } else { 1. };
         state.scene = Scene { speed, ..Scene::open(state.scene.place + 1, at) };
         state.held_since = self.own_now();
+        state.counts = true;
         state.guests.values_mut().for_each(|guest| guest.counts = true);
         self.tell_guests(&state, |_| Down::Show(state.show.clone()));
         self.tell_scene(&state);
@@ -719,38 +737,55 @@ impl Party {
         if state.show.is_none() || state.between || !state.scene.playing {
             return false;
         }
-        let (place, held) = (state.scene.place, state.scene.held);
-        let host = self.watching.load(Relaxed).then_some((HOST, state.ready, state.ready_since));
-        let guests = state.guests.iter().filter(|(_, guest)| guest.counts);
-        let all = host.into_iter().chain(guests.map(|(id, guest)| (*id, guest.ready, guest.since)));
-        let late = all.filter(|(_, ready, since)| *ready != (place, true) && (held || now - since > STALLED));
-        let late: Vec<u8> = late.map(|(id, ..)| id).collect();
-        if !state.scene.held {
-            if late.is_empty() || now < state.scene.since + LEAD {
-                return false;
+        let (place, held, waited) = (state.scene.place, state.scene.held, now - state.held_since);
+        let watching: Vec<u8> = state.members.iter().filter(|member| member.watching).map(|member| member.id).collect();
+        let host = (HOST, state.ready, state.ready_since, &mut state.counts);
+        let guests = state.guests.iter_mut().map(|(id, guest)| (*id, guest.ready, guest.since, &mut guest.counts));
+        let mut late = Vec::new();
+        for (id, ready, since, counts) in std::iter::once(host).chain(guests) {
+            let (here, ready) = (watching.contains(&id), ready == (place, true));
+            *counts |= here && ready && now - since > STEADY;
+            if held && !ready && waited > if here { WAITS } else { ARRIVES } {
+                *counts = false;
             }
+            if *counts && !ready && (held || now - since > STALLED) {
+                late.push(id);
+            }
+        }
+        let turns = if held { late.is_empty() } else { !late.is_empty() && now >= state.scene.since + LEAD };
+        if turns && held {
+            log::info!("going on at {:.1}, {waited:.1} s later", state.scene.at);
+            state.scene.go_on(now);
+        } else if turns {
             log::info!("waiting for {late:?} at {:.1}", state.scene.position(now));
             state.scene.hold(now);
             state.held_since = now;
-            return true;
         }
-        if late.is_empty() || now - state.held_since > WAITS {
-            log::info!("going on at {:.1}, {:.1} s later, without {late:?}", state.scene.at, now - state.held_since);
-            for id in late {
-                if let Some(guest) = state.guests.get_mut(&id) {
-                    guest.counts = false;
-                }
-            }
-            state.scene.go_on(now);
-            return true;
+        let mut named = false;
+        for member in &mut state.members {
+            let is_late = state.scene.held && late.contains(&member.id);
+            named |= std::mem::replace(&mut member.late, is_late) != is_late;
         }
-        false
+        if named {
+            self.tell_guests(state, |_| Down::Members(state.members.clone()));
+        }
+        turns || named
     }
 
     fn member_is(&self, id: u8, muted: bool, watching: bool) {
         let mut state = self.state.lock().unwrap();
         if let Some(member) = state.members.iter_mut().find(|member| member.id == id) {
             (member.muted, member.watching) = (muted, watching);
+        }
+        let now = self.own_now();
+        let State { guests, counts, ready_since, .. } = &mut *state;
+        let (counts, since) = match guests.get_mut(&id) {
+            Some(guest) => (&mut guest.counts, &mut guest.since),
+            None => (counts, ready_since),
+        };
+        *counts &= watching;
+        if !*counts {
+            *since = now;
         }
         self.tell_guests(&state, |_| Down::Members(state.members.clone()));
         drop(state);
@@ -868,7 +903,8 @@ impl Party {
             let id = was.filter(|id| !taken(*id) && usize::from(*id) < MOST);
             let id = id.or_else(|| (1..MOST as u8).find(|id| !taken(*id)));
             if let Some(id) = id {
-                state.members.push(Member { id, muted: false, watching: false, far: is_far(&line) });
+                let far = is_far(&line);
+                state.members.push(Member { id, muted: false, watching: false, far, late: false });
                 state.members.sort_by_key(|member| member.id);
                 let ready = (0, false);
                 state.guests.insert(id, Guest { down: down.clone(), heard: 0, ready, since: 0., counts: false });
@@ -911,13 +947,9 @@ impl Party {
                         let now = self.own_now();
                         if let Some(guest) = self.state.lock().unwrap().guests.get_mut(&id) {
                             (guest.ready, guest.since) = ((place, ready), now);
-                            guest.counts |= ready;
                         }
                     }
                     Up::Am { muted, watching } => {
-                        if let Some(guest) = self.state.lock().unwrap().guests.get_mut(&id) {
-                            guest.counts &= watching;
-                        }
                         self.member_is(id, muted, watching);
                     }
                     Up::Say(line) => self.pass_on(id, line),

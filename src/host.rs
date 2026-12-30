@@ -75,6 +75,21 @@ impl Host {
         act()
     }
 
+    pub fn wake(&self) {
+        let inner = self.0.clone();
+        let start = move || {
+            *inner.used.lock().unwrap() = Instant::now();
+            let mut link = inner.link.lock().unwrap();
+            if link.is_none() {
+                match Link::start(&inner) {
+                    Ok(started) => *link = Some(started),
+                    Err(error) => log::warn!("starting the extension host: {error}"),
+                }
+            }
+        };
+        blocking::unblock(start).detach();
+    }
+
     pub fn rest(&self) {
         let inner = &self.0;
         let idle = inner.used.lock().unwrap().elapsed() > UNUSED;

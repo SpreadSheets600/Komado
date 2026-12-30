@@ -93,6 +93,8 @@ pub struct Player {
     controls: bool,
     panel: bool,
     hiding: Task<()>,
+    pointer: Point<Pixels>,
+    pointer_hidden: bool,
     open_task: Task<()>,
     other_task: Task<()>,
     stuck: u8,
@@ -114,6 +116,7 @@ pub struct Player {
     chat: Entity<Chat>,
     chatting: bool,
     lively: usize,
+    waits: Option<String>,
     _steering: Task<()>,
     _host: Arc<()>,
 }
@@ -230,6 +233,8 @@ impl Player {
             controls: true,
             panel: false,
             hiding: Task::ready(()),
+            pointer: window.mouse_position(),
+            pointer_hidden: false,
             open_task: Task::ready(()),
             other_task: Task::ready(()),
             stuck: 0,
@@ -251,6 +256,7 @@ impl Player {
             chat: cx.new(|cx| Chat::new(window, cx)),
             chatting: false,
             lively: 0,
+            waits: None,
             _steering: steering,
             _host: core.host.hold(),
         }
@@ -260,7 +266,25 @@ impl Player {
         self.shared.and_then(|_| party::get())
     }
 
+    fn hide_pointer(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let shown = self.controls || self.opening || self.error.is_some() || self.chatting || self.small;
+        if shown || self.pointer_hidden || !window.is_window_active() {
+            return;
+        }
+        self.pointer_hidden = true;
+        let keystroke = Keystroke {
+            modifiers: Modifiers { function: true, ..Modifiers::default() },
+            key: "f24".into(),
+            key_char: Some(String::new()),
+        };
+        let typed = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+        window.defer(cx, move |window, cx| {
+            window.dispatch_event(PlatformInput::KeyDown(typed), cx);
+        });
+    }
+
     fn keep_step(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hide_pointer(window, cx);
         let Some(party) = party::get() else {
             if self.guest {
                 return stop_watching(window, cx);
@@ -276,6 +300,11 @@ impl Player {
         self.stuck = 0;
         let lively = chat::lively(&party);
         if std::mem::replace(&mut self.lively, lively) != lively {
+            cx.notify();
+        }
+        let waits = party.waits_for();
+        if self.waits != waits {
+            self.waits = waits;
             cx.notify();
         }
         if self.guest {
@@ -622,13 +651,14 @@ impl Player {
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mpv) = &self.mpv else { return };
         let frame = mpv.frame();
-        if frame.as_ref().map(|f| f.id) != self.frame.as_ref().map(|f| f.id)
-            && let Some(old) = std::mem::replace(&mut self.frame, frame)
-        {
+        let drawn = frame.as_ref().map(|f| f.id) != self.frame.as_ref().map(|f| f.id);
+        if drawn && let Some(old) = std::mem::replace(&mut self.frame, frame) {
             cx.drop_image(old, Some(window));
         }
-        let was_ended = self.state.ended;
-        self.state = mpv.state();
+        let before = std::mem::replace(&mut self.state, mpv.state());
+        if drawn || !self.state.looks_like(&before) {
+            cx.notify();
+        }
         if self.state.loaded > self.prepared {
             self.prepared = self.state.loaded;
             self.opening = false;
@@ -659,7 +689,7 @@ impl Player {
         }
         self.pick_tracks(cx);
         if self.guest {
-            return cx.notify();
+            return;
         }
         if self.ahead.is_none()
             && !self.opening
@@ -672,14 +702,13 @@ impl Player {
         if self.saved.elapsed() > SAVE_EVERY {
             self.save(cx);
         }
-        if self.state.ended && !was_ended && !self.opening {
+        if self.state.ended && !before.ended && !self.opening {
             self.save(cx);
             let next = Core::get(cx).store.setting("player.next");
             if next.as_deref() != Some("0") && self.beside(true, cx).is_some() {
                 self.go_on(next.as_deref() == Some("now"), cx);
             }
         }
-        cx.notify();
     }
 
     fn go_on(&mut self, at_once: bool, cx: &mut Context<Self>) {
@@ -942,9 +971,11 @@ impl Player {
         cx.notify();
     }
 
-    fn touched(&mut self, cx: &mut Context<Self>) {
-        self.alone = 0;
-        self.show_controls(cx);
+    fn touched(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.pointer, event.position) != event.position {
+            (self.alone, self.pointer_hidden) = (0, false);
+            self.show_controls(cx);
+        }
     }
 
     fn show_controls(&mut self, cx: &mut Context<Self>) {
@@ -952,16 +983,21 @@ impl Player {
         self.lift(cx);
         cx.notify();
         self.hiding = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(2800)).await;
-            this.update(cx, |player, cx| {
-                player.controls = player.is_paused() || player.panel || player.frame.is_none();
-                if !player.controls {
-                    player.peek = None;
+            loop {
+                cx.background_executor().timer(Duration::from_millis(2800)).await;
+                let stay = this.update(cx, |player, cx| {
+                    player.controls = player.is_paused() || player.panel || player.frame.is_none();
+                    if !player.controls {
+                        player.peek = None;
+                        player.lift(cx);
+                        cx.notify();
+                    }
+                    player.controls
+                });
+                if !stay.unwrap_or(false) {
+                    return;
                 }
-                player.lift(cx);
-                cx.notify();
-            })
-            .ok();
+            }
         });
     }
 
@@ -1522,9 +1558,9 @@ impl Render for Player {
             Some(centre.p(px(24.)).child(dimmed(cx)).child(trouble))
         } else if self.opening || self.state.waiting || self.state.seeking {
             Some(centre.child(dimmed(cx)).child(loading("player-loading", cx).relative()))
-        } else if let Some(text) = self.party().and_then(|party| party.waits_for()) {
+        } else if let Some(text) = self.waits.clone().filter(|_| self.party().is_some()) {
             let waits = loading("player-waits", cx).relative();
-            Some(centre.flex_col().gap(px(8.)).child(dimmed(cx)).child(waits).child(fact(text, cx)))
+            Some(centre.flex_col().gap(px(8.)).child(dimmed(cx)).child(waits).child(fact(&text, cx)))
         } else {
             self.after(cx).map(|after| centre.child(after))
         };
@@ -1564,61 +1600,60 @@ impl Render for Player {
                 )
                 .child(div().flex_1().min_h_0().child(self.chat.clone()))
         });
-        let stage = div()
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .child(
-                div()
-                    .id("picture")
-                    .size_full()
-                    .children(self.frame.clone().map(|frame| img(frame).size_full().object_fit(ObjectFit::Contain)))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|player, _, _, cx| player.hold(cx)))
-                    .on_mouse_up(MouseButton::Left, cx.listener(|player, _, _, cx| player.let_go(cx)))
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(|player, _, _, cx| player.let_go(cx)))
-                    .on_scroll(cx.listener(|player, event: &ScrollEvent, _, cx| {
-                        let by = event.delta.pixel_delta(px(24.)).y / px(500.);
-                        player.set_volume(player.volume + by.clamp(-0.1, 0.1), cx);
-                    }))
-                    .on_click(cx.listener(|player, event: &ClickEvent, window, cx| {
-                        if std::mem::take(&mut player.was_held) {
-                            return;
-                        }
-                        if player.small {
-                            return player.toggle_pause(cx);
-                        }
-                        if event.click_count() == 2 {
-                            window.toggle_fullscreen();
-                        }
-                        if std::mem::take(&mut player.panel) {
-                            return cx.notify();
-                        }
-                        player.toggle_pause(cx);
-                    })),
-            )
-            .children(middle)
-            .when(controls && small, |el| {
-                let bar = self.small_controls(cx);
-                el.child(bar.on_mouse_move(cx.listener(|player, _, _, cx| player.touched(cx))))
-            })
-            .when(self.held, |el| {
-                let fast = fact("2× while you hold", cx);
-                el.child(div().absolute().top(px(28.)).left_0().right_0().flex().justify_center().child(fast))
-            })
-            .when(controls && !small, |el| {
-                let (top, bottom) = (self.top(window, cx), self.bottom(window, cx));
-                let stay = |bar: Div| bar.occlude().on_mouse_move(cx.listener(|player, _, _, cx| player.touched(cx)));
-                el.child(stay(top)).when(self.playing.is_some(), |el| el.child(stay(bottom)))
-            })
-            .children(
-                skip.filter(|_| !small).map(|button| {
+        let stage =
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .child(
+                    div()
+                        .id("picture")
+                        .size_full()
+                        .children(self.frame.clone().map(|frame| img(frame).size_full().object_fit(ObjectFit::Contain)))
+                        .on_mouse_down(MouseButton::Left, cx.listener(|player, _, _, cx| player.hold(cx)))
+                        .on_mouse_up(MouseButton::Left, cx.listener(|player, _, _, cx| player.let_go(cx)))
+                        .on_mouse_up_out(MouseButton::Left, cx.listener(|player, _, _, cx| player.let_go(cx)))
+                        .on_scroll(cx.listener(|player, event: &ScrollEvent, _, cx| {
+                            let by = event.delta.pixel_delta(px(24.)).y / px(500.);
+                            player.set_volume(player.volume + by.clamp(-0.1, 0.1), cx);
+                        }))
+                        .on_click(cx.listener(|player, event: &ClickEvent, window, cx| {
+                            if std::mem::take(&mut player.was_held) {
+                                return;
+                            }
+                            if player.small {
+                                return player.toggle_pause(cx);
+                            }
+                            if event.click_count() == 2 {
+                                window.toggle_fullscreen();
+                            }
+                            if std::mem::take(&mut player.panel) {
+                                return cx.notify();
+                            }
+                            player.toggle_pause(cx);
+                        })),
+                )
+                .children(middle)
+                .when(controls && small, |el| {
+                    let bar = self.small_controls(cx);
+                    el.child(bar.on_mouse_move(cx.listener(Self::touched)))
+                })
+                .when(self.held, |el| {
+                    let fast = fact("2× while you hold", cx);
+                    el.child(div().absolute().top(px(28.)).left_0().right_0().flex().justify_center().child(fast))
+                })
+                .when(controls && !small, |el| {
+                    let (top, bottom) = (self.top(window, cx), self.bottom(window, cx));
+                    let stay = |bar: Div| bar.occlude().on_mouse_move(cx.listener(Self::touched));
+                    el.child(stay(top)).when(self.playing.is_some(), |el| el.child(stay(bottom)))
+                })
+                .children(skip.filter(|_| !small).map(|button| {
                     button.occlude().absolute().right(px(30.)).bottom(px(if controls { 156. } else { 40. }))
-                }),
-            )
-            .children(bubbles)
-            .children(signs)
-            .when(self.panel && controls, |el| el.child(self.options(window, cx)));
+                }))
+                .children(bubbles)
+                .children(signs)
+                .when(self.panel && controls, |el| el.child(self.options(window, cx)));
         div()
             .id("player")
             .track_focus(&self.focus)
@@ -1639,7 +1674,7 @@ impl Render for Player {
                     cx.propagate();
                 }
             }))
-            .on_mouse_move(cx.listener(|player, _, _, cx| player.touched(cx)))
+            .on_mouse_move(cx.listener(Self::touched))
             .relative()
             .size_full()
             .bg(black())
