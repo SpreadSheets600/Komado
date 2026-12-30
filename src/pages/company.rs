@@ -1,16 +1,16 @@
 use crate::app::{self, Route};
-use crate::art::Origin;
 use crate::core::Core;
-use crate::model::{Block, BlockKind, Entry, Work, neighbour};
-use crate::overlay::say;
+use crate::library::model::{Block, BlockKind, Entry, Work, neighbour};
+use crate::look::art::Origin;
+use crate::look::overlay::say;
+use crate::look::pixel::{LARGE, block};
+use crate::look::theme::palette;
+use crate::look::ui::*;
 use crate::pages::{
     chat::{self, Chat},
     together::{face, mic},
 };
 use crate::party::{self, Act, Book, Contents, Party, Turn, name, read_text};
-use crate::pixel::{LARGE, block};
-use crate::theme::palette;
-use crate::ui::*;
 use anyhow::{Context as _, Result};
 use gpui::{prelude::*, *};
 use std::{

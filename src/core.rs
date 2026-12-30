@@ -1,13 +1,13 @@
 use crate::{
-    ahead::Ahead,
-    anilist,
-    art::Origin,
-    downloads::{self, Queue},
-    host::Host,
-    model::{Block, Entry, Work},
-    store::Store,
-    trackers,
-    video::Found,
+    library::downloads::{self, Queue},
+    library::model::{Block, Entry, Work},
+    library::store::Store,
+    lists::anilist,
+    lists::trackers,
+    look::art::Origin,
+    sources::ahead::Ahead,
+    sources::host::Host,
+    watch::video::Found,
 };
 use anyhow::Result;
 use gpui::{App, Global};

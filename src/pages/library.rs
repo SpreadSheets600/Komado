@@ -1,18 +1,18 @@
-use crate::anilist_sync;
 use crate::app::{Route, Tab, go, refresh};
 use crate::core::Core;
-use crate::downloads;
-use crate::input::{FieldEvent, TextField};
-use crate::mascot::Pose;
-use crate::model::{Entry, Kind, Work, story_order};
-use crate::overlay::{Ask, Item, dialog, form, menu, say};
+use crate::input::field::{FieldEvent, TextField};
+use crate::library::downloads;
+use crate::library::model::{Entry, Kind, Work, story_order};
+use crate::library::store::Saved;
+use crate::library::undo;
+use crate::library::updates;
+use crate::lists::anilist_sync;
+use crate::look::mascot::Pose;
+use crate::look::overlay::{Ask, Item, dialog, form, menu, say};
+use crate::look::theme::palette;
+use crate::look::ui::*;
 use crate::pages::{browse::field, entry::edit, health::Health, home::work_card};
-use crate::search::{Titled, titled, titles};
-use crate::store::Saved;
-use crate::theme::palette;
-use crate::ui::*;
-use crate::undo;
-use crate::updates;
+use crate::read::search::{Titled, titled, titles};
 use gpui::{prelude::*, *};
 use std::{cmp::Reverse, collections::HashSet};
 
@@ -453,7 +453,7 @@ fn picked(width: Pixels, cx: &App) -> Div {
         .rounded(RADIUS)
         .border_3()
         .border_color(colors.accent)
-        .child(mark.child(crate::pixel::block(colors.accent, crate::pixel::STEP)).child(icon(
+        .child(mark.child(crate::look::pixel::block(colors.accent, crate::look::pixel::STEP)).child(icon(
             "check",
             24.,
             colors.on_accent,

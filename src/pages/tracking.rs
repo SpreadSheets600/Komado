@@ -1,16 +1,16 @@
-use crate::anilist_sync;
 use crate::app::refresh;
 use crate::core::Core;
-use crate::mascot::{Pose, cat};
-use crate::model::Work;
-use crate::overlay::{Ask, Item, form, menu, say};
+use crate::library::model::Work;
+use crate::library::store::now;
+use crate::lists::anilist_sync;
+use crate::lists::trackers::{self, Account, Mark, Service, Track, Way};
+use crate::look::mascot::{Pose, cat};
+use crate::look::overlay::{Ask, Item, form, menu, say};
+use crate::look::pixel::exchange;
+use crate::look::theme::{DISPLAY, palette};
+use crate::look::ui::*;
 use crate::pages::connect;
 use crate::pages::settings::{Group, Row, Settings, pick};
-use crate::pixel::exchange;
-use crate::store::now;
-use crate::theme::{DISPLAY, palette};
-use crate::trackers::{self, Account, Mark, Service, Track, Way};
-use crate::ui::*;
 use anyhow::Result;
 use gpui::{prelude::*, *};
 

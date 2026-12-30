@@ -1,13 +1,13 @@
-use crate::anilist::{self, Airing, civil};
 use crate::app::{Route, go};
-use crate::art::{ArtKey, Fit};
 use crate::core::Core;
-use crate::mascot::Pose;
+use crate::library::store::now;
+use crate::lists::anilist::{self, Airing, civil};
+use crate::look::art::{ArtKey, Fit};
+use crate::look::mascot::Pose;
+use crate::look::pixel::stepped;
+use crate::look::theme::{DISPLAY, palette};
+use crate::look::ui::*;
 use crate::pages::library::work_menu;
-use crate::pixel::stepped;
-use crate::store::now;
-use crate::theme::{DISPLAY, palette};
-use crate::ui::*;
 use gpui::{prelude::*, *};
 use std::collections::HashSet;
 

@@ -1,18 +1,18 @@
-use crate::aloud;
 use crate::app::{Route, go};
 use crate::core::Core;
-use crate::downloads::{self, State};
-use crate::input::{FieldEvent, TextField};
-use crate::marks::{Mark, texts};
-use crate::model::{Entry, Kind, Work, story_order};
-use crate::overlay::{self, dialog, say};
+use crate::input::field::{FieldEvent, TextField};
+use crate::library::downloads::{self, State};
+use crate::library::model::{Entry, Kind, Work, story_order};
+use crate::library::undo;
+use crate::look::overlay::{self, dialog, say};
+use crate::look::pixel::{LARGE, framed};
+use crate::look::theme::{MARKS, palette};
+use crate::look::ui::*;
 use crate::pages::browse::field;
 use crate::pages::novel::Novel;
-use crate::pixel::{LARGE, framed};
-use crate::search::{self, Chapter, Hit, Meaning};
-use crate::theme::{MARKS, palette};
-use crate::ui::*;
-use crate::undo;
+use crate::read::aloud;
+use crate::read::marks::{Mark, texts};
+use crate::read::search::{self, Chapter, Hit, Meaning};
 use anyhow::Result;
 use gpui::{prelude::*, *};
 use std::{collections::HashSet, ops::Range, sync::Arc, time::Duration};
@@ -319,7 +319,7 @@ impl Find {
     }
 }
 
-fn line(id: impl Into<ElementId>, chapter: &str, colors: &crate::theme::Palette, cx: &App) -> Stateful<Div> {
+fn line(id: impl Into<ElementId>, chapter: &str, colors: &crate::look::theme::Palette, cx: &App) -> Stateful<Div> {
     let raised = colors.raised;
     pressable(div().id(id), chapter.to_owned(), cx)
         .min_w_0()

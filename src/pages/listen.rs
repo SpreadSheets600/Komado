@@ -1,13 +1,13 @@
-use crate::aloud::{self, Sleep};
 use crate::app::{self, Route, go};
 use crate::core::Core;
-use crate::mascot::{Pose, cat};
-use crate::model::{Entry, Work};
-use crate::overlay::{self, Item, dialog, menu, say};
-use crate::pixel::{LARGE, framed};
-use crate::theme::{DISPLAY, palette};
-use crate::ui::*;
-use crate::voice::{self, Model, SPEEDS};
+use crate::library::model::{Entry, Work};
+use crate::look::mascot::{Pose, cat};
+use crate::look::overlay::{self, Item, dialog, menu, say};
+use crate::look::pixel::{LARGE, framed};
+use crate::look::theme::{DISPLAY, palette};
+use crate::look::ui::*;
+use crate::read::aloud::{self, Sleep};
+use crate::read::voice::{self, Model, SPEEDS};
 use gpui::{prelude::*, *};
 use std::{
     sync::{

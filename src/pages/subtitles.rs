@@ -1,9 +1,9 @@
 use crate::core::Core;
-use crate::overlay::{self, Ask, Item, dialog, form, menu, say};
-use crate::pixel::{LARGE, STEP, block, dawn, framed};
-use crate::subtitles::{self, COLORS, EDGE_COLORS, EDGES, Edge, FONTS, GROUNDS, HIGHEST, SIZES, Style};
-use crate::theme::{Palette, palette, parse_hex};
-use crate::ui::*;
+use crate::look::overlay::{self, Ask, Item, dialog, form, menu, say};
+use crate::look::pixel::{LARGE, STEP, block, dawn, framed};
+use crate::look::theme::{Palette, palette, parse_hex};
+use crate::look::ui::*;
+use crate::watch::subtitles::{self, COLORS, EDGE_COLORS, EDGES, Edge, FONTS, GROUNDS, HIGHEST, SIZES, Style};
 use gpui::{prelude::*, *};
 
 pub fn edit(window: &Window, cx: &mut App) {

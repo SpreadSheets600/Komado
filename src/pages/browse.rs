@@ -1,19 +1,19 @@
-use crate::anilist::{self, Busy, Listing, listings};
 use crate::app::{Route, Tab, go, refresh};
 use crate::core::Core;
-use crate::extensions::{HIDDEN, Installed, Items, Source, all_sources, mark, marked, put_first, sources};
-use crate::input::{FieldEvent, TextField};
-use crate::mascot::Pose;
-use crate::model::{Kind, Work};
-use crate::overlay::{Item, menu, say};
+use crate::input::field::{FieldEvent, TextField};
+use crate::library::model::{Kind, Work};
+use crate::lists::anilist::{self, Busy, Listing, listings};
+use crate::look::mascot::Pose;
+use crate::look::overlay::{Item, menu, say};
+use crate::look::pixel::{STEP, framed};
+use crate::look::theme::palette;
+use crate::look::ui::*;
 use crate::pages::{
     home::work_card,
     source::{Filters, check_button, filters_menu, source_settings},
 };
-use crate::pixel::{STEP, framed};
-use crate::search::in_library;
-use crate::theme::palette;
-use crate::ui::*;
+use crate::read::search::in_library;
+use crate::sources::extensions::{HIDDEN, Installed, Items, Source, all_sources, mark, marked, put_first, sources};
 use anyhow::Result;
 use futures::stream::{self, StreamExt};
 use gpui::{prelude::*, *};

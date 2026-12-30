@@ -1,11 +1,11 @@
 use crate::app::{Route, Tab, go, refresh};
 use crate::core::Core;
-use crate::extensions::{self, Package, Repo};
-use crate::mascot::{Pose, cat};
-use crate::overlay::{self, dialog, say};
-use crate::setup::{self, Offer, Setup};
-use crate::theme::{DISPLAY, palette};
-use crate::ui::*;
+use crate::look::mascot::{Pose, cat};
+use crate::look::overlay::{self, dialog, say};
+use crate::look::theme::{DISPLAY, palette};
+use crate::look::ui::*;
+use crate::sources::extensions::{self, Package, Repo};
+use crate::sources::setup::{self, Offer, Setup};
 use anyhow::Result;
 use gpui::{prelude::*, *};
 

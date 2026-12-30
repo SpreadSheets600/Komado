@@ -1,17 +1,17 @@
-use crate::anilist::civil;
-use crate::anilist_sync::{self, Date, Rest};
 use crate::app::renew;
-use crate::art::{ArtKey, Fit};
 use crate::core::Core;
-use crate::input::{FieldEvent, TextField};
-use crate::model::{Entry, Kind, Work};
-use crate::overlay::{self, say};
+use crate::input::field::{FieldEvent, TextField};
+use crate::library::model::{Entry, Kind, Work};
+use crate::library::store::now;
+use crate::lists::anilist::civil;
+use crate::lists::anilist_sync::{self, Date, Rest};
+use crate::lists::trackers::{self, Mark, Service, Status, Track};
+use crate::look::art::{ArtKey, Fit};
+use crate::look::overlay::{self, say};
+use crate::look::pixel;
+use crate::look::theme::{DISPLAY, palette, palette_of};
+use crate::look::ui::*;
 use crate::pages::{browse::field, looks::Looks, tracking::tracking_menu};
-use crate::pixel;
-use crate::store::now;
-use crate::theme::{DISPLAY, palette, palette_of};
-use crate::trackers::{self, Mark, Service, Status, Track};
-use crate::ui::*;
 use anyhow::{Result, anyhow, ensure};
 use gpui::{prelude::*, *};
 use std::collections::HashSet;
@@ -669,8 +669,8 @@ impl Render for Editor {
 mod tests {
     use super::keep;
     use crate::core::Core;
-    use crate::model::{Entry, Work};
-    use crate::trackers::{Mark, Status};
+    use crate::library::model::{Entry, Work};
+    use crate::lists::trackers::{Mark, Status};
 
     #[test]
     fn the_library_follows() {

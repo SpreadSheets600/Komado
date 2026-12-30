@@ -28,57 +28,57 @@ UI, open the app of that run and look at it.
 
 | Path | What |
 | --- | --- |
-| `src/app.rs` | Window, navigation, the colour the current title gives the app |
-| `src/theme.rs` | Every colour, derived from one accent and how light the app is. No other file names a colour |
-| `src/ui.rs` | Shared components (buttons, segmented controls, cards, shelves) |
-| `src/pixel.rs` | What makes it look like Komado: stepped corners, blocks, dissolves |
-| `src/pages/` | One file per screen. `home.rs` is Home, Manga, Novels and Anime; `surprise.rs` is a title at random; `welcome.rs` is what someone new sees |
-| `src/waves.rs` | The dithered waves behind every page, and the rule that nothing moves when nobody is there |
-| `src/opening.rs` | What Komado opens with |
+| `src/app/` | Window, navigation, the colour the current title gives the app. `chrome.rs` is the sidebar and the bars, `small.rs` the small window |
+| `src/look/theme.rs` | Every colour, derived from one accent and how light the app is. No other file names a colour |
+| `src/look/ui.rs` | Shared components (buttons, segmented controls, cards, shelves) |
+| `src/look/pixel.rs` | What makes it look like Komado: stepped corners, blocks, dissolves |
+| `src/pages/` | One file per screen. `home.rs` is Home, Manga, Novels and Anime; `surprise.rs` is a title at random; `welcome.rs` is what someone new sees. The largest are folders: `mod.rs` holds the page and what it knows, the others what it draws and what hands do to it |
+| `src/look/waves.rs` | The dithered waves behind every page, and the rule that nothing moves when nobody is there |
+| `src/look/opening.rs` | What Komado opens with |
 | `assets/readme/` | `shoot.sh` takes screenshots of a filled Komado (the job `pictures`), `draw.py` makes the README's pictures of them, and the one Komado has on a television |
-| `src/mascot.rs` | The cat that plays while something loads. Drawn by `assets/mascot/draw.py` |
-| `src/measure.rs` | How long frames take, with `KOMADO_MEASURE` |
-| `src/art.rs` | Images: disk cache, decoding, how much memory they take, and what goes once nobody is there |
-| `src/anilist.rs` | Discovery (AniList GraphQL), and the limit on what is asked of AniList |
-| `src/anilist_sync.rs` | The library and someone's AniList list, kept alike |
-| `src/host.rs` | Client for the extension host |
-| `src/extensions.rs` | Extension repositories, installing, title matching |
-| `src/setup.rs` | Someone's repositories and extensions as a link, and what is in one. `backup.rs` puts them back with it too |
-| `src/links.rs` | `komado://` links on a computer: telling the system, and passing one to the Komado that is open. `LinkActivity` on Android |
-| `src/trial.rs` | Trying a source out, from the search to a page or a video, also without installing it |
-| `src/store.rs` | SQLite: library, progress, settings |
-| `src/voice.rs` | The voices novels are read with: two models and their files, who reads, and a chapter in sentences |
+| `src/look/mascot.rs` | The cat that plays while something loads. Drawn by `assets/mascot/draw.py` |
+| `src/system/measure.rs` | How long frames take, with `KOMADO_MEASURE` |
+| `src/look/art.rs` | Images: disk cache, decoding, how much memory they take, and what goes once nobody is there |
+| `src/lists/anilist.rs` | Discovery (AniList GraphQL), and the limit on what is asked of AniList |
+| `src/lists/anilist_sync.rs` | The library and someone's AniList list, kept alike |
+| `src/sources/host.rs` | Client for the extension host |
+| `src/sources/extensions.rs` | Extension repositories, installing, title matching |
+| `src/sources/setup.rs` | Someone's repositories and extensions as a link, and what is in one. `backup.rs` puts them back with it too |
+| `src/system/links.rs` | `komado://` links on a computer: telling the system, and passing one to the Komado that is open. `LinkActivity` on Android |
+| `src/sources/trial.rs` | Trying a source out, from the search to a page or a video, also without installing it |
+| `src/library/store/` | SQLite: `mod.rs` has the tables, and each other file what is asked of some of them |
+| `src/read/voice.rs` | The voices novels are read with: two models and their files, who reads, and a chapter in sentences |
 | `src/pages/chat.rs` | What people in a party write to each other. It is kept in memory, and gone with the party |
-| `src/marks.rs` | Sentences someone marked in a novel, found again when the chapter changed |
-| `src/search.rs` | Searching novels, by words and by meaning, and the small model for the second |
+| `src/read/marks.rs` | Sentences someone marked in a novel, found again when the chapter changed |
+| `src/read/search.rs` | Searching novels, by words and by meaning, and the small model for the second |
 | `src/pages/find.rs` | The dialog that searches a novel and lists its marks |
-| `src/order.rs` | The order a series is watched or read in, from what AniList says belongs together |
-| `src/year.rs`, `src/pages/year.rs` | A year of someone's history: its numbers, its days, and the picture they can keep |
-| `src/undo.rs` | What can be taken back: a change to titles, a mark, downloads that went |
+| `src/library/order.rs` | The order a series is watched or read in, from what AniList says belongs together |
+| `src/library/year.rs`, `src/pages/year.rs` | A year of someone's history: its numbers, its days, and the picture they can keep |
+| `src/library/undo.rs` | What can be taken back: a change to titles, a mark, downloads that went |
 | `src/pages/entry.rs`, `src/pages/looks.rs` | The dialog of a title: its place on someone's list, and the name, cover, colour and note they give it |
-| `src/aloud.rs` | Reading a novel aloud, from chapter to chapter, whichever page is open |
-| `src/party/` | Being together: `mod.rs` who is there and what they are told, `pace.rs` how players stay in step, `book.rs` a chapter everybody reads and who is where, `share.rs` videos, pages and text from the host to the guests, `pieces.rs` pieces of a stream fetched once for all of them, `talk.rs` the voices |
+| `src/read/aloud.rs` | Reading a novel aloud, from chapter to chapter, whichever page is open |
+| `src/party/` | Being together: `mod.rs` who is there, `host.rs` and `guest.rs` the two ends of the line, `code.rs` the code people join with, `show.rs` the video that is on, `chat.rs` what is written, `pace.rs` how players stay in step, `book.rs` a chapter everybody reads and who is where, `share.rs` videos, pages and text from the host to the guests, `pieces.rs` pieces of a stream fetched once for all of them, `talk.rs` the voices |
 | `src/pages/company.rs` | Reading with a party, for both readers: who leads, who follows, and the bar with everybody in it |
-| `src/updates.rs` | Looking for new episodes and chapters |
-| `src/release.rs` | Komado renewing itself from its newest release: looking, getting, putting in, and what is left after |
-| `src/downloads.rs` | Episodes and chapters kept on the device |
-| `src/trackers.rs` | Lists on AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi |
-| `src/backup.rs` | The library as a file, and other apps' backups |
-| `src/local.rs` | Series kept as folders and files on the device, and chapters saved as CBZ |
-| `src/cbz.rs` | Reading and writing ZIP archives, as much as comics need |
-| `src/lock.rs` | The PIN that Komado can ask for |
-| `src/browser.rs` | Passing a site's check in the installed browser (desktop). `CheckActivity` on Android |
-| `src/overlay.rs` | Menus, small forms and messages over the pages |
-| `src/ahead.rs` | The next chapter or episode, got ready while this one is on screen |
-| `src/video.rs` | From an episode to an address a player can open |
-| `src/subtitles.rs` | How subtitles look, for both players, and the fonts they come in. The only other file with colours |
-| `src/steer.rs` | Moving from control to control with the arrows, a remote or a controller |
-| `src/controller.rs` | Game controllers, told to the window as keys (desktop) |
-| `src/playing.rs` | What plays, told to the system, and its media keys (desktop) |
-| `src/presence.rs` | What is open, told to the Discord on the same device: through `src/pipe.rs` on a computer, `Discord.kt` on Android |
-| `src/glimpse.rs` | The picture over the seek bar: a second, quiet mpv, only there once someone points at it (desktop) |
-| `src/mpv.rs` | libmpv, loaded at run time (desktop) |
-| `src/android.rs` | Android's entry point, and the bridge to its player |
+| `src/library/updates.rs` | Looking for new episodes and chapters |
+| `src/system/release.rs` | Komado renewing itself from its newest release: looking, getting, putting in, and what is left after |
+| `src/library/downloads.rs` | Episodes and chapters kept on the device |
+| `src/lists/trackers.rs` | Lists on AniList, MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi |
+| `src/library/backup.rs` | The library as a file, and other apps' backups |
+| `src/library/local.rs` | Series kept as folders and files on the device, and chapters saved as CBZ |
+| `src/library/cbz.rs` | Reading and writing ZIP archives, as much as comics need |
+| `src/system/lock.rs` | The PIN that Komado can ask for |
+| `src/sources/browser.rs` | Passing a site's check in the installed browser (desktop). `CheckActivity` on Android |
+| `src/look/overlay.rs` | Menus, small forms and messages over the pages |
+| `src/sources/ahead.rs` | The next chapter or episode, got ready while this one is on screen |
+| `src/watch/video.rs` | From an episode to an address a player can open |
+| `src/watch/subtitles.rs` | How subtitles look, for both players, and the fonts they come in. The only other file with colours |
+| `src/input/steer.rs` | Moving from control to control with the arrows, a remote or a controller |
+| `src/input/controller.rs` | Game controllers, told to the window as keys (desktop) |
+| `src/watch/playing.rs` | What plays, told to the system, and its media keys (desktop) |
+| `src/system/presence.rs` | What is open, told to the Discord on the same device: through `src/system/pipe.rs` on a computer, `Discord.kt` on Android |
+| `src/watch/glimpse.rs` | The picture over the seek bar: a second, quiet mpv, only there once someone points at it (desktop) |
+| `src/watch/mpv.rs` | libmpv, loaded at run time (desktop) |
+| `src/system/android.rs` | Android's entry point, and the bridge to its player |
 | `src/end_to_end.rs` | Real extensions through the real host, against `tests/site` (CI only) |
 | `host/` | The Kotlin host that runs Mihon, Aniyomi, Mangayomi and LNReader extensions. From SCANCORE, see its README for how it stays current: `host.yml` opens an issue when theirs changed |
 | `android/` | The APK: manifest, icons, Media3 player. A module of the Gradle build in `host/` |

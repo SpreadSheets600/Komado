@@ -1,15 +1,15 @@
-use crate::anilist::{self, listings};
-use crate::art::{ArtKey, Fit, Origin, load};
 use crate::core::Core;
-use crate::downloads::{self, State};
-use crate::extensions::{
+use crate::library::downloads::{self, State};
+use crate::library::model::{BlockKind, Entry, Kind, Progress, Work};
+use crate::library::updates::look;
+use crate::lists::anilist::{self, listings};
+use crate::look::art::{ArtKey, Fit, Origin, load};
+use crate::pages::novel::fetch_text;
+use crate::sources::extensions::{
     Installed, Item, Items, Package, entries, find, from_any, from_fastest, install, sources, uninstall,
 };
-use crate::model::{BlockKind, Entry, Kind, Progress, Work};
-use crate::pages::novel::fetch_text;
-use crate::trial;
-use crate::updates::look;
-use crate::video::{self, Stream};
+use crate::sources::trial;
+use crate::watch::video::{self, Stream};
 use futures::executor::block_on;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
