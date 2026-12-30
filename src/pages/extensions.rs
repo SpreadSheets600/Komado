@@ -1,24 +1,24 @@
-use crate::anilist::{self, listings};
-use crate::art::{ArtKey, Fit};
 use crate::core::Core;
-use crate::extensions::{self, AT_ONCE, Installed, Package, Repo};
-use crate::input::{FieldEvent, TextField};
-use crate::local;
-use crate::mascot::Pose;
-use crate::model::{Kind, Work};
-use crate::overlay::{Item, menu, say};
+use crate::input::field::{FieldEvent, TextField};
+use crate::library::local;
+use crate::library::model::{Kind, Work};
+use crate::library::store::now;
+use crate::lists::anilist::{self, listings};
+use crate::look::art::{ArtKey, Fit};
+use crate::look::mascot::Pose;
+use crate::look::overlay::{Item, menu, say};
+use crate::look::pixel::{STEP, framed};
+use crate::look::theme::palette;
+use crate::look::ui::*;
 use crate::pages::{
     self,
     browse::field,
     give,
     source::{check_button, extension_settings},
 };
-use crate::pixel::{STEP, framed};
-use crate::setup::{self, Setup};
-use crate::store::now;
-use crate::theme::palette;
-use crate::trial::{self, Outcome, Report, Verdict};
-use crate::ui::*;
+use crate::sources::extensions::{self, AT_ONCE, Installed, Package, Repo};
+use crate::sources::setup::{self, Setup};
+use crate::sources::trial::{self, Outcome, Report, Verdict};
 use futures::stream::{self, StreamExt};
 use gpui::{prelude::*, *};
 use std::{

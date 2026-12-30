@@ -1,8 +1,8 @@
 use super::{pieces::Pieces, wire};
-use crate::art::{self, ArtKey};
 use crate::core::Core;
-use crate::downloads::{Web, attribute, extension};
-use crate::video::{Side, Video};
+use crate::library::downloads::{Web, attribute, extension};
+use crate::look::art::{self, ArtKey};
+use crate::watch::video::{Side, Video};
 use anyhow::{Context as _, Result, bail, ensure};
 use futures::executor::block_on;
 use iroh::endpoint::{Connection, RecvStream, SendStream, VarInt};

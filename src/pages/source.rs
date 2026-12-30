@@ -1,7 +1,7 @@
 use crate::core::Core;
-use crate::extensions::{Installed, Source};
-use crate::overlay::{Ask, Item, form, menu, say};
-use crate::ui::*;
+use crate::look::overlay::{Ask, Item, form, menu, say};
+use crate::look::ui::*;
+use crate::sources::extensions::{Installed, Source};
 use anyhow::Result;
 use gpui::{prelude::*, *};
 use serde_json::{Value, json};
@@ -301,7 +301,7 @@ pub fn check_button<T: 'static>(
         #[cfg(target_os = "android")]
         {
             let _ = (core, again);
-            if let Err(error) = crate::android::pass(&check) {
+            if let Err(error) = crate::system::android::pass(&check) {
                 say(error.to_string(), cx);
             }
         }
@@ -311,7 +311,7 @@ pub fn check_button<T: 'static>(
             cx.spawn(async move |this, cx| {
                 let own = (core.clone(), check.clone());
                 let passed: Result<Value> = async {
-                    let cookies = blocking::unblock(move || crate::browser::pass(&own.0, &own.1)).await?;
+                    let cookies = blocking::unblock(move || crate::sources::browser::pass(&own.0, &own.1)).await?;
                     core.host.call("setCookies", json!({ "url": check.url, "cookies": cookies })).await
                 }
                 .await;

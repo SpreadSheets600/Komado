@@ -1,17 +1,17 @@
 use crate::app::{Route, Tab, go};
-use crate::art::{ArtKey, Fit};
 use crate::core::Core;
-use crate::mascot::Pose;
-use crate::model::{Progress, Work};
-use crate::overlay::{Item, menu};
+use crate::library::model::{Progress, Work};
+use crate::library::store::{Found, now};
+use crate::library::undo;
+use crate::library::updates;
+use crate::library::year::{Year, years};
+use crate::look::art::{ArtKey, Fit};
+use crate::look::mascot::Pose;
+use crate::look::overlay::{Item, menu};
+use crate::look::theme::{DISPLAY, palette};
+use crate::look::ui::*;
 use crate::pages::library::work_menu;
 use crate::pages::year;
-use crate::store::{Found, now};
-use crate::theme::{DISPLAY, palette};
-use crate::ui::*;
-use crate::undo;
-use crate::updates;
-use crate::year::{Year, years};
 use gpui::{prelude::*, *};
 use std::sync::Arc;
 

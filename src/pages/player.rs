@@ -1,23 +1,23 @@
 use crate::app::{Back, NextControl, PreviousControl, back, pop_in, pop_out, stop_watching};
 use crate::core::Core;
-use crate::downloads;
-use crate::glimpse::Glimpse;
-use crate::mascot::Pose;
-use crate::model::{Entry, Progress, Work};
-use crate::mpv::{Mpv, State, Track};
-use crate::overlay::say;
+use crate::input::steer::{self, Area};
+use crate::library::downloads;
+use crate::library::model::{Entry, Progress, Work};
+use crate::look::mascot::Pose;
+use crate::look::overlay::say;
+use crate::look::pixel::{framed, stepped};
+use crate::look::theme::{DISPLAY, palette};
+use crate::look::ui::*;
 use crate::pages::{
     chat::{self, Chat},
     pictures, stay_awake, subtitles, together,
 };
 use crate::party::{self, Act, Follower, Order, Party, Shown};
-use crate::pixel::{framed, stepped};
-use crate::playing::{self, Now, Playing, Press};
-use crate::steer::{self, Area};
-use crate::subtitles::{Style, folder};
-use crate::theme::{DISPLAY, palette};
-use crate::ui::*;
-use crate::video::{
+use crate::watch::glimpse::Glimpse;
+use crate::watch::mpv::{Mpv, State, Track};
+use crate::watch::playing::{self, Now, Playing, Press};
+use crate::watch::subtitles::{Style, folder};
+use crate::watch::video::{
     self, Chapter, Found, Stream, Video, choice, clock, is_finished, keep_choice, near_end, preferred, step,
 };
 use anyhow::Result;

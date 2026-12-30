@@ -1,12 +1,12 @@
 use crate::app::{Route, go, refresh};
-use crate::art::{ArtKey, Fit};
 use crate::core::Core;
-use crate::local::LOCAL;
-use crate::model::Work;
-use crate::overlay::{self, say};
-use crate::store::Saved;
-use crate::theme::palette;
-use crate::ui::*;
+use crate::library::local::LOCAL;
+use crate::library::model::Work;
+use crate::library::store::Saved;
+use crate::look::art::{ArtKey, Fit};
+use crate::look::overlay::{self, say};
+use crate::look::theme::palette;
+use crate::look::ui::*;
 use gpui::{prelude::*, *};
 use std::collections::HashMap;
 
@@ -187,8 +187,8 @@ impl Render for Health {
 #[cfg(test)]
 mod tests {
     use super::{fold, twins};
-    use crate::model::{Kind, Work};
-    use crate::store::Saved;
+    use crate::library::model::{Kind, Work};
+    use crate::library::store::Saved;
 
     #[test]
     fn finds_what_is_there_twice() {

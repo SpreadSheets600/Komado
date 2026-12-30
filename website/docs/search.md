@@ -42,7 +42,7 @@ Making letters equal uses Unicode's NFD form, which stores `é` as `e` and an ac
 
 </details>
 
-The search in these pages is the same code. The [app's version](REPO/blob/main/src/search.rs) is in Rust, this [site's](REPO/blob/main/website/src/search.ts) in TypeScript, and both have to pass the same examples.
+The search in these pages is the same code. The [app's version](REPO/blob/main/src/read/search.rs) is in Rust, this [site's](REPO/blob/main/website/src/search.ts) in TypeScript, and both have to pass the same examples.
 
 ## Finding a scene you half remember
 

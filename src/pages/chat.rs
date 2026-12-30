@@ -1,9 +1,9 @@
-use crate::input::{FieldEvent, TextField};
+use crate::input::field::{FieldEvent, TextField};
+use crate::look::pixel::{LARGE, chance, framed};
+use crate::look::theme::palette;
+use crate::look::ui::*;
 use crate::pages::{browse::field, together::face_of};
 use crate::party::{self, Line, Party, SIGNS, Said, name};
-use crate::pixel::{LARGE, chance, framed};
-use crate::theme::palette;
-use crate::ui::*;
 use gpui::{prelude::*, *};
 use std::{
     sync::atomic::{AtomicUsize, Ordering},

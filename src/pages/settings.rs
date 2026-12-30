@@ -1,27 +1,27 @@
-use crate::aloud;
-use crate::anilist_sync;
 use crate::app::refresh;
-use crate::art;
 use crate::core::Core;
-use crate::downloads;
-use crate::extensions;
-use crate::input::{FieldEvent, TextField};
-use crate::mascot::Pose;
-use crate::overlay::{Item, menu, say};
+use crate::input::field::{FieldEvent, TextField};
+use crate::library::downloads;
+use crate::library::updates::{EVERY, ONLY};
+use crate::lists::anilist_sync;
+use crate::look::art;
+use crate::look::mascot::Pose;
+use crate::look::overlay::{Item, menu, say};
+use crate::look::pixel::{STEP, block, stepped};
+use crate::look::theme::{ACCENTS, Base, DISPLAY, Theme, palette, palette_in};
+use crate::look::ui::*;
 use crate::pages::{
     browse::field,
     keeping::{backups, locking, own_files, pictures, words},
     listen, subtitles,
     tracking::accounts,
 };
-use crate::pixel::{STEP, block, stepped};
-use crate::presence;
-use crate::release::{self, Step, can_renew};
-use crate::search;
-use crate::theme::{ACCENTS, Base, DISPLAY, Theme, palette, palette_in};
-use crate::ui::*;
-use crate::updates::{EVERY, ONLY};
-use crate::voice::{self, Model};
+use crate::read::aloud;
+use crate::read::search;
+use crate::read::voice::{self, Model};
+use crate::sources::extensions;
+use crate::system::presence;
+use crate::system::release::{self, Step, can_renew};
 use gpui::{prelude::*, *};
 use serde_json::{Map, Value};
 use std::rc::Rc;
@@ -338,7 +338,7 @@ pub fn language(cx: &App) -> Row {
 pub fn look(cx: &App) -> Vec<Row> {
     let colors = palette(cx);
     let store = &Core::get(cx).store;
-    let (base, _) = crate::theme::chosen(store);
+    let (base, _) = crate::look::theme::chosen(store);
     let accent = store.setting("look.accent").unwrap_or_default();
     let bases = [(Base::Dark, "", "Dark"), (Base::Black, "black", "Black"), (Base::Light, "light", "Light")];
     let bases = bases.map(|(own, value, label)| {

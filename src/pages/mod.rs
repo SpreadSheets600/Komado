@@ -35,14 +35,14 @@ pub fn give(text: String, said: &'static str, cx: &mut App) {
     #[cfg(target_os = "android")]
     {
         let _ = said;
-        if let Err(error) = crate::android::share(&text) {
-            crate::overlay::say(error.to_string(), cx);
+        if let Err(error) = crate::system::android::share(&text) {
+            crate::look::overlay::say(error.to_string(), cx);
         }
     }
     #[cfg(not(target_os = "android"))]
     {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
-        crate::overlay::say(said, cx);
+        crate::look::overlay::say(said, cx);
     }
 }
 
@@ -63,11 +63,11 @@ pub fn stay_awake(reason: &str, cx: &App) -> Task<()> {
         struct Awake;
         impl Drop for Awake {
             fn drop(&mut self) {
-                crate::android::stay_awake(false);
+                crate::system::android::stay_awake(false);
             }
         }
         let _ = reason;
-        crate::android::stay_awake(true);
+        crate::system::android::stay_awake(true);
         let awake = Awake;
         cx.background_spawn(async move {
             let _awake = awake;

@@ -1,20 +1,20 @@
 use crate::app::{Back, NextControl, PreviousControl, Route, back, swap};
-use crate::art::{self, Art, ArtKey, Fit, Origin};
 use crate::core::Core;
-use crate::downloads;
-use crate::extensions::from_fastest;
-use crate::local::{self, LOCAL};
-use crate::mascot::Pose;
-use crate::model::{Entry, Progress, Work, neighbour, story_order};
-use crate::overlay::{Ask, Item, form, menu, say};
+use crate::input::steer::{self, Way};
+use crate::library::downloads;
+use crate::library::local::{self, LOCAL};
+use crate::library::model::{Entry, Progress, Work, neighbour, story_order};
+use crate::library::store::{Bookmark, Own, now};
+use crate::library::undo;
+use crate::look::art::{self, Art, ArtKey, Fit, Origin};
+use crate::look::mascot::Pose;
+use crate::look::overlay::{Ask, Item, form, menu, say};
+use crate::look::theme::{Backdrop, WARMTH, palette};
+use crate::look::ui::{self, *};
 use crate::pages::company::{self, Company, Held, Shared, View};
 use crate::pages::stay_awake;
 use crate::party::{Book, Contents};
-use crate::steer::{self, Way};
-use crate::store::{Bookmark, Own, now};
-use crate::theme::{Backdrop, WARMTH, palette};
-use crate::ui::{self, *};
-use crate::undo;
+use crate::sources::extensions::from_fastest;
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 use serde::{Deserialize, Serialize};
@@ -1520,7 +1520,7 @@ fn save(key: &ArtKey, name: &str, cx: &mut App) {
             let name = format!("{name}.{kind}");
             #[cfg(target_os = "android")]
             {
-                crate::android::save_picture(&from, &name)?;
+                crate::system::android::save_picture(&from, &name)?;
                 Ok("Saved to your pictures.".into())
             }
             #[cfg(not(target_os = "android"))]

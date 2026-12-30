@@ -1,6 +1,6 @@
 use super::{pace::tests::Screen, *};
-use crate::art::Origin;
-use crate::model::{Block, BlockKind, Kind};
+use crate::library::model::{Block, BlockKind, Kind};
+use crate::look::art::Origin;
 use std::{
     io::{Read, Write},
     net::{Ipv4Addr, TcpStream},

@@ -1,16 +1,21 @@
-use crate::anilist::{self, Details};
-use crate::anilist_sync;
 use crate::app::{Route, Tab, back, go};
-use crate::art::{self, ArtKey, Fit};
 use crate::core::Core;
-use crate::downloads::{self, Download, State};
-use crate::extensions::{About, Installed, Item, Items, Source, about, entries, find, sources};
-use crate::input::{FieldEvent, TextField};
-use crate::local::{self, LOCAL};
-use crate::mascot::Pose;
-use crate::model::{Entry, Kind, Link, Progress, Work, following, resume_index, story_order};
-use crate::order::{self, Place, Step};
-use crate::overlay::{Ask, Item as MenuItem, form, menu, say};
+use crate::input::field::{FieldEvent, TextField};
+use crate::library::downloads::{self, Download, State};
+use crate::library::local::{self, LOCAL};
+use crate::library::model::{Entry, Kind, Link, Progress, Work, following, resume_index, story_order};
+use crate::library::order::{self, Place, Step};
+use crate::library::store::now;
+use crate::library::undo;
+use crate::lists::anilist::{self, Details};
+use crate::lists::anilist_sync;
+use crate::lists::trackers;
+use crate::look::art::{self, ArtKey, Fit};
+use crate::look::mascot::Pose;
+use crate::look::overlay::{Ask, Item as MenuItem, form, menu, say};
+use crate::look::pixel::{self, stepped};
+use crate::look::theme::{DISPLAY, palette};
+use crate::look::ui::*;
 use crate::pages::{
     browse::field,
     entry::edit,
@@ -21,13 +26,8 @@ use crate::pages::{
     source::check_button,
     together,
 };
-use crate::pixel::{self, stepped};
-use crate::store::now;
-use crate::theme::{DISPLAY, palette};
-use crate::trackers;
-use crate::ui::*;
-use crate::undo;
-use crate::video::{prepare, skips_filler};
+use crate::sources::extensions::{About, Installed, Item, Items, Source, about, entries, find, sources};
+use crate::watch::video::{prepare, skips_filler};
 use anyhow::Result;
 use futures::{
     FutureExt,

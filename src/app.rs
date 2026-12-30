@@ -1,11 +1,17 @@
-use crate::aloud;
-use crate::anilist::Listing;
 use crate::core::Core;
-use crate::input::command;
-use crate::lock::{self, Lock};
-use crate::model::{Entry, Kind, Work};
-use crate::opening;
-use crate::overlay::Overlay;
+use crate::input::field::command;
+use crate::input::steer::{self, Area, Way};
+use crate::library::model::{Entry, Kind, Work};
+use crate::lists::anilist::Listing;
+use crate::lists::trackers::Service;
+use crate::look::opening;
+use crate::look::overlay::Overlay;
+use crate::look::pixel::{LARGE, STEP, block, framed, stepped};
+use crate::look::theme::{DISPLAY, Palette, SANS, Theme, VERMILION, palette};
+use crate::look::ui::{
+    FOLDED, SIDEBAR, SNAPPY, STRIPS, TITLEBAR, compact, has_titlebar, icon, icon_button, pressable, scrim,
+};
+use crate::look::waves::{Look, Motion, Waves};
 #[cfg(not(target_os = "android"))]
 use crate::pages::player::Player;
 use crate::pages::{
@@ -13,15 +19,9 @@ use crate::pages::{
     home::Home, library::Library, novel::Novel, reader::Reader, settings::Settings, title::TitlePage, welcome::Welcome,
 };
 use crate::party;
-use crate::pixel::{LARGE, STEP, block, framed, stepped};
-use crate::setup;
-use crate::steer::{self, Area, Way};
-use crate::theme::{DISPLAY, Palette, SANS, Theme, VERMILION, palette};
-use crate::trackers::Service;
-use crate::ui::{
-    FOLDED, SIDEBAR, SNAPPY, STRIPS, TITLEBAR, compact, has_titlebar, icon, icon_button, pressable, scrim,
-};
-use crate::waves::{Look, Motion, Waves};
+use crate::read::aloud;
+use crate::sources::setup;
+use crate::system::lock::{self, Lock};
 use gpui::{prelude::*, *};
 use std::{
     sync::{Arc, atomic::Ordering},
@@ -193,7 +193,7 @@ pub fn stop_reading(cx: &mut App) {
 
 pub fn watch(cx: &mut App) {
     #[cfg(target_os = "android")]
-    crate::android::watch(Core::get(cx));
+    crate::system::android::watch(Core::get(cx));
     #[cfg(not(target_os = "android"))]
     {
         let main = cx.global::<Nav>().window;
@@ -239,7 +239,7 @@ pub fn follow_links(cx: &mut App) {
     if nav.root.upgrade().is_none_or(|root| root.read(cx).lock.is_some()) {
         return;
     }
-    let Some(link) = crate::links::take(&Core::get(cx).data) else { return };
+    let Some(link) = crate::system::links::take(&Core::get(cx).data) else { return };
     let shown = main.update(cx, |_, window, cx| {
         window.activate_window();
         follow_link(&link, window, cx);
@@ -268,7 +268,7 @@ pub fn rest(cx: &mut App) {
             return;
         }
     }
-    crate::art::rest(cx);
+    crate::look::art::rest(cx);
 }
 
 pub fn unlock(window: &Window, cx: &mut App) {
@@ -449,7 +449,7 @@ impl Root {
             root.waves.update(cx, |waves, cx| waves.set_active(window.is_window_active(), cx));
             if !window.is_window_active() {
                 #[cfg(target_os = "android")]
-                if crate::android::is_playing() {
+                if crate::system::android::is_playing() {
                     return;
                 }
                 root.left = Some(Instant::now());
@@ -536,7 +536,7 @@ impl Root {
 
     fn open_party(&self, window: &Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "android")]
-        if let Some(link) = crate::android::link() {
+        if let Some(link) = crate::system::android::link() {
             follow_link(&link, window, cx);
         }
         #[cfg(not(target_os = "android"))]
@@ -566,7 +566,7 @@ impl Root {
             Some("connect") => pages::connect::open(Service::AniList, window, cx),
             Some("update") => {
                 self.settings.update(cx, |page, cx| page.show_named("about", window, cx));
-                crate::release::renew(cx);
+                crate::system::release::renew(cx);
             }
             Some(part) => self.settings.update(cx, |page, cx| page.show_named(part, window, cx)),
             None => {}
@@ -617,7 +617,7 @@ impl Root {
                     self.stack.push(Page::Player(player));
                 }
                 #[cfg(target_os = "android")]
-                Kind::Anime => return crate::android::play(Core::get(cx), work, entries, ix),
+                Kind::Anime => return crate::system::android::play(Core::get(cx), work, entries, ix),
             },
         }
         self.arrive(window, cx);
@@ -1110,7 +1110,7 @@ fn first_screen(name: &str, cx: &App) -> Option<Route> {
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let measured = crate::measure::frame();
+        let measured = crate::system::measure::frame();
         if let Some(seed) = self.page_seed(cx) {
             self.seed = seed;
         }
@@ -1123,7 +1123,7 @@ impl Render for Root {
             window.request_animation_frame();
         }
         #[cfg(target_os = "android")]
-        crate::android::system_bars(crate::theme::is_light(cx));
+        crate::system::android::system_bars(crate::look::theme::is_light(cx));
         let colors = palette(cx);
         let waves = self.waves(window, cx);
         let opening = self.opening.is_some().then(|| {

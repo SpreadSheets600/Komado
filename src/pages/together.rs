@@ -1,8 +1,11 @@
 use crate::app;
 use crate::core::Core;
-use crate::input::{FieldEvent, TextField};
-use crate::mascot::{Pose, cat};
-use crate::overlay::{self, dialog, say};
+use crate::input::field::{FieldEvent, TextField};
+use crate::look::mascot::{Pose, cat};
+use crate::look::overlay::{self, dialog, say};
+use crate::look::pixel::{LARGE, STEP, block, framed};
+use crate::look::theme::{DISPLAY, palette};
+use crate::look::ui::*;
 use crate::pages::{
     browse::field,
     chat::{self, Chat},
@@ -10,9 +13,6 @@ use crate::pages::{
     listen::float,
 };
 use crate::party::{self, Member, Party, Stage, name};
-use crate::pixel::{LARGE, STEP, block, framed};
-use crate::theme::{DISPLAY, palette};
-use crate::ui::*;
 use gpui::{prelude::*, *};
 use std::{
     sync::{
@@ -72,7 +72,7 @@ fn follow(cx: &mut App) {
         let mut before = None;
         let (mut code, mut seen, mut opened, mut read) = (String::new(), 0, None, None);
         #[cfg(target_os = "android")]
-        let mut service = crate::android::Together::default();
+        let mut service = crate::system::android::Together::default();
         loop {
             let party = party::get();
             let speaks: Vec<bool> = party

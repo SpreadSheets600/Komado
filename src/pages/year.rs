@@ -1,11 +1,11 @@
 use crate::app::{Route, go};
-use crate::art::{self, ArtKey, Fit};
 use crate::core::Core;
-use crate::model::Work;
-use crate::overlay::say;
-use crate::theme::{DISPLAY, palette};
-use crate::ui::*;
-use crate::year::{self, COVERS, MONTHS, Year};
+use crate::library::model::Work;
+use crate::library::year::{self, COVERS, MONTHS, Year};
+use crate::look::art::{self, ArtKey, Fit};
+use crate::look::overlay::say;
+use crate::look::theme::{DISPLAY, palette};
+use crate::look::ui::*;
 use anyhow::Result;
 use gpui::{prelude::*, *};
 
@@ -90,7 +90,7 @@ pub fn save(year: &Year, cx: &mut App) {
             {
                 let path = core.art.with_file_name("year.png");
                 std::fs::write(&path, picture)?;
-                crate::android::save_picture(&path, &name)?;
+                crate::system::android::save_picture(&path, &name)?;
                 Ok("Saved to your pictures.".into())
             }
             #[cfg(not(target_os = "android"))]

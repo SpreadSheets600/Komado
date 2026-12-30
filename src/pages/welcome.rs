@@ -1,15 +1,15 @@
 use crate::app::{Route, Tab, go};
-use crate::art::{ArtKey, Fit};
 use crate::core::Core;
-use crate::mascot::{Pose, cat};
+use crate::input::steer::{self, Area};
+use crate::look::art::{ArtKey, Fit};
+use crate::look::mascot::{Pose, cat};
+use crate::look::theme::{DISPLAY, palette};
+use crate::look::ui::*;
 use crate::pages::{
     home::Home,
     keeping::bring_in,
     settings::{language, listed, look},
 };
-use crate::steer::{self, Area};
-use crate::theme::{DISPLAY, palette};
-use crate::ui::*;
 use gpui::{prelude::*, *};
 
 pub fn is_new(core: &Core) -> bool {

@@ -1,13 +1,13 @@
 use crate::app::{Route, go, refresh};
-use crate::art::{ArtKey, Fit};
 use crate::core::Core;
-use crate::downloads::{self, Download, State, size};
-use crate::mascot::Pose;
-use crate::model::Work;
-use crate::overlay::say;
-use crate::theme::palette;
-use crate::ui::*;
-use crate::undo;
+use crate::library::downloads::{self, Download, State, size};
+use crate::library::model::Work;
+use crate::library::undo;
+use crate::look::art::{ArtKey, Fit};
+use crate::look::mascot::Pose;
+use crate::look::overlay::say;
+use crate::look::theme::palette;
+use crate::look::ui::*;
 use anyhow::Result;
 use gpui::{prelude::*, *};
 

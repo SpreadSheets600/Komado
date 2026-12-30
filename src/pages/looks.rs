@@ -1,15 +1,15 @@
-use crate::anilist::{self, Details};
-use crate::art::{self, ArtKey, Fit};
 use crate::core::Core;
-use crate::extensions::{About, about};
-use crate::input::{FieldEvent, TextField};
-use crate::local;
-use crate::model::Work;
-use crate::overlay::say;
+use crate::input::field::{FieldEvent, TextField};
+use crate::library::local;
+use crate::library::model::Work;
+use crate::library::store::Own;
+use crate::lists::anilist::{self, Details};
+use crate::look::art::{self, ArtKey, Fit};
+use crate::look::overlay::say;
+use crate::look::theme::{ACCENTS, palette, to_hex};
+use crate::look::ui::*;
 use crate::pages::{browse::field, entry::part, subtitles::swatch};
-use crate::store::Own;
-use crate::theme::{ACCENTS, palette, to_hex};
-use crate::ui::*;
+use crate::sources::extensions::{About, about};
 use anyhow::{Result, ensure};
 use gpui::{prelude::*, *};
 

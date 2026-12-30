@@ -1,6 +1,6 @@
 use super::{Act, Down, HOST, Party, State, Up, share::Place};
-use crate::art::{ArtKey, Fit, Origin};
-use crate::model::{Block, BlockKind, Kind};
+use crate::library::model::{Block, BlockKind, Kind};
+use crate::look::art::{ArtKey, Fit, Origin};
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;

@@ -1,12 +1,12 @@
 use crate::app::refresh;
 use crate::core::Core;
-use crate::input::TextField;
-use crate::overlay::{self, dialog, say};
+use crate::input::field::TextField;
+use crate::lists::trackers::{self, Account, Service, Way};
+use crate::look::overlay::{self, dialog, say};
+use crate::look::pixel::{STEP, block, framed};
+use crate::look::theme::{DISPLAY, palette};
+use crate::look::ui::*;
 use crate::pages::{browse::field, tracking::welcome};
-use crate::pixel::{STEP, block, framed};
-use crate::theme::{DISPLAY, palette};
-use crate::trackers::{self, Account, Service, Way};
-use crate::ui::*;
 use anyhow::Result;
 use gpui::{prelude::*, *};
 
@@ -40,7 +40,7 @@ pub fn visit(service: Service, client: String, secret: String, cx: &App) -> Task
     cx.spawn(async move |cx| {
         let visit = blocking::unblock(move || trackers::visit(service, &client, &secret)).await?;
         #[cfg(target_os = "android")]
-        crate::android::sign_in(&visit.url)?;
+        crate::system::android::sign_in(&visit.url)?;
         #[cfg(not(target_os = "android"))]
         cx.update(|cx| cx.open_url(&visit.url));
         blocking::unblock(move || trackers::finish(&core, visit)).await

@@ -9,7 +9,7 @@ pub use book::{Book, Contents, Turn, read_text};
 pub use pace::{Act, Follower, Order, Scene, Shown};
 
 use crate::core::Core;
-use crate::video::{Chapter, Video};
+use crate::watch::video::{Chapter, Video};
 use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use argon2::{Algorithm, Argon2, Params, Version};
 use bytes::Bytes;
@@ -333,7 +333,7 @@ pub fn join(core: &Core, code: &str) -> Result<()> {
 }
 
 fn begin(party: &Arc<Party>) {
-    crate::aloud::pause(true);
+    crate::read::aloud::pause(true);
     let before = PARTY.lock().unwrap().replace(party.clone());
     if let Some(before) = before {
         before.close();
