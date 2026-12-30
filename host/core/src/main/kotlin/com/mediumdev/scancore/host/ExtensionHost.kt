@@ -210,6 +210,8 @@ class ExtensionHost(
         }
     }
 
+    private val asksForReader = listOf("in WebView", "Captcha needs interaction")
+
     private suspend fun <T> checkInWebView(
         source: Source,
         page: (Source) -> String,
@@ -221,7 +223,7 @@ class ExtensionHost(
             val asks =
                 generateSequence<Throwable>(e) { it.cause }.any { cause ->
                     cause !is eu.kanade.tachiyomi.network.BrowserCheckException &&
-                        cause.message?.contains("in WebView", ignoreCase = true) == true
+                        asksForReader.any { cause.message?.contains(it, ignoreCase = true) == true }
                 }
             val http = source as? HttpSource
             val url = if (asks && http != null) runCatching { page(source) }.getOrNull() else null
