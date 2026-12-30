@@ -1,16 +1,12 @@
+mod book;
 mod chat;
 mod code;
 mod guest;
 mod host;
-mod show;
-
-pub use code::{invitation, read_code};
-use code::{keys, new_code};
-
-mod book;
 mod pace;
 mod pieces;
 mod share;
+mod show;
 mod talk;
 mod wire;
 
@@ -20,6 +16,8 @@ use anyhow::{Context as _, Result, anyhow, bail, ensure};
 use argon2::{Algorithm, Argon2, Params, Version};
 pub use book::{Book, Contents, Turn, read_text};
 use bytes::Bytes;
+pub use code::{invitation, read_code};
+use code::{keys, new_code};
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey,
     endpoint::{
