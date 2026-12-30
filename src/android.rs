@@ -56,7 +56,7 @@ unsafe extern "C" {
 }
 
 enum Event {
-    At { position: f64, duration: f64 },
+    At { entry: String, position: f64, duration: f64 },
     Failed(String),
     Stuck,
     Next,
@@ -366,6 +366,7 @@ async fn follow(
         let progress = core.store.progress(&work.key).unwrap_or_default();
         let start = progress.get(&entry.key()).filter(|p| !p.done).map_or(0., |p| p.position);
         let about = json!({
+            "entry": entry.key(),
             "label": entry.label(work.kind),
             "start": start,
             "previous": video::beside(&core, &entries, ix, false).is_some(),
@@ -411,16 +412,21 @@ async fn follow(
                 None => events.next().await,
             };
             match event {
-                Some(Event::At { position, duration }) if duration > 0. && position >= 1. => {
+                Some(Event::At { entry: of, position, duration }) if duration > 0. && position >= 1. => {
+                    let Some(seen) = entries.iter().find(|entry| entry.key() == of) else { continue };
                     let progress = Progress {
-                        entry: entry.key(),
-                        label: entry.label(work.kind),
+                        entry: of,
+                        label: seen.label(work.kind),
                         position,
                         total: duration,
                         done: is_finished(&core, position, duration),
                     };
-                    done = progress.done;
-                    if !prepared
+                    let is_now = progress.entry == entry.key();
+                    if is_now {
+                        done = progress.done;
+                    }
+                    if is_now
+                        && !prepared
                         && near_end(position, duration)
                         && let Some(next) = video::beside(&core, &entries, ix, true)
                     {
@@ -762,7 +768,7 @@ pub extern "system" fn Java_io_github_spreadsheets600_komado_PlayerActivity_even
             }
             return;
         }
-        "at" => Event::At { position, duration },
+        "at" => Event::At { entry: text.to_string(), position, duration },
         "failed" => Event::Failed(text.to_string()),
         "stuck" => Event::Stuck,
         "server" => Event::Server(position as usize),

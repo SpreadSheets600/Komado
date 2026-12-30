@@ -111,6 +111,7 @@ class PlayerActivity : Activity() {
     private var guest = false
     private var goes = true
     private var held = false
+    private var entry = ""
     private var label = ""
     private var together = ""
 
@@ -395,6 +396,7 @@ class PlayerActivity : Activity() {
                 report("at")
                 player.stop()
                 player.clearMediaItems()
+                entry = about.optString("entry")
                 label = about.getString("label")
                 episode.text = label + together
                 start = (about.getDouble("start") * 1000).toLong()
@@ -1032,7 +1034,7 @@ class PlayerActivity : Activity() {
 
     private fun report(name: String) {
         if (player.duration == C.TIME_UNSET) return
-        event(name, "", player.currentPosition / 1000.0, player.duration / 1000.0)
+        event(name, entry, player.currentPosition / 1000.0, player.duration / 1000.0)
     }
 
     private fun JSONArray.strings() = List(length(), ::getString)

@@ -197,7 +197,8 @@ fn nobody_waits_long_for_who_is_not_there() {
     let mut state = host.state.lock().unwrap();
     for (id, watching) in [(1, true), (2, false)] {
         state.members.push(Member { id, muted: false, watching, far: false, late: false });
-        let guest = Guest { down: down.clone(), heard: 0, ready: (0, false), since: 0., counts: true };
+        let who = SecretKey::generate().public();
+        let guest = Guest { who, down: down.clone(), heard: 0, ready: (0, false), since: 0., counts: true };
         state.guests.insert(id, guest);
     }
     let video = video(String::new());
@@ -241,6 +242,34 @@ fn nobody_waits_long_for_who_is_not_there() {
     host.settle(&mut state, 22. + WAITS + 1.);
     assert!(!state.scene.held, "not even for the host");
     drop(state);
+    std::fs::remove_dir_all(folder).ok();
+}
+
+#[test]
+fn who_comes_back_on_another_line_is_still_the_same() {
+    let (folder, core) = core("again");
+    let host = Party::new(&core, "7KQ2-M9X0".into(), true);
+    let table = Table::new(&core, &host);
+    let (first, second, _lines) = RUNTIME.block_on(async {
+        let endpoint = endpoint(SecretKey::generate(), true).await.unwrap();
+        let mut ids = Vec::new();
+        let mut lines = Vec::new();
+        for _ in 0..2 {
+            let line = endpoint.connect(table.place.clone(), ALPN).await.unwrap();
+            let (mut send, mut recv) = line.open_bi().await.unwrap();
+            wire::write(&mut send, &Up::Hello { token: table.token, was: None }).await.unwrap();
+            let Down::Welcome(id) = wire::read(&mut recv).await.unwrap() else { panic!("no welcome") };
+            ids.push(id);
+            lines.push((line, send, recv));
+        }
+        lines[0].0.closed().await;
+        (ids[0], ids[1], (endpoint, lines))
+    });
+    assert_eq!(first, second);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!((host.members().len(), host.lines.read().unwrap().len()), (2, 1));
+    assert!(!host.news(&mut 0).contains(&format!("{} left", name(first))));
+    host.close();
     std::fs::remove_dir_all(folder).ok();
 }
 
@@ -304,8 +333,13 @@ fn a_party_sees_the_same_picture() {
     play(&mut seats, 7., |at, apart| furthest = if at > 5. { furthest.max(apart) } else { 0. });
     assert!(furthest < 0.08 && !seats[1].screen.paused, "{furthest} seconds apart after waiting");
 
+    let was = fox.me();
+    let lost = fox.lines.read().unwrap()[0].1.clone();
+    *fox.up.lock().unwrap() = None;
     fox.act(Act::Next);
-    wait_for("the wish", || host.wishes() == [Act::Next]);
+    lost.close(VarInt::from_u32(0), b"lost");
+    wait_for("the wish from before the line was lost", || host.wishes() == [Act::Next]);
+    assert_eq!((fox.me(), host.members().len()), (was, 3));
     owl.close();
     RUNTIME.block_on(owl_visit).unwrap().unwrap();
     wait_for("the goodbye", || host.members().len() == 2);

@@ -1,4 +1,4 @@
-use super::wire;
+use super::{pieces::Pieces, wire};
 use crate::art::{self, ArtKey};
 use crate::core::Core;
 use crate::downloads::{Web, attribute, extension};
@@ -24,10 +24,13 @@ use tokio::{
 use url::Url;
 
 const PLAYLIST: &[u8] = b"#EXTM3U";
+const LIST: &str = "application/vnd.apple.mpegurl";
 const LONGEST_LIST: u64 = 16 << 20;
 const LONGEST_HEAD: usize = 16 << 10;
 const PIECE: usize = 64 << 10;
 const PATIENCE: Duration = Duration::from_secs(10);
+
+pub type Body = Box<dyn Read + Send>;
 
 #[derive(Clone)]
 pub enum Place {
@@ -87,6 +90,7 @@ struct Shelf {
 pub struct Library {
     core: Core,
     shelf: Mutex<Shelf>,
+    pieces: Pieces,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -95,12 +99,18 @@ pub struct Ask {
     range: Option<String>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct Reply {
-    status: u16,
-    length: Option<u64>,
-    range: Option<String>,
-    kind: Option<String>,
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Reply {
+    pub status: u16,
+    pub length: Option<u64>,
+    pub range: Option<String>,
+    pub kind: Option<String>,
+}
+
+impl Reply {
+    pub fn is_list(&self) -> bool {
+        self.kind.as_deref() == Some(LIST)
+    }
 }
 
 fn is_plain(text: &str) -> bool {
@@ -115,13 +125,14 @@ fn asked(range: &str) -> Option<(u64, Option<u64>)> {
 
 impl Library {
     pub fn new(core: Core) -> Self {
-        Self { core, shelf: Mutex::default() }
+        Self { core, shelf: Mutex::default(), pieces: Pieces::default() }
     }
 
     pub fn clear(&self) {
         let mut shelf = self.shelf.lock().unwrap();
         shelf.items.clear();
         shelf.names.clear();
+        self.pieces.clear();
     }
 
     pub fn lend(&self, video: &Video) -> Result<Video> {
@@ -180,7 +191,7 @@ impl Library {
         lines.flat_map(|line| [line, "\n".into()]).collect()
     }
 
-    fn open(&self, item: &Item, range: Option<String>) -> Result<(Reply, Box<dyn Read>)> {
+    fn open(&self, item: &Item, range: Option<String>) -> Result<(Reply, Body)> {
         match &item.place {
             Place::Web(url) => {
                 let web = Web { core: &self.core, headers: &item.headers };
@@ -223,13 +234,21 @@ impl Library {
         }
     }
 
-    fn answer(&self, ask: Ask) -> Result<(Reply, Box<dyn Read>)> {
+    fn answer(&self, ask: Ask) -> Result<(Reply, Body)> {
         let item = self.shelf.lock().unwrap().items.get(&ask.name).cloned();
         let Some(item) = item else {
             return Ok((Reply { status: 404, length: Some(0), ..Reply::default() }, Box::new(std::io::empty())));
         };
-        let from_start = ask.range.as_deref().is_none_or(|range| range.starts_with("bytes=0-"));
-        let (reply, mut body) = self.open(&item, ask.range)?;
+        if !matches!(item.place, Place::Web(_)) {
+            return self.read(&item, ask.range);
+        }
+        let key = format!("{} {}", ask.name, ask.range.as_deref().unwrap_or_default());
+        self.pieces.get(&key, || self.read(&item, ask.range))
+    }
+
+    fn read(&self, item: &Item, range: Option<String>) -> Result<(Reply, Body)> {
+        let from_start = range.as_deref().is_none_or(|range| range.starts_with("bytes=0-"));
+        let (reply, mut body) = self.open(item, range)?;
         if !from_start || reply.status >= 300 {
             return Ok((reply, body));
         }
@@ -241,11 +260,11 @@ impl Library {
         let mut list = start;
         if reply.status == 206 {
             list.clear();
-            body = self.open(&item, None)?.1;
+            body = self.open(item, None)?.1;
         }
         body.take(LONGEST_LIST).read_to_end(&mut list)?;
-        let list = self.rewrite(&String::from_utf8_lossy(&list), &item).into_bytes();
-        let kind = Some("application/vnd.apple.mpegurl".into());
+        let list = self.rewrite(&String::from_utf8_lossy(&list), item).into_bytes();
+        let kind = Some(LIST.into());
         let reply = Reply { status: 200, length: Some(list.len() as u64), range: None, kind };
         Ok((reply, Box::new(std::io::Cursor::new(list))))
     }
