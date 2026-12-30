@@ -27,7 +27,7 @@ pub fn read_code(text: &str) -> Option<String> {
     (letters.len() == LENGTH).then(|| spaced(letters.into_iter()))
 }
 
-pub fn link(code: &str) -> String {
+fn link(code: &str) -> String {
     format!("{LINK}{code}")
 }
 

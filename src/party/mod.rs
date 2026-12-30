@@ -4,7 +4,7 @@ mod guest;
 mod host;
 mod show;
 
-pub use code::{invitation, link, read_code};
+pub use code::{invitation, read_code};
 use code::{keys, new_code};
 
 mod book;

@@ -29,7 +29,7 @@ impl Row {
         Self { below: Some(what.into_any_element()), ..self }
     }
 
-    fn says(&self, wanted: &str) -> bool {
+    pub(super) fn says(&self, wanted: &str) -> bool {
         let text = format!("{} {}", self.title, self.text).to_lowercase();
         !self.title.is_empty() && wanted.split_whitespace().all(|word| text.contains(word))
     }
@@ -88,7 +88,7 @@ impl Group {
         Self { about: Some(text), ..self }
     }
 
-    fn draw(self, narrow: bool, cx: &App) -> Div {
+    pub(super) fn draw(self, narrow: bool, cx: &App) -> Div {
         let about = self
             .about
             .map(|text| div().text_size(px(14.)).line_height(px(21.)).text_color(palette(cx).muted).child(text));
