@@ -278,6 +278,7 @@ impl Render for Calendar {
         if rows != self.list.item_count() {
             self.list.splice(0..self.list.item_count(), rows);
         }
-        list(self.list.clone(), cx.processor(Self::row)).size_full()
+        let rows = list(self.list.clone(), cx.processor(Self::row));
+        tall(&self.list, rows, None, window, cx)
     }
 }

@@ -678,7 +678,8 @@ fn resume_card(
 }
 
 impl Render for Home {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        list(self.list.clone(), cx.processor(Self::section)).size_full()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = list(self.list.clone(), cx.processor(Self::section));
+        tall(&self.list, rows, None, window, cx)
     }
 }

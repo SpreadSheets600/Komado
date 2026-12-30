@@ -240,10 +240,11 @@ fn on_device(ix: usize, kept: Kept, window: &mut Window, cx: &mut App) -> Div {
 }
 
 impl Render for Downloads {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.rows.is_empty() {
             self.refresh(cx);
         }
-        list(self.list.clone(), cx.processor(Self::row)).size_full()
+        let rows = list(self.list.clone(), cx.processor(Self::row));
+        tall(&self.list, rows, None, window, cx)
     }
 }

@@ -707,6 +707,7 @@ impl Render for Browse {
             let end = self.list.item_count() - 1;
             self.list.splice(end..end + 1, rows - end);
         }
-        list(self.list.clone(), cx.processor(Self::row)).size_full()
+        let rows = list(self.list.clone(), cx.processor(Self::row));
+        tall(&self.list, rows, None, window, cx)
     }
 }

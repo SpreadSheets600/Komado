@@ -431,6 +431,37 @@ pub fn choosing_bar(text: String, acts: Div, window: &Window, cx: &App) -> Div {
     div().absolute().left_0().right_0().bottom(bottom).flex().justify_center().px(px(12.)).child(bar)
 }
 
+pub fn tall(state: &ListState, rows: List, over: Option<Div>, window: &Window, cx: &App) -> Div {
+    let (under, below) = if compact(window) { (6., 46.) } else { (32., 20.) };
+    let passed = -state.scroll_px_offset_for_scrollbar().y;
+    let far = state.logical_scroll_top().item_ix >= 10 || passed > state.viewport_bounds().size.height;
+    let raised = if over.is_some() { px(66.) } else { px(0.) };
+    let bottom = safe_bottom(window) - px(under) + raised;
+    div()
+        .relative()
+        .size_full()
+        .child(rows.size_full().pb(px(below)))
+        .when(far, |el| el.child(to_top(state.clone(), bottom, window, cx)))
+        .children(over)
+}
+
+fn to_top(state: ListState, bottom: Pixels, window: &Window, cx: &App) -> Div {
+    let colors = palette(cx);
+    let press = icon_button("to-top", "arrow-up", "Go to the top", cx).on_click(move |_, window, _| {
+        state.scroll_to(ListOffset::default());
+        window.refresh();
+    });
+    div()
+        .absolute()
+        .right(px(16.) + window.insets().safe_area.right)
+        .bottom(bottom)
+        .occlude()
+        .shadow(vec![lift(&colors)])
+        .child(steer::area(Area::Fixed))
+        .child(framed(colors.surface, colors.line, STEP))
+        .child(press)
+}
+
 pub fn tint(work: &Work) -> Option<Hsla> {
     work.color.as_deref().and_then(parse_hex)
 }

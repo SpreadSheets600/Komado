@@ -938,7 +938,8 @@ async fn pick(core: Core, kind: Kind) -> anyhow::Result<Work> {
 }
 
 impl Render for Extensions {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        list(self.list.clone(), cx.processor(Self::row)).size_full()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = list(self.list.clone(), cx.processor(Self::row));
+        tall(&self.list, rows, None, window, cx)
     }
 }
