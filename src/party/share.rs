@@ -103,8 +103,8 @@ pub struct Ask {
 pub struct Reply {
     pub status: u16,
     pub length: Option<u64>,
-    range: Option<String>,
-    kind: Option<String>,
+    pub range: Option<String>,
+    pub kind: Option<String>,
 }
 
 impl Reply {
