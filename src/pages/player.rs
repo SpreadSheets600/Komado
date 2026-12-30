@@ -40,6 +40,7 @@ const UNDO: Duration = Duration::from_secs(8);
 const STEER: Duration = Duration::from_millis(15);
 const STUCK: u8 = 20;
 const MOVES: u8 = 2;
+const SEEK: Duration = Duration::from_millis(1500);
 
 fn playlist(video: &Video, title: &str) -> String {
     let line = |text: &str| text.replace(['\r', '\n'], " ");
@@ -112,6 +113,8 @@ pub struct Player {
     follower: Follower,
     bar: Rc<Cell<Bounds<Pixels>>>,
     peek: Option<f32>,
+    sought: Option<(f64, Instant)>,
+    dragged: Option<f64>,
     glimpse: Option<Entity<Glimpse>>,
     chat: Entity<Chat>,
     chatting: bool,
@@ -252,6 +255,8 @@ impl Player {
             follower: Follower::default(),
             bar: Rc::default(),
             peek: None,
+            sought: None,
+            dragged: None,
             glimpse: None,
             chat: cx.new(|cx| Chat::new(window, cx)),
             chatting: false,
@@ -345,7 +350,7 @@ impl Player {
             position: self.state.place(self.follower.speed()),
             duration,
             paused,
-            busy: self.opening || waiting || seeking,
+            busy: self.opening || waiting || seeking || self.error.is_some(),
         };
         for order in party.steer(&mut self.follower, &shown) {
             match order {
@@ -412,8 +417,8 @@ impl Player {
     }
 
     fn keep_place(&mut self) {
-        if !self.opening {
-            self.start = self.state.position;
+        if !self.opening && self.error.is_none() {
+            self.start = self.place();
         }
     }
 
@@ -450,7 +455,7 @@ impl Player {
             Press::Pause(on) if on != self.is_paused() => self.toggle_pause(cx),
             Press::Stop if !self.is_paused() => self.toggle_pause(cx),
             Press::Beside(forward) => self.open_beside(forward, cx),
-            Press::By(seconds) => self.seek(self.state.position + seconds, cx),
+            Press::By(seconds) => self.seek(self.place() + seconds, cx),
             Press::To(place) => self.seek(place, cx),
             Press::Pause(_) | Press::Stop => {}
         }
@@ -464,7 +469,12 @@ impl Player {
         if self.guest { self.beside[forward as usize] } else { self.beside(forward, cx).is_some() }
     }
 
+    fn place(&self) -> f64 {
+        self.sought.map_or(self.state.position, |(to, _)| to)
+    }
+
     fn forget(&mut self) {
+        self.sought = None;
         if let Some(mpv) = &self.mpv {
             mpv.command(&["stop"]);
             mpv.forget();
@@ -547,6 +557,7 @@ impl Player {
     fn fail(&mut self, error: String, cx: &mut Context<Self>) {
         self.opening = false;
         self.error = Some(error);
+        self.forget();
         cx.notify();
     }
 
@@ -604,6 +615,7 @@ impl Player {
         mpv.set("pause", if party.is_some() { "yes" } else { "no" });
         mpv.open(&video.url);
         self.settle();
+        (self.sought, self.dragged) = (None, None);
         self.picked = [false; 2];
         self.looked = 0;
     }
@@ -658,6 +670,11 @@ impl Player {
         let before = std::mem::replace(&mut self.state, mpv.state());
         if drawn || !self.state.looks_like(&before) {
             cx.notify();
+        }
+        if let Some((to, since)) = self.sought
+            && ((self.state.position - to).abs() < 1.5 || (since.elapsed() > SEEK && !self.state.seeking))
+        {
+            self.sought = None;
         }
         if self.state.loaded > self.prepared {
             self.prepared = self.state.loaded;
@@ -747,7 +764,7 @@ impl Player {
             return;
         }
         self.saved = Instant::now();
-        let (position, total) = (self.state.position, self.state.duration);
+        let (position, total) = (self.place(), self.state.duration);
         if self.opening || total <= 0. || position < 1. {
             return;
         }
@@ -786,6 +803,7 @@ impl Player {
         self.skipped.clear();
         self.undo = None;
         self.next = None;
+        self.counting = Task::ready(());
         self.ahead = None;
         self.forget();
         if let (Some(number), Some(party)) = (self.shared.take(), party::get()) {
@@ -813,8 +831,11 @@ impl Player {
     }
 
     fn seek(&mut self, to: f64, cx: &mut Context<Self>) {
-        let to = to.clamp(0., self.state.duration.max(0.));
-        self.state.position = to;
+        if self.state.duration <= 0. {
+            return;
+        }
+        let to = to.clamp(0., self.state.duration);
+        self.sought = Some((to, Instant::now()));
         self.stay(cx);
         if let Some(party) = self.party() {
             party.act(Act::Seek(to));
@@ -822,6 +843,12 @@ impl Player {
             mpv.command(&["seek", &format!("{to:.2}"), "absolute"]);
         }
         self.show_controls(cx);
+    }
+
+    fn drop_at(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(to) = self.dragged.take() {
+            self.seek(to, cx);
+        }
     }
 
     fn peek(&mut self, x: Pixels, cx: &mut Context<Self>) {
@@ -953,12 +980,16 @@ impl Player {
         let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
         match pictures() {
             Ok(folder) => {
-                mpv.command(&[
-                    "screenshot-to-file",
-                    &folder.join(format!("{name}.png")).to_string_lossy(),
-                    "subtitles",
-                ]);
-                say(format!("Saved to {}.", folder.display()), cx);
+                let saved = mpv.save_picture(&folder.join(format!("{name}.png")).to_string_lossy());
+                cx.spawn(async move |_, cx| {
+                    let told = match saved.await {
+                        Ok(Ok(())) => format!("Saved to {}.", folder.display()),
+                        Ok(Err(error)) => format!("The picture was not saved. {error}"),
+                        Err(_) => return,
+                    };
+                    cx.update(|cx| say(told, cx));
+                })
+                .detach();
             }
             Err(error) => say(format!("The picture was not saved. {error}"), cx),
         }
@@ -986,7 +1017,8 @@ impl Player {
             loop {
                 cx.background_executor().timer(Duration::from_millis(2800)).await;
                 let stay = this.update(cx, |player, cx| {
-                    player.controls = player.is_paused() || player.panel || player.frame.is_none();
+                    player.controls =
+                        player.is_paused() || player.panel || player.frame.is_none() || player.dragged.is_some();
                     if !player.controls {
                         player.peek = None;
                         player.lift(cx);
@@ -1006,7 +1038,7 @@ impl Player {
             return;
         }
         self.alone = 0;
-        let at = self.state.position;
+        let at = self.place();
         match event.keystroke.key.as_str() {
             "space" | "k" | "enter" => self.toggle_pause(cx),
             "left" => self.seek(at - step(&Core::get(cx)), cx),
@@ -1077,6 +1109,20 @@ impl Player {
         })
     }
 
+    fn once(
+        cx: &Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |player, event: &ClickEvent, window, cx| {
+            if event.click_count() < 2 {
+                on_click(player, cx);
+            }
+            if !event.is_keyboard() {
+                window.focus(&player.focus, cx);
+            }
+        })
+    }
+
     fn top(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
         div()
@@ -1131,12 +1177,21 @@ impl Player {
     fn bottom(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
         let narrow = compact(window);
-        let (at, total) = (self.state.position, self.state.duration);
+        let (at, total) = (self.dragged.unwrap_or(self.place()), self.state.duration);
         let player = cx.weak_entity();
         let fraction = if total > 0. { (at / total) as f32 } else { 0. };
         let beat = (10. / self.state.duration.max(100.)) as f32;
         let track = slider_from("seek", "Position", fraction, beat, false, cx, move |to, _, cx| {
-            player.update(cx, |player, cx| player.seek(to as f64 * player.state.duration, cx)).ok();
+            player
+                .update(cx, |player, cx| {
+                    let to = to as f64 * player.state.duration;
+                    if player.dragged.is_none() {
+                        return player.seek(to, cx);
+                    }
+                    player.dragged = Some(to);
+                    player.show_controls(cx);
+                })
+                .ok();
         });
         let bar = self.bar.clone();
         let track = div()
@@ -1146,6 +1201,13 @@ impl Player {
             .child(canvas(move |bounds, _, _| bar.set(bounds), |_, _, _, _| {}).absolute().size_full())
             .child(track)
             .children(self.peeked(cx))
+            .capture_any_mouse_down(cx.listener(|player, event: &MouseDownEvent, _, _| {
+                if event.button == MouseButton::Left {
+                    player.dragged = Some(player.place());
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::drop_at))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::drop_at))
             .on_mouse_move(cx.listener(|player, event: &MouseMoveEvent, _, cx| player.peek(event.position.x, cx)))
             .on_hover(cx.listener(|player, over, _, cx| {
                 if !over {
@@ -1226,11 +1288,11 @@ impl Player {
                             .gap(px(if narrow { 0. } else { 12. }))
                             .when(!narrow, |el| el.child(or_gap(beside[0], previous)))
                             .child(self.control("sooner", "rewind", "Back 10 seconds", cx, |player, _, cx| {
-                                player.seek(player.state.position - 10., cx)
+                                player.seek(player.place() - 10., cx)
                             }))
                             .child(play)
                             .child(self.control("later", "fast-forward", "Forward 10 seconds", cx, |player, _, cx| {
-                                player.seek(player.state.position + 10., cx)
+                                player.seek(player.place() + 10., cx)
                             }))
                             .when(!narrow, |el| el.child(or_gap(beside[1], next))),
                     )
@@ -1287,11 +1349,12 @@ impl Player {
         let hosters = self.stream.iter().flat_map(|stream| &stream.hosters).enumerate();
         let hosters = hosters.map(|(ix, hoster)| {
             chip(("hoster", ix), named(&hoster.name, ix), ix == self.hoster, cx)
-                .on_click(cx.listener(move |player, _, _, cx| player.change_hoster(ix, cx)))
+                .on_click(Self::then_keys(cx, move |player, _, cx| player.change_hoster(ix, cx)))
         });
         let videos = self.videos.iter().enumerate().map(|(ix, video)| {
-            chip(("video", ix), named(&video.title, ix), ix == self.video, cx).on_click(cx.listener(
-                move |player, _, _, cx| {
+            chip(("video", ix), named(&video.title, ix), ix == self.video, cx).on_click(Self::then_keys(
+                cx,
+                move |player, _, cx| {
                     player.keep_place();
                     player.moves = 0;
                     player.play(ix, cx);
@@ -1300,7 +1363,7 @@ impl Player {
         });
         let speeds = SPEEDS.iter().enumerate().map(|(ix, speed)| {
             chip(("speed", ix), format!("{speed}×"), *speed == self.speed_now(), cx)
-                .on_click(cx.listener(move |player, _, _, cx| player.set_speed(*speed, cx)))
+                .on_click(Self::then_keys(cx, move |player, _, cx| player.set_speed(*speed, cx)))
         });
         let subtitles = self.tracks("sub", "sid", true, cx);
         let written = !subtitles.is_empty();
@@ -1311,12 +1374,12 @@ impl Player {
         let delays = delays.filter(|_| written).map(|(ix, (label, by))| {
             let label = if ix == 1 && delay != 0. { format!("{delay:+} s") } else { label.to_owned() };
             chip(("subtitle-delay", ix), label, ix == 1, cx)
-                .on_click(cx.listener(move |player, _, _, cx| player.set_delay(player.subtitle_delay + by, cx)))
+                .on_click(Self::then_keys(cx, move |player, _, cx| player.set_delay(player.subtitle_delay + by, cx)))
         });
         let shapes = [(Shape::Whole, "Whole"), (Shape::Filled, "Fill"), (Shape::Stretched, "Stretch")];
         let shapes = shapes.into_iter().enumerate().map(|(ix, (shape, label))| {
             chip(("shape", ix), label, shape == self.shape, cx)
-                .on_click(cx.listener(move |player, _, _, cx| player.set_shape(shape, cx)))
+                .on_click(Self::then_keys(cx, move |player, _, cx| player.set_shape(shape, cx)))
         });
         let audio = self.tracks("audio", "aid", false, cx);
         div()
@@ -1350,7 +1413,7 @@ impl Player {
             .when(self.playing.is_some() && !self.guest, |el| {
                 el.child(
                     button("elsewhere", "Open in another player", Some("external-link"), Tone::Quiet, cx)
-                        .on_click(cx.listener(|player, _, _, cx| player.open_elsewhere(cx))),
+                        .on_click(Self::then_keys(cx, |player, _, cx| player.open_elsewhere(cx))),
                 )
             })
     }
@@ -1376,12 +1439,14 @@ impl Player {
         let tracks: Vec<&Track> = self.state.tracks.iter().filter(|track| track.kind == kind).collect();
         let none = (off && !tracks.is_empty()).then(|| {
             chip((kind, 0usize), "Off", tracks.iter().all(|track| !track.selected), cx)
-                .on_click(cx.listener(move |player, _, _, cx| player.pick(kind, property, "no", "off", cx)))
+                .on_click(Self::then_keys(cx, move |player, _, cx| player.pick(kind, property, "no", "off", cx)))
         });
         let choices = tracks.iter().map(|track| {
             let (id, name) = (track.id, track.name());
             chip((kind, id as usize), name.clone(), track.selected, cx)
-                .on_click(cx.listener(move |player, _, _, cx| player.pick(kind, property, &id.to_string(), &name, cx)))
+                .on_click(Self::then_keys(cx, move |player, _, cx| {
+                    player.pick(kind, property, &id.to_string(), &name, cx)
+                }))
         });
         none.into_iter().chain(choices).collect()
     }
@@ -1394,10 +1459,10 @@ impl Player {
     }
 
     fn part(&self) -> Option<&Chapter> {
-        let at = self.state.position;
+        let (at, duration) = (self.place(), self.state.duration);
         let own = &self.playing.as_ref()?.timestamps;
         let parts = if own.is_empty() { &self.parts } else { own };
-        parts.iter().find(|part| part.start <= at && at < part.end - 1. && part.skip_label().is_some())
+        parts.iter().find(|part| part.is_at(at, duration))
     }
 
     fn offer(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -1406,7 +1471,7 @@ impl Player {
         }
         if let Some((from, _)) = self.undo.filter(|(_, at)| at.elapsed() < UNDO) {
             let undo = button("undo", "Undo the skip", Some("rotate-ccw"), Tone::Quiet, cx);
-            return Some(undo.on_click(cx.listener(move |player, _, _, cx| {
+            return Some(undo.on_click(Self::once(cx, move |player, cx| {
                 player.undo = None;
                 player.seek(from, cx);
             })));
@@ -1414,13 +1479,13 @@ impl Player {
         let part = self.part().filter(|_| Core::get(cx).store.setting("player.skip").as_deref() != Some("off"));
         if let Some((label, end)) = part.and_then(|part| Some((part.skip_label()?, part.end))) {
             let skip = button("skip", label, Some("skip-forward"), Tone::Primary, cx);
-            return Some(skip.on_click(cx.listener(move |player, _, _, cx| player.seek(end, cx))));
+            return Some(skip.on_click(Self::once(cx, move |player, cx| player.seek(end, cx))));
         }
-        let State { position, duration, .. } = self.state;
-        let near = duration > 300. && duration - position < CREDITS;
+        let duration = self.state.duration;
+        let near = duration > 300. && duration - self.place() < CREDITS;
         (near && !self.opening && self.has_beside(true, cx)).then(|| {
-            button("skip", "Next episode", Some("skip-forward"), Tone::Primary, cx)
-                .on_click(cx.listener(|player, _, _, cx| player.open_beside(true, cx)))
+            button("skip-on", "Next episode", Some("skip-forward"), Tone::Primary, cx)
+                .on_click(Self::once(cx, |player, cx| player.open_beside(true, cx)))
         })
     }
 
@@ -1467,7 +1532,7 @@ impl Player {
     fn small_controls(&self, cx: &mut Context<Self>) -> Div {
         let colors = palette(cx);
         let (pause, label) = if self.is_paused() { ("play", "Play") } else { ("pause", "Pause") };
-        let fraction = if self.state.duration > 0. { self.state.position / self.state.duration } else { 0. };
+        let fraction = if self.state.duration > 0. { self.place() / self.state.duration } else { 0. };
         div()
             .absolute()
             .inset_0()
@@ -1499,11 +1564,11 @@ impl Player {
                     .justify_center()
                     .gap(px(8.))
                     .child(self.control("sooner", "rewind", "Back 10 seconds", cx, |player, _, cx| {
-                        player.seek(player.state.position - 10., cx)
+                        player.seek(player.place() - 10., cx)
                     }))
                     .child(self.control("pause", pause, label, cx, |player, _, cx| player.toggle_pause(cx)))
                     .child(self.control("later", "fast-forward", "Forward 10 seconds", cx, |player, _, cx| {
-                        player.seek(player.state.position + 10., cx)
+                        player.seek(player.place() + 10., cx)
                     })),
             )
             .child(div().absolute().left_0().bottom_0().h(px(4.)).w(relative(fraction as f32)).bg(colors.accent))
@@ -1600,60 +1665,60 @@ impl Render for Player {
                 )
                 .child(div().flex_1().min_h_0().child(self.chat.clone()))
         });
-        let stage =
-            div()
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .min_h_0()
-                .child(
-                    div()
-                        .id("picture")
-                        .size_full()
-                        .children(self.frame.clone().map(|frame| img(frame).size_full().object_fit(ObjectFit::Contain)))
-                        .on_mouse_down(MouseButton::Left, cx.listener(|player, _, _, cx| player.hold(cx)))
-                        .on_mouse_up(MouseButton::Left, cx.listener(|player, _, _, cx| player.let_go(cx)))
-                        .on_mouse_up_out(MouseButton::Left, cx.listener(|player, _, _, cx| player.let_go(cx)))
-                        .on_scroll(cx.listener(|player, event: &ScrollEvent, _, cx| {
-                            let by = event.delta.pixel_delta(px(24.)).y / px(500.);
-                            player.set_volume(player.volume + by.clamp(-0.1, 0.1), cx);
-                        }))
-                        .on_click(cx.listener(|player, event: &ClickEvent, window, cx| {
-                            if std::mem::take(&mut player.was_held) {
-                                return;
-                            }
-                            if player.small {
-                                return player.toggle_pause(cx);
-                            }
-                            if event.click_count() == 2 {
-                                window.toggle_fullscreen();
-                            }
-                            if std::mem::take(&mut player.panel) {
-                                return cx.notify();
-                            }
-                            player.toggle_pause(cx);
-                        })),
-                )
-                .children(middle)
-                .when(controls && small, |el| {
-                    let bar = self.small_controls(cx);
-                    el.child(bar.on_mouse_move(cx.listener(Self::touched)))
-                })
-                .when(self.held, |el| {
-                    let fast = fact("2× while you hold", cx);
-                    el.child(div().absolute().top(px(28.)).left_0().right_0().flex().justify_center().child(fast))
-                })
-                .when(controls && !small, |el| {
-                    let (top, bottom) = (self.top(window, cx), self.bottom(window, cx));
-                    let stay = |bar: Div| bar.occlude().on_mouse_move(cx.listener(Self::touched));
-                    el.child(stay(top)).when(self.playing.is_some(), |el| el.child(stay(bottom)))
-                })
-                .children(skip.filter(|_| !small).map(|button| {
-                    button.occlude().absolute().right(px(30.)).bottom(px(if controls { 156. } else { 40. }))
-                }))
-                .children(bubbles)
-                .children(signs)
-                .when(self.panel && controls, |el| el.child(self.options(window, cx)));
+        let stage = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(
+                div()
+                    .id("picture")
+                    .size_full()
+                    .children(self.frame.clone().map(|frame| img(frame).size_full().object_fit(ObjectFit::Contain)))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|player, _, _, cx| player.hold(cx)))
+                    .on_mouse_up(MouseButton::Left, cx.listener(|player, _, _, cx| player.let_go(cx)))
+                    .on_mouse_up_out(MouseButton::Left, cx.listener(|player, _, _, cx| player.let_go(cx)))
+                    .on_scroll(cx.listener(|player, event: &ScrollEvent, _, cx| {
+                        let by = event.delta.pixel_delta(px(24.)).y / px(500.);
+                        player.set_volume(player.volume + by.clamp(-0.1, 0.1), cx);
+                    }))
+                    .on_click(cx.listener(|player, event: &ClickEvent, window, cx| {
+                        if std::mem::take(&mut player.was_held) {
+                            return;
+                        }
+                        if player.small {
+                            return player.toggle_pause(cx);
+                        }
+                        if event.click_count() == 2 {
+                            window.toggle_fullscreen();
+                        }
+                        if std::mem::take(&mut player.panel) {
+                            return cx.notify();
+                        }
+                        player.toggle_pause(cx);
+                    })),
+            )
+            .children(middle)
+            .when(controls && small, |el| {
+                let bar = self.small_controls(cx);
+                el.child(bar.on_mouse_move(cx.listener(Self::touched)))
+            })
+            .when(self.held, |el| {
+                let fast = fact("2× while you hold", cx);
+                el.child(div().absolute().top(px(28.)).left_0().right_0().flex().justify_center().child(fast))
+            })
+            .when(controls && !small, |el| {
+                let (top, bottom) = (self.top(window, cx), self.bottom(window, cx));
+                let stay = |bar: Div| bar.occlude().on_mouse_move(cx.listener(Self::touched));
+                el.child(stay(top)).when(self.playing.is_some(), |el| el.child(stay(bottom)))
+            })
+            .children(skip.filter(|_| !small).map(|button| {
+                let button = button.on_mouse_move(cx.listener(Self::touched));
+                button.occlude().absolute().right(px(30.)).bottom(px(156.))
+            }))
+            .children(bubbles)
+            .children(signs)
+            .when(self.panel && controls, |el| el.child(self.options(window, cx)));
         div()
             .id("player")
             .track_focus(&self.focus)

@@ -289,11 +289,7 @@ pub fn renew(cx: &mut App) {
 }
 
 pub fn is_in_use(cx: &App) -> bool {
-    let reads = cx
-        .global::<Nav>()
-        .root
-        .upgrade()
-        .is_some_and(|root| !matches!(root.read(cx).stack.last(), None | Some(Page::Welcome(_) | Page::Title(_))));
+    let reads = cx.global::<Nav>().root.upgrade().is_some_and(|root| root.read(cx).shows_an_entry());
     reads || aloud::is_on() || party::get().is_some()
 }
 
@@ -323,7 +319,7 @@ pub fn swap(route: Route, window: &Window, cx: &mut App) {
 
 pub fn leave_controls(window: &Window, cx: &mut App) {
     with_root(window, cx, |root, window, cx| {
-        if !matches!(root.stack.last(), None | Some(Page::Welcome(_) | Page::Title(_))) {
+        if root.shows_an_entry() {
             root.take_focus(window, cx);
         }
     });
@@ -357,10 +353,9 @@ pub fn pop_out(window: &Window, cx: &mut App) {
             app_id: Some("komado".into()),
             ..Default::default()
         };
-        if window.is_fullscreen() {
-            window.toggle_fullscreen();
-        }
         player.update(cx, |player, _| player.small = true);
+        cx.observe_release(&player, |root, _, _| root.small = None).detach();
+        let kept = player.clone();
         let small = cx.open_window(options, move |window, cx| {
             window.focus(&player.read(cx).focus.clone(), cx);
             cx.new(|_| Small(player))
@@ -368,7 +363,10 @@ pub fn pop_out(window: &Window, cx: &mut App) {
         root.pop(window, cx);
         cx.spawn(async move |root, cx| match small.await {
             Ok(small) => drop(root.update(cx, |root, _| root.small = Some(small.into()))),
-            Err(error) => log::error!("opening a small window: {error}"),
+            Err(error) => {
+                log::error!("opening a small window: {error}");
+                cx.update(|cx| put_back(kept, cx));
+            }
         })
         .detach();
     });
@@ -377,22 +375,25 @@ pub fn pop_out(window: &Window, cx: &mut App) {
 #[cfg(not(target_os = "android"))]
 pub fn pop_in(player: Entity<Player>, small: &mut Window, cx: &mut App) {
     small.remove_window();
-    cx.defer(move |cx| {
-        let nav = cx.global::<Nav>();
-        let (main, root) = (nav.window, nav.root.clone());
-        player.update(cx, |player, _| player.small = false);
-        let shown = main.update(cx, |_, window, cx| {
-            window.activate_window();
-            root.update(cx, |root, cx| {
-                root.small = None;
-                root.stack.push(Page::Player(player));
-                root.arrive(window, cx);
-            })
-        });
-        if let Err(error) = shown.and_then(|shown| shown) {
-            log::warn!("the app's window is gone: {error}");
-        }
+    cx.defer(move |cx| put_back(player, cx));
+}
+
+#[cfg(not(target_os = "android"))]
+fn put_back(player: Entity<Player>, cx: &mut App) {
+    let nav = cx.global::<Nav>();
+    let (main, root) = (nav.window, nav.root.clone());
+    player.update(cx, |player, _| player.small = false);
+    let shown = main.update(cx, |_, window, cx| {
+        window.activate_window();
+        root.update(cx, |root, cx| {
+            root.small = None;
+            root.stack.push(Page::Player(player));
+            root.arrive(window, cx);
+        })
     });
+    if let Err(error) = shown.and_then(|shown| shown) {
+        log::warn!("the app's window is gone: {error}");
+    }
 }
 
 enum Page {
@@ -424,6 +425,7 @@ pub struct Root {
     painted: Option<Palette>,
     stack: Vec<Page>,
     visit: usize,
+    filled: bool,
     from: Point<Pixels>,
     folded: bool,
     peek: Peek,
@@ -482,6 +484,7 @@ impl Root {
             painted: None,
             stack: Vec::new(),
             visit: 0,
+            filled: false,
             from: point(px(0.), px(0.)),
             folded: Core::get(cx).flag("look.folded"),
             peek: Peek::Away,
@@ -647,8 +650,16 @@ impl Root {
         true
     }
 
+    fn shows_an_entry(&self) -> bool {
+        !matches!(self.stack.last(), None | Some(Page::Welcome(_) | Page::Title(_)))
+    }
+
     fn arrive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.visit += 1;
+        let filled = self.shows_an_entry();
+        if std::mem::replace(&mut self.filled, filled) && !filled && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
         self.refresh(cx);
         self.take_focus(window, cx);
         cx.notify();

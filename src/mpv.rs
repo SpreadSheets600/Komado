@@ -1,4 +1,5 @@
 use anyhow::{Context as _, Result, anyhow, bail};
+use futures::channel::oneshot;
 use gpui::RenderImage;
 use image::{Frame, RgbaImage};
 use libloading::Library;
@@ -25,6 +26,7 @@ const NAMES: &[&str] = if cfg!(windows) {
     &["libmpv.so.2", "libmpv.so"]
 };
 
+const PICTURE: u64 = 1;
 const MAX_HEIGHT: u32 = 1440;
 const SOUND_TRIES: u8 = 3;
 const SOUND_PAUSE: Duration = Duration::from_secs(1);
@@ -234,6 +236,7 @@ struct Shared {
     state: Mutex<State>,
     sound: Mutex<Sound>,
     frame: Mutex<Option<Arc<RenderImage>>>,
+    picture: Mutex<Option<oneshot::Sender<Result<()>>>>,
     size: AtomicU64,
     stop: AtomicBool,
     redraw: Mutex<Option<bool>>,
@@ -312,6 +315,7 @@ impl Mpv {
             state: Mutex::default(),
             sound: Mutex::default(),
             frame: Mutex::default(),
+            picture: Mutex::default(),
             size: AtomicU64::new(pack(1280, 720)),
             stop: AtomicBool::new(false),
             redraw: Mutex::new(None),
@@ -352,15 +356,27 @@ impl Mpv {
     }
 
     pub fn command(&self, args: &[&str]) {
-        let Ok(args) = args.iter().map(|arg| CString::new(*arg)).collect::<Result<Vec<_>, _>>() else {
-            return log::warn!("a command to mpv had a zero byte in it");
-        };
-        let mut pointers: Vec<_> = args.iter().map(|arg| arg.as_ptr()).collect();
-        pointers.push(ptr::null());
-        let sent = unsafe { (self.shared.api.command_async)(self.shared.handle, 0, pointers.as_ptr()) };
-        if let Err(error) = self.shared.api.check(sent) {
+        if let Err(error) = self.send(0, args) {
             log::warn!("mpv refused {args:?}: {error}");
         }
+    }
+
+    pub fn save_picture(&self, path: &str) -> oneshot::Receiver<Result<()>> {
+        let (tx, rx) = oneshot::channel();
+        *self.shared.picture.lock().unwrap() = Some(tx);
+        let sent = self.send(PICTURE, &["screenshot-to-file", path, "subtitles"]);
+        if sent.is_err() {
+            self.shared.pictured(sent);
+        }
+        rx
+    }
+
+    fn send(&self, id: u64, args: &[&str]) -> Result<()> {
+        let args = args.iter().map(|arg| CString::new(*arg)).collect::<Result<Vec<_>, _>>()?;
+        let mut pointers: Vec<_> = args.iter().map(|arg| arg.as_ptr()).collect();
+        pointers.push(ptr::null());
+        let sent = unsafe { (self.shared.api.command_async)(self.shared.handle, id, pointers.as_ptr()) };
+        self.shared.api.check(sent)
     }
 
     pub fn set(&self, name: &str, value: &str) {
@@ -484,6 +500,12 @@ impl Shared {
         Some(Arc::new(RenderImage::new(smallvec![Frame::new(image)])))
     }
 
+    fn pictured(&self, done: Result<()>) {
+        if let Some(asked) = self.picture.lock().unwrap().take() {
+            asked.send(done).ok();
+        }
+    }
+
     fn events(&self) {
         while !self.stop.load(Ordering::Relaxed) {
             let wait = self.sound.lock().unwrap().wait();
@@ -497,8 +519,12 @@ impl Shared {
                 EVENT_NONE => continue,
                 EVENT_SHUTDOWN => break,
                 EVENT_COMMAND_REPLY => {
-                    if let Err(error) = self.api.check(event.error) {
+                    let done = self.api.check(event.error);
+                    if let Err(error) = &done {
                         log::warn!("mpv: {error}");
+                    }
+                    if event.userdata == PICTURE {
+                        self.pictured(done);
                     }
                     continue;
                 }

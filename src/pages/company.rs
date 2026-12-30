@@ -427,8 +427,12 @@ pub fn toggle_chat<P: Shared>(page: &mut P, window: &mut Window, cx: &mut Contex
     true
 }
 
-pub fn close_chat<P: Shared>(page: &mut P, window: &mut Window, cx: &mut Context<P>) {
-    if page.company().chat.is_none() || !toggle_chat(page, window, cx) {
+pub fn step_back<P: Shared>(page: &mut P, window: &mut Window, cx: &mut Context<P>) {
+    if page.company().chat.is_some() {
+        toggle_chat(page, window, cx);
+    } else if window.is_fullscreen() {
+        window.toggle_fullscreen();
+    } else {
         cx.propagate();
     }
 }

@@ -745,7 +745,10 @@ impl Reader {
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.focus.is_focused(window) || event.keystroke.modifiers.modified() || self.pages.is_empty() {
+        if !self.focus.is_focused(window) || event.keystroke.modifiers.modified() {
+            return;
+        }
+        if self.pages.is_empty() && !matches!(event.keystroke.key.as_str(), "n" | "p" | "f") {
             return;
         }
         let shown = self.together(self.at);
@@ -1634,7 +1637,7 @@ impl Render for Reader {
                 }
             }))
             .on_modifiers_changed(cx.listener(|_, _, _, cx| cx.notify()))
-            .on_action(cx.listener(|reader, _: &Back, window, cx| company::close_chat(reader, window, cx)))
+            .on_action(cx.listener(|reader, _: &Back, window, cx| company::step_back(reader, window, cx)))
             .relative()
             .size_full()
             .bg(if self.pages.is_empty() { colors.bg } else { self.look.backdrop.color(&colors) })

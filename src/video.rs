@@ -16,6 +16,7 @@ use std::pin::pin;
 use std::time::Duration;
 
 const SILENCE: Duration = Duration::from_millis(1500);
+const OTHER_CUT: f64 = 15.;
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Hoster {
@@ -57,9 +58,16 @@ pub struct Chapter {
     pub end: f64,
     #[serde(default, rename = "type")]
     pub kind: String,
+    #[serde(default)]
+    pub length: f64,
 }
 
 impl Chapter {
+    pub fn is_at(&self, at: f64, duration: f64) -> bool {
+        let fits = self.length <= 0. || duration <= 0. || (self.length - duration).abs() < OTHER_CUT;
+        fits && self.start <= at && at < self.end - 1. && self.skip_label().is_some()
+    }
+
     pub fn skip_label(&self) -> Option<&'static str> {
         match self.kind.as_str() {
             "Opening" | "MixedOp" => Some("Skip opening"),
@@ -355,12 +363,13 @@ fn read_aniskip(answer: &Value) -> Vec<Chapter> {
             Some("recap") => "Recap",
             _ => continue,
         };
+        let length = row["episodeLength"].as_f64().unwrap_or_default();
         let (start, end) = (row["interval"]["startTime"].as_f64(), row["interval"]["endTime"].as_f64());
         if let (Some(start), Some(end)) = (start, end)
             && end > start
-            && parts.iter().all(|part| part.kind != kind)
+            && parts.iter().all(|part| part.kind != kind || (part.length - length).abs() >= OTHER_CUT)
         {
-            parts.push(Chapter { start, end, kind: kind.into() });
+            parts.push(Chapter { start, end, kind: kind.into(), length });
         }
     }
     parts
@@ -385,6 +394,21 @@ pub fn clock(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_opening_of_another_cut_is_not_skipped() {
+        let row = |start: f64, length: f64| {
+            serde_json::json!({
+                "skipType": "op",
+                "interval": { "startTime": start, "endTime": start + 90. },
+                "episodeLength": length,
+            })
+        };
+        let parts = read_aniskip(&serde_json::json!({ "results": [row(60., 1420.), row(600., 1500.)] }));
+        let found = |at: f64, duration: f64| parts.iter().any(|part| part.is_at(at, duration));
+        assert!(found(61., 1421.) && !found(601., 1421.));
+        assert!(found(601., 1500.) && !found(61., 1500.));
+    }
 
     #[test]
     fn only_web_addresses_are_played() {
