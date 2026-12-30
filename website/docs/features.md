@@ -32,6 +32,7 @@ This is the list. Each part links to the page that explains how it is done.
 ## Keeping track
 
 - A library with categories, and for each title your own name, cover, colour and note.
+- A button that goes back to the top of long pages, once you are far down.
 - The order in which a series goes, with its films and side stories.
 - A calendar of what comes out this week.
 - Two-way sync with AniList. Progress also goes to MyAnimeList, Kitsu, MangaUpdates, Shikimori and Bangumi.

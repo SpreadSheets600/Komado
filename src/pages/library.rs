@@ -562,6 +562,7 @@ impl Render for Library {
             replace_rows(&self.list, 1..self.list.item_count(), rows - 1);
         }
         let bar = self.bar(window, cx);
-        div().relative().size_full().child(list(self.list.clone(), cx.processor(Self::row)).size_full()).children(bar)
+        let rows = list(self.list.clone(), cx.processor(Self::row));
+        tall(&self.list, rows, bar, window, cx)
     }
 }

@@ -344,7 +344,8 @@ impl Render for TitlePage {
             self.work.color = Some(format!("#{:02x}{:02x}{:02x}", byte(c.r), byte(c.g), byte(c.b)));
         }
         let bar = self.bar(window, cx);
-        div().relative().size_full().child(list(self.list.clone(), cx.processor(Self::row)).size_full()).children(bar)
+        let rows = list(self.list.clone(), cx.processor(Self::row));
+        tall(&self.list, rows, bar, window, cx)
     }
 }
 
