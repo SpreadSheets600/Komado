@@ -142,7 +142,7 @@ Everything is made of squares, like an old game: this is the brand, and nothing 
 ## Traps
 
 - `occlude()` inside something with `on_hover` tells it that the pointer has left. The hidden sidebar went away
-  under its own button.
+  under its own button. The same goes for `hover`: the title bar has what blocks the pointer behind it.
 - A page that scrolls down needs `restrict_scroll_to_axis()`, or it takes sideways movement for its own. Rows
   that move sideways are made with `ui::sideways`.
 - A page nobody touches is not drawn, so "not drawn for long" does not mean "not on screen". `art::let_go` draws

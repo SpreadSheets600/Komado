@@ -187,6 +187,7 @@ impl Root {
     }
 
     pub(super) fn titlebar(&self, immersive: bool, narrow: bool, window: &Window, cx: &App) -> impl IntoElement {
+        const CONTROL: Pixels = px(46.);
         let colors = palette(cx);
         let beside = if immersive || narrow || self.folded { px(0.) } else { SIDEBAR };
         let control = |label: &'static str, name: &'static str, area: WindowControlArea, act: fn(&mut Window)| {
@@ -198,9 +199,8 @@ impl Root {
                 .flex()
                 .items_center()
                 .justify_center()
-                .w(px(46.))
+                .w(CONTROL)
                 .h_full()
-                .occlude()
                 .window_control_area(area)
                 .hover(move |s| s.bg(if closes { VERMILION } else { colors.text.opacity(0.12) }))
                 .child(icon(name, 24., colors.text))
@@ -208,20 +208,19 @@ impl Root {
         };
         let hides = immersive && !matches!(self.stack.last(), Some(Page::Welcome(_)));
         let grow = if window.is_maximized() { "Restore" } else { "Maximise" };
-        div()
+        let shown = div()
             .id("titlebar")
-            .absolute()
-            .top_0()
-            .left(beside)
-            .right_0()
-            .h(TITLEBAR)
+            .relative()
+            .size_full()
             .flex()
             .when(hides, |el| el.opacity(0.).hover(|s| s.opacity(1.)))
             .child(scrim(180., colors.bg, 0.8))
             .child(handle(div().relative().flex_1().h_full()))
             .child(control("Minimise", "minus", WindowControlArea::Min, |window| window.minimize_window()))
             .child(control(grow, "square", WindowControlArea::Max, |window| window.zoom_window()))
-            .child(control("Close", "x", WindowControlArea::Close, |window| window.remove_window()))
+            .child(control("Close", "x", WindowControlArea::Close, |window| window.remove_window()));
+        let shield = div().absolute().top_0().right_0().h_full().w(CONTROL * 3.).occlude();
+        div().absolute().top_0().left(beside).right_0().h(TITLEBAR).child(shield).child(shown)
     }
 
     pub(super) fn bar(&self, window: &Window, cx: &App) -> impl IntoElement {
