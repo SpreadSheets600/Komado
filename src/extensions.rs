@@ -1,4 +1,5 @@
 use crate::core::Core;
+use crate::downloads::Stopped;
 use crate::local::{self, LOCAL};
 use crate::model::{Entry, Kind, Link, Work, number_in};
 use anyhow::{Context as _, Result, bail, ensure};
@@ -691,6 +692,7 @@ pub async fn from_any<T>(
 ) -> Result<T> {
     match ask(work, entry).await {
         Ok(found) => Ok(found),
+        Err(failure) if failure.is::<Stopped>() => Err(failure),
         Err(failure) => elsewhere(core, work, entry, &ask).await.ok_or(failure),
     }
 }
