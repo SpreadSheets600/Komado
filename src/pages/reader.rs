@@ -26,11 +26,13 @@ use std::{
 };
 
 const AHEAD: usize = 4;
-const NEAR_END: usize = 6;
+const NEAR_END: usize = 12;
+const WAITS: [u64; 4] = [5, 15, 45, 120];
 const STRIP_RATIO: f32 = 2.2;
 const LOOKED_AT: usize = 3;
 const USUAL_RATIO: f32 = 0.69;
 const MAX_ZOOM: f32 = 5.;
+const CROSSING: f32 = 0.7;
 const TURN: Pixels = px(56.);
 pub const PAST_END: Pixels = px(320.);
 const PAUSE: Duration = Duration::from_millis(250);
@@ -160,6 +162,7 @@ pub struct Reader {
     at: usize,
     start: Option<usize>,
     second: bool,
+    between: bool,
     layout: Layout,
     undecided: bool,
     right_to_left: bool,
@@ -230,6 +233,7 @@ impl Reader {
             at: 0,
             start,
             second: false,
+            between: false,
             wide: HashSet::new(),
             zoom: 1.,
             pan: Point::default(),
@@ -317,21 +321,33 @@ impl Reader {
         let entry = self.entries[ix].clone();
         Some(cx.spawn(async move |this, cx| {
             let ask = async |work: &Work, entry: &Entry| fetch_pages(&core, work, entry).await;
-            let pages = match downloaded(&core, &work, &entry) {
-                Some(pages) => Ok(pages),
-                None => from_fastest(&core, &work, &entry, ask).await,
-            };
-            let Ok(pages) = pages else { return };
-            this.update(cx, |reader, cx| reader.prepared(ix, pages, cx)).ok();
+            let mut found = downloaded(&core, &work, &entry).or_else(|| core.pages.take(&work, &entry));
+            let mut waits = WAITS.into_iter();
+            while found.is_none() {
+                match from_fastest(&core, &work, &entry, &ask).await {
+                    Ok(pages) => found = Some(pages),
+                    Err(error) => {
+                        log::warn!("getting the next chapter ready: {error}");
+                        let Some(wait) = waits.next() else { break };
+                        cx.background_executor().timer(Duration::from_secs(wait)).await;
+                    }
+                }
+            }
+            this.update(cx, |reader, cx| match found {
+                Some(pages) => reader.prepared(ix, pages, cx),
+                None if reader.strip() => reader.auto = None,
+                None => {}
+            })
+            .ok();
         }))
     }
 
     fn prepared(&mut self, ix: usize, pages: Vec<Origin>, cx: &mut Context<Self>) {
         let keys = self.keys(&pages);
-        for key in keys.iter().take(2) {
+        for key in keys.iter().take(AHEAD) {
             art::preload(key, cx);
         }
-        if !self.strip() || self.company.is_shared() {
+        if !self.strip() {
             return Core::get(cx).pages.keep(&self.work, &self.entries[ix], pages);
         }
         let base = self.list.item_count();
@@ -368,6 +384,7 @@ impl Reader {
         let row = self.parts.get(self.part).map_or(0, |part| part.base) + page;
         self.list.scroll_to(ListOffset { item_ix: row, offset_in_item: px(0.) });
         self.second = false;
+        self.between = false;
         if !self.strip() {
             self.zoom = 1.;
             self.pan = point(if self.right_to_left { px(1e6) } else { px(0.) }, px(0.));
@@ -403,7 +420,7 @@ impl Reader {
 
     fn passed(&mut self, cx: &mut Context<Self>) {
         let top = self.list.logical_scroll_top().item_ix;
-        let part = self.parts.iter().rposition(|part| part.base <= top).unwrap_or(0);
+        let part = part_at(self.parts.iter().map(|part| part.base), self.part, top);
         if part != self.part && self.company.is_peeking() {
             let edge = if part < self.part { 0. } else { self.pages.len() as f32 };
             company::scroll_to_spot(&self.list, self.parts[self.part].base, edge);
@@ -418,7 +435,7 @@ impl Reader {
         let (base, count) = (self.parts[part].base, self.pages.len());
         let over = self.list.bounds_for_item(base + count);
         let end = over.is_some_and(|row| row.top() < self.list.viewport_bounds().bottom());
-        let page = if end { count - 1 } else { (top - base).min(count - 1) };
+        let page = if end { count - 1 } else { top.saturating_sub(base).min(count - 1) };
         if page != self.at || end && !self.done {
             self.reached(page, end, cx);
         }
@@ -431,6 +448,7 @@ impl Reader {
         self.ix = self.parts[part].ix;
         self.pages = self.parts[part].pages.clone();
         self.at = usize::MAX;
+        self.between = false;
         self.wide.clear();
         self.ahead = None;
     }
@@ -488,15 +506,22 @@ impl Reader {
             return self.scroll_strip(if forward { distance } else { -distance }, cx);
         }
         let shown = self.together(self.at);
-        self.from = if forward == self.right_to_left { -1. } else { 1. };
-        self.turns += 1;
+        self.slide_in(forward);
+        if self.between && forward {
+            return self.open_beside(true, window, cx);
+        }
+        if self.between {
+            self.between = false;
+            company::moved(self, cx);
+            return cx.notify();
+        }
         if self.splits(self.at) && self.second != forward {
             self.second = forward;
             self.pan = point(if self.right_to_left { px(1e6) } else { px(0.) }, px(0.));
             return cx.notify();
         }
         if forward && *shown.end() + 1 >= self.pages.len() {
-            self.open_beside(true, window, cx);
+            self.show_between(cx);
         } else if forward {
             self.turn_to(*shown.end() + 1, cx);
         } else if *shown.start() == 0 {
@@ -507,6 +532,19 @@ impl Reader {
         }
     }
 
+    fn slide_in(&mut self, forward: bool) {
+        self.from = if forward == self.right_to_left { -1. } else { 1. };
+        self.turns += 1;
+    }
+
+    fn show_between(&mut self, cx: &mut Context<Self>) {
+        self.between = true;
+        self.leaving = None;
+        self.zoom = 1.;
+        company::moved(self, cx);
+        cx.notify();
+    }
+
     fn splits(&self, page: usize) -> bool {
         self.look.split && self.layout == Layout::Page && self.wide.contains(&page)
     }
@@ -515,7 +553,7 @@ impl Reader {
         let room = window.viewport_size().height;
         let below = (self.drawn.size.height - room).max(px(0.));
         let to = (self.pan.y + if down { room * 0.8 } else { room * -0.8 }).clamp(px(0.), below);
-        if self.strip() || (to - self.pan.y).abs() < px(2.) {
+        if self.strip() || self.between || (to - self.pan.y).abs() < px(2.) {
             return self.step(down, window, cx);
         }
         self.pan.y = to;
@@ -535,7 +573,9 @@ impl Reader {
     }
 
     fn open(&mut self, ix: usize, start: Option<usize>, cx: &mut Context<Self>) {
-        if let Some(gap) = gap(&self.entries, self.ix, ix) {
+        if !self.between
+            && let Some(gap) = gap(&self.entries, self.ix, ix)
+        {
             say(gap, cx);
         }
         self.controls = true;
@@ -551,6 +591,7 @@ impl Reader {
         self.start = start;
         self.pages.clear();
         self.at = 0;
+        self.between = false;
         self.zoom = 1.;
         self.wide.clear();
         self.ahead = None;
@@ -619,14 +660,18 @@ impl Reader {
             return;
         }
         let forward = if across { (far.x > px(0.)) == self.right_to_left } else { far.y < px(0.) };
-        let shown = self.together(self.at);
-        let leaves = if forward { *shown.end() + 1 >= self.pages.len() } else { *shown.start() == 0 };
+        let beside = neighbour(&self.entries, self.ix, forward);
+        let leaves = if forward {
+            self.between && beside.is_none()
+        } else {
+            !self.between && *self.together(self.at).start() == 0
+        };
         if !leaves || touch || self.leaving == Some(forward) && self.pull.rested {
             return self.step(forward, window, cx);
         }
         self.leaving = Some(forward);
         self.pull.rested = false;
-        match neighbour(&self.entries, self.ix, forward) {
+        match beside {
             Some(ix) => {
                 let next = self.entries[ix].label(self.work.kind).to_lowercase();
                 say(format!("Scroll once more for {next}"), cx)
@@ -640,6 +685,9 @@ impl Reader {
         self.layout = layout;
         self.undecided = false;
         self.zoom = 1.;
+        if self.strip() && self.part + 1 == self.parts.len() {
+            self.ahead = None;
+        }
         self.keep("layout", layout.name(), cx);
         self.turn_to(self.at, cx);
     }
@@ -712,7 +760,8 @@ impl Reader {
                     }
                     let pace = [40., 80., 140., 230.][reader.look.pace.min(3) as usize];
                     reader.scroll_strip(px(pace * 0.016), cx);
-                    if reader.list.is_scrolled_to_end() == Some(true) {
+                    let more = !reader.is_guest() && neighbour(&reader.entries, reader.ix, true).is_some();
+                    if !more && reader.list.is_scrolled_to_end() == Some(true) {
                         reader.auto = None;
                     }
                 });
@@ -964,48 +1013,52 @@ impl Reader {
                 .child(page.ml(left.min(px(0.))))
                 .into_any_element();
         }
-        let row = div().w_full().flex().justify_center();
-        if let Some(next) = self.parts.get(at + 1) {
-            let colors = palette(cx);
-            let label = self.entries[next.ix].label(self.work.kind);
-            return row
-                .flex_col()
-                .items_center()
-                .gap(px(8.))
-                .py(px(56.))
-                .child(heading(label, cx))
-                .children(
-                    gap(&self.entries, chapter, next.ix)
-                        .map(|gap| div().text_size(px(14.)).text_color(colors.muted).child(gap)),
-                )
-                .into_any_element();
-        }
-        row.py(px(90.))
-            .child(
-                panel(cx)
-                    .px(px(30.))
-                    .py(px(24.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(16.))
-                    .child(heading(
-                        format!("End of {}", self.entries[chapter].label(self.work.kind).to_lowercase()),
-                        cx,
-                    ))
-                    .child(chapter_end(&self.work, &self.entries, chapter, cx).on_click(cx.listener(
+        let last = at + 1 == self.parts.len();
+        div()
+            .w_full()
+            .h(window.viewport_size().height * CROSSING)
+            .child(self.crossing(chapter, last, cx))
+            .into_any_element()
+    }
+
+    fn crossing(&self, chapter: usize, asks: bool, cx: &mut Context<Self>) -> Div {
+        let colors = palette(cx);
+        let next = neighbour(&self.entries, chapter, true);
+        let quiet = |text: String| div().text_size(px(14.)).text_color(colors.muted).child(text);
+        let label = |ix: usize| self.entries[ix].label(self.work.kind);
+        let title = next.map_or("That was the last chapter".into(), |next| format!("{} starts", label(next)));
+        let act = if next.is_some() { "Read on" } else { "Back to the series" };
+        let text = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
+            .child(quiet(format!("End of {}", label(chapter).to_lowercase())))
+            .child(heading(title, cx))
+            .children(next.and_then(|next| gap(&self.entries, chapter, next)).map(quiet));
+        div().size_full().p(px(20.)).flex().items_center().justify_center().child(
+            panel(cx).px(px(30.)).py(px(24.)).flex().flex_col().items_center().gap(px(20.)).child(text).when(
+                asks,
+                |el| {
+                    el.child(button("next", act, None, Tone::Primary, cx).on_click(cx.listener(
                         |reader, _, window, cx| {
                             cx.stop_propagation();
                             reader.open_beside(true, window, cx);
                         },
-                    ))),
-            )
-            .into_any_element()
+                    )))
+                },
+            ),
+        )
     }
 
     fn paged(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.undecided {
             self.decide(window, cx);
+        }
+        if self.between {
+            self.drawn = Bounds::default();
+            let page = self.crossing(self.ix, true, cx);
+            return self.turning(page);
         }
         let room = window.viewport_size();
         let mut shown: Vec<usize> = self.together(self.at).collect();
@@ -1053,21 +1106,22 @@ impl Reader {
             })
             .collect();
         let away = if split && self.second != self.right_to_left { -width } else { px(0.) };
+        let page = div().size_full().overflow_hidden().child(
+            div()
+                .absolute()
+                .left(left)
+                .top(top)
+                .w(width)
+                .h(height)
+                .overflow_hidden()
+                .child(div().absolute().left(away).top_0().flex().children(pages)),
+        );
+        self.turning(page)
+    }
+
+    fn turning(&self, page: Div) -> AnyElement {
         let from = self.from;
-        div()
-            .size_full()
-            .overflow_hidden()
-            .relative()
-            .child(
-                div()
-                    .absolute()
-                    .left(left)
-                    .top(top)
-                    .w(width)
-                    .h(height)
-                    .overflow_hidden()
-                    .child(div().absolute().left(away).top_0().flex().children(pages)),
-            )
+        page.relative()
             .with_animation(
                 ("turn", self.turns),
                 Animation::new(Duration::from_millis(if self.turns == 0 { 1 } else { 220 }))
@@ -1379,6 +1433,12 @@ pub fn chapter_end(work: &Work, entries: &[Entry], ix: usize, cx: &App) -> State
     button("next", label, None, Tone::Primary, cx)
 }
 
+fn part_at(bases: impl DoubleEndedIterator<Item = usize> + ExactSizeIterator, now: usize, top: usize) -> usize {
+    let mut bases = bases.enumerate().rev();
+    let on_the_way_back = |(part, base): &(usize, usize)| *part == now && top + 1 == *base;
+    bases.find(|part| part.1 <= top || on_the_way_back(part)).map_or(0, |(part, _)| part)
+}
+
 fn spread(page: usize, count: usize, wide: &HashSet<usize>) -> std::ops::RangeInclusive<usize> {
     let mut start = 0;
     loop {
@@ -1543,7 +1603,7 @@ impl Shared for Reader {
 
     fn spot(&self) -> f32 {
         if !self.strip() {
-            return self.at as f32;
+            return if self.between { self.pages.len() } else { self.at } as f32;
         }
         company::spot_in(&self.list, self.parts.get(self.part).map_or(0, |part| part.base))
     }
@@ -1554,10 +1614,14 @@ impl Shared for Reader {
             company::scroll_to_spot(&self.list, part.base, spot.min(part.pages.len() as f32));
             return self.passed(cx);
         }
-        let page = (spot as usize).min(self.pages.len() - 1);
-        if !self.together(self.at).contains(&page) {
-            self.from = if (page > self.at) == self.right_to_left { -1. } else { 1. };
-            self.turns += 1;
+        let page = spot as usize;
+        if page >= self.pages.len() {
+            if !self.between {
+                self.slide_in(true);
+                self.show_between(cx);
+            }
+        } else if self.between || !self.together(self.at).contains(&page) {
+            self.slide_in(page > self.at);
             self.turn_to(page, cx);
         }
     }
@@ -1670,5 +1734,21 @@ impl Render for Reader {
             .children(company)
             .children(said)
             .children(settings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::part_at;
+
+    #[test]
+    fn a_chapter_is_left_only_once_the_page_between_is_behind() {
+        let bases = [0, 11, 22];
+        let at = |now, top| part_at(bases.into_iter(), now, top);
+        assert_eq!(at(0, 10), 0, "the page between still belongs to the chapter before");
+        assert_eq!(at(0, 11), 1);
+        assert_eq!(at(1, 10), 1, "scrolling back over it does not leave the chapter yet");
+        assert_eq!(at(1, 9), 0);
+        assert_eq!(at(0, 30), 2);
     }
 }

@@ -17,7 +17,7 @@ This is the list. Each part links to the page that explains how it is done.
 - One page, two pages side by side, or one long strip, from right to left or left to right.
 - Scrolling by itself, at a speed you set.
 - Bookmarks with a note.
-- The next chapter is fetched while you read this one.
+- The next chapter is fetched while you read this one, and you read on into it: a page between them says which one starts. This also works in a party.
 - CBZ files and folders of pictures open like any other series.
 
 ## Reading and hearing novels
